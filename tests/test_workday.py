@@ -1,0 +1,77 @@
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+
+from agent.config import load_config
+from collect.sources import workday
+
+FIX = Path(__file__).parent / "fixtures" / "boards"
+NOW = datetime.fromtimestamp(1794100000, ZoneInfo("America/Chicago"))
+SITE = ("morningstar.wd5.myworkdayjobs.com", "Americas")
+
+
+@pytest.fixture(scope="module")
+def cfg():
+    return load_config()
+
+
+def test_posted_on():
+    assert workday.posted_on("Posted Today", NOW) == NOW
+    assert workday.posted_on("Posted Yesterday", NOW) == NOW - timedelta(days=1)
+    assert workday.posted_on("Posted 30+ Days Ago", NOW) == NOW - timedelta(days=30)
+    assert workday.posted_on("", NOW) is None
+
+
+def test_search_site_rate_limited():
+    calls, sleeps = [], []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(req.content)["searchText"])
+        assert req.url.path == "/wday/cxs/morningstar/Americas/jobs"
+        return httpx.Response(200, content=(FIX / "workday_search.json").read_bytes())
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    rows, n, ok = workday.search_site(client, *SITE, ["a", "b", "c"], min_interval=2.0, sleep=sleeps.append)
+    assert calls == ["a", "b", "c"] and n == 3 and ok
+    assert sleeps == [2.0, 2.0]               # 30 requests/minute per site (D29)
+    assert len(rows) == 4                     # same postings across queries collapse
+
+
+def test_search_site_stops_on_error():
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        return httpx.Response(403)
+
+    rows, n, ok = workday.search_site(httpx.Client(transport=httpx.MockTransport(handler)), *SITE,
+                                      ["a", "b", "c"], 2.0, sleep=lambda s: None)
+    assert rows == [] and n == 1 and not ok and len(calls) == 1
+
+
+def test_collect_filters(cfg):
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, content=(FIX / "workday_search.json").read_bytes())))
+    names = {("workday", "morningstar.wd5.myworkdayjobs.com/Americas"): "Morningstar"}
+    jobs, rep = workday.collect(cfg, client, NOW, {SITE}, names, sleep=lambda s: None)
+    got = {(j.company, j.title, j.job_type) for j in jobs}
+    assert got == {("Morningstar", "Data Engineering Intern", "intern"),
+                   ("Morningstar", "Data Analyst, Early Career", "new_grad")}
+    assert rep["drop_not_entry_level"] == 1 and rep["drop_non_us"] == 1   # "Senior Data Engineer" has no entry-level keyword
+    assert rep["sites"] == 1 and rep["sites_answered"] == 1
+    assert rep["requests"] == rep["queries"] == 14     # every enabled direction's search_queries, deduplicated
+    de = next(j for j in jobs if j.job_type == "intern")
+    assert de.url == "https://morningstar.wd5.myworkdayjobs.com/Americas/job/Chicago/Data-Engineering-Intern_R123"
+    assert de.locations == ["Chicago, IL"] and de.posted_at.startswith("2026-11-0")
+    ea = next(j for j in jobs if j.job_type == "new_grad")
+    assert ea.locations == []                          # "2 Locations" carries no place
+
+
+def test_no_sites_no_requests(cfg):
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("no request expected")))
+    jobs, rep = workday.collect(cfg, client, NOW, set(), {}, sleep=lambda s: None)
+    assert jobs == [] and rep["kept"] == 0

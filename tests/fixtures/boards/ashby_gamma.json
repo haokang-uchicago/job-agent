@@ -1,0 +1,5 @@
+{"apiVersion": "1", "jobs": [
+  {"title": "Product Manager Intern", "jobUrl": "https://jobs.ashbyhq.com/gamma/2bb6be67-d1a8-42f7-bb1b-64ee36bf613f", "location": "New York, NY", "secondaryLocations": [], "publishedAt": "2026-11-02T17:12:35.753+00:00", "isListed": true},
+  {"title": "Data Analyst Intern", "jobUrl": "https://jobs.ashbyhq.com/gamma/3bb6be67-d1a8-42f7-bb1b-64ee36bf613f", "location": "Toronto", "secondaryLocations": [{"location": "Remote (US)"}], "publishedAt": "2026-11-02T17:12:35.753+00:00", "isListed": true},
+  {"title": "Data Analyst Intern", "jobUrl": "https://jobs.ashbyhq.com/gamma/4bb6be67-d1a8-42f7-bb1b-64ee36bf613f", "location": "New York, NY", "secondaryLocations": [], "publishedAt": "2026-11-02T17:12:35.753+00:00", "isListed": false}
+]}

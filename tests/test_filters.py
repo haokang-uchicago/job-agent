@@ -52,6 +52,17 @@ def test_exclusion(rules, title, company, reason):
     (["Toronto, ON, Canada"], False),
     (["London, UK"], False),
     (["London, UK", "New York, NY"], True),
+    (["Suzhou, Jiangsu"], False),
 ])
 def test_is_us(locs, ok):
     assert is_us(locs) is ok
+
+
+@pytest.mark.parametrize("title,locs,ok", [
+    ("Product Manager Intern (2027) - Lisbon, PT", ["In-Office"], False),
+    ("Product Management Intern (2027) - Belgrade", ["Belgrade, Serbia"], False),
+    ("Data Analyst Intern - London or New York, US", [], True),
+    ("Data Analyst Intern", ["In-Office"], True),
+])
+def test_is_us_checks_title(title, locs, ok):
+    assert is_us(locs, title) is ok

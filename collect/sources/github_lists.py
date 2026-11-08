@@ -17,7 +17,7 @@ import httpx
 from agent.config import AppConfig, GithubList
 from collect.filters import TitleRules, is_us
 from collect.models import Job
-from collect.urls import normalize_url
+from collect.urls import board_key, normalize_url
 
 RAW_URL = "https://raw.githubusercontent.com/{repo}/HEAD/.github/scripts/listings.json"
 SHORTENERS = {"go.vansh.nyc", "bit.ly", "tinyurl.com"}
@@ -83,7 +83,7 @@ def parse_listings(items: list[dict], lst: GithubList, cfg: AppConfig, rules: Ti
             stats["drop_no_direction"] += 1
             continue
         locations = [loc for loc in (x.get("locations") or []) if loc]
-        if prefs.location.country == "US" and not is_us(locations):
+        if prefs.location.country == "US" and not is_us(locations, title):
             stats["drop_non_us"] += 1
             continue
         flag = SPONSORSHIP.get((x.get("sponsorship") or "").strip().lower(), "none_stated")
@@ -145,17 +145,25 @@ def resolve_shortlinks(jobs: list[Job], client: httpx.Client, cache_path: Path,
     return list(kept.values()), unresolved
 
 
-def collect(cfg: AppConfig, client: httpx.Client, now: datetime, cache_dir: Path) -> tuple[list[Job], dict]:
-    """Fetch and filter every configured list. A failing list is reported, not fatal."""
+def collect(cfg: AppConfig, client: httpx.Client, now: datetime, cache_dir: Path) -> tuple[list[Job], dict, dict]:
+    """Fetch and filter every configured list. A failing list is reported, not fatal.
+
+    Also returns what the lists reveal about other sources, from every active item (not only kept ones):
+    {"names": {(ats, board): company}, "workday_sites": {(host, site)}}.
+    """
     rules = TitleRules.from_config(cfg)
     jobs: list[Job] = []
     report: dict = {}
+    names: dict[tuple[str, str], str] = {}
     for lst in cfg.sources.github_lists:
         try:
             items = fetch_listings(client, lst.repo)
         except (httpx.HTTPError, ValueError) as e:
             report[lst.name] = {"error": str(e)[:200]}
             continue
+        for x in items:
+            if x.get("active") and x.get("company_name") and (key := board_key(x.get("url", ""))):
+                names.setdefault(key, x["company_name"].strip())
         found, stats = parse_listings(items, lst, cfg, rules, now)
         found, unresolved = resolve_shortlinks(found, client, cache_dir / "shortlinks.json")
         if unresolved:
@@ -163,4 +171,5 @@ def collect(cfg: AppConfig, client: httpx.Client, now: datetime, cache_dir: Path
         stats["kept"] = len(found)
         report[lst.name] = dict(stats)
         jobs.extend(found)
-    return jobs, report
+    sites = {tuple(b.split("/", 1)) for a, b in names if a == "workday"}
+    return jobs, report, {"names": names, "workday_sites": sites}

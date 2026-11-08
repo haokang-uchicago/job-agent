@@ -1,0 +1,8 @@
+{"jobs": [
+  {"title": "Data Engineer Intern, Summer 2027", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/101", "location": {"name": "Chicago, IL"}, "first_published": "2026-11-01T10:00:00-05:00", "company_name": "Acme Corp"},
+  {"title": "Data Analyst Intern (Fall 2026)", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/102", "location": {"name": "Chicago, IL"}, "first_published": "2026-11-01T10:00:00-05:00", "company_name": "Acme Corp"},
+  {"title": "Data Scientist", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/103", "location": {"name": "Chicago, IL"}, "first_published": "2026-11-01T10:00:00-05:00", "company_name": "Acme Corp"},
+  {"title": "Data Scientist, New Grad", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/104", "location": {"name": "Berlin"}, "first_published": "2026-11-01T10:00:00-05:00", "company_name": "Acme Corp"},
+  {"title": "Associate Product Manager", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/105", "location": {"name": "Remote - US"}, "first_published": "2026-01-01T10:00:00-05:00", "company_name": "Acme Corp"},
+  {"title": "Account Executive", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/106", "location": {"name": "Chicago, IL"}, "first_published": "2026-11-01T10:00:00-05:00", "company_name": "Acme Corp"}
+], "meta": {"total": 6}}

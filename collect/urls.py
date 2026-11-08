@@ -79,6 +79,21 @@ def job_id(url: str) -> str:
     return hashlib.md5(normalize_url(url).encode("utf-8")).hexdigest()[:16]
 
 
+def board_key(url: str) -> tuple[str, str] | None:
+    """(ats, board) for postings on a known board: greenhouse/lever/ashby slug, or workday 'host/site'."""
+    u = normalize_url(url)
+    m = re.match(r"https://boards(?:\.eu)?\.greenhouse\.io/([^/]+)/jobs/", u) \
+        or re.match(r"https://jobs\.(lever)\.co/([^/]+)/", u) or re.match(r"https://jobs\.(ashbyhq)\.com/([^/]+)/", u)
+    if m and len(m.groups()) == 1:
+        return "greenhouse", m.group(1)
+    if m:
+        return ("lever" if m.group(1) == "lever" else "ashby"), m.group(2)
+    m = re.match(r"https://([^/]+\.myworkdayjobs\.com)/([^/?#]+)/job/", u)   # myworkdaysite.com uses another layout
+    if m:
+        return "workday", f"{m.group(1)}/{m.group(2)}"
+    return None
+
+
 def ats_of(url: str) -> str:
     host = urlsplit(url).netloc.lower()
     if host.endswith("greenhouse.io") or "gh_jid=" in url:

@@ -5,9 +5,16 @@ job_types:
   intern:
     enabled: true
     terms: [Summer 2027]          # 旧版过滤：Summer 2027；排除 fall / spring / winter
+    # Company boards / Workday have no type field: a title with one of these is an internship.
+    # Its term must fit `terms`: other seasons (fall/spring/winter) or other years in the title -> dropped.
+    title_keywords: [intern, internship, co-op, coop, summer analyst, summer associate]   # banks call summer interns "Summer Analyst"
   new_grad:
     enabled: true
     max_posting_age_days: 120     # 旧版规则：应届岗位只看 120 天内发布的
+    # Company boards / Workday: a non-intern title counts as new grad only with one of these (regex fragments).
+    # Titles without any of them (e.g. plain "Data Scientist") are treated as experienced roles and skipped.
+    title_keywords: [new grad, new graduate, recent grad, university grad, graduate program, early career, entry level, entry-level,
+                     campus, class of 2027, "2027", junior, associate, rotational, development program, "(?:i|1)\\s*$"]
 
 location:
   country: US                     # 旧版排除非美国地点的正则见 sweep_boards.py 的 NON_US

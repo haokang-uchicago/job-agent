@@ -92,7 +92,10 @@ def test_collect_reports_failing_list(cfg, tmp_path):
         name = "simplify_intern_sample.json" if "Internships" in req.url.path else "simplify_newgrad_sample.json"
         return httpx.Response(200, content=(FIX / name).read_bytes())
 
-    jobs, report = gl.collect(cfg, httpx.Client(transport=httpx.MockTransport(handler)), NOW, tmp_path)
+    jobs, report, disc = gl.collect(cfg, httpx.Client(transport=httpx.MockTransport(handler)), NOW, tmp_path)
     assert "error" in report["vanshb03_intern"]
+    # company names and Workday sites are learned from every active item
+    assert disc["names"][("greenhouse", "tempus")] == "Tempus AI"
+    assert ("morningstar.wd5.myworkdayjobs.com", "Americas") in disc["workday_sites"]
     assert report["simplify_intern"]["kept"] == 4 and report["simplify_newgrad"]["kept"] == 3
     assert len(jobs) == 7

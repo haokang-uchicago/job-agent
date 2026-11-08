@@ -42,26 +42,37 @@ def cmd_init_db() -> int:
     return 0
 
 
-def cmd_collect() -> int:
+def cmd_collect(sources: str) -> int:
     from collect.http import make_client
-    from collect.pipeline import run_collect
+    from collect.pipeline import ALL_SOURCES, run_collect
     from db.database import connect
 
+    chosen = tuple(x.strip() for x in sources.split(",") if x.strip())
+    bad = [x for x in chosen if x not in ALL_SOURCES]
+    if bad:
+        print(f"Unknown source(s) {bad}; choose from {list(ALL_SOURCES)}", file=sys.stderr)
+        return 2
     cfg = load_config()
     init_db()
     conn = connect()
     try:
         with make_client() as client:
-            s = run_collect(conn, cfg, client)
+            s = run_collect(conn, cfg, client, sources=chosen, progress=lambda m: print(m, flush=True))
     finally:
         conn.close()
     for name, st in s["sources"].items():
         if "error" in st:
             print(f"  {name:18} ERROR {st['error']}")
             continue
-        drops = ", ".join(f"{k[5:]}={v}" for k, v in sorted(st.items(), key=lambda kv: -kv[1]) if k.startswith("drop_"))
-        print(f"  {name:18} listed={st['listed']} active={st['active']} kept={st['kept']}  ({drops})")
+        drop_items = [(k, v) for k, v in st.items() if k.startswith("drop_") and isinstance(v, int)]
+        drops = ", ".join(f"{k[5:]}={v}" for k, v in sorted(drop_items, key=lambda kv: -kv[1]))
+        extra = {k: st[k] for k in ("boards_answered", "sites", "sites_answered", "requests") if k in st}
+        print(f"  {name:18} listed={st.get('listed', 0)} kept={st.get('kept', 0)} {extra}  ({drops})")
+        for k in ("boards_no_answer", "unresolved_found"):
+            if st.get(k):
+                print(f"  {'':18} {k}: {', '.join(st[k])}")
     print(f"Unique jobs: {s['total_unique']}  new={s['inserted']} already_seen={s['updated']}")
+    print(f"By source: {s['by_source']}")
     print(f"By direction: {s['by_direction']}   By type: {s['by_job_type']}")
     return 0
 
@@ -71,9 +82,12 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check-config", help="validate config/*.yaml and print a summary")
     sub.add_parser("init-db", help="create data/agent.db from db/schema.sql")
-    sub.add_parser("collect", help="run one collection now and write jobs to the database")
+    c = sub.add_parser("collect", help="run one collection now and write jobs to the database")
+    c.add_argument("--sources", default="lists,boards,workday", help="comma list from: lists, boards, workday")
     args = ap.parse_args(argv)
-    return {"check-config": cmd_check_config, "init-db": cmd_init_db, "collect": cmd_collect}[args.cmd]()
+    if args.cmd == "collect":
+        return cmd_collect(args.sources)
+    return {"check-config": cmd_check_config, "init-db": cmd_init_db}[args.cmd]()
 
 
 if __name__ == "__main__":

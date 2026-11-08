@@ -21,7 +21,7 @@ directions:
     name: Data Analyst
     enabled: true
     base_score: 72
-    title_include: [data analyst, analytics, business intelligence, "\\bbi\\b", business analyst, insights, reporting, analyst]
+    title_include: [data analyst, analytics, business intelligence, "\\bbi\\b", business analyst, insights, reporting, analyst]   # D30: keep every "analyst" title on purpose
     search_queries: [data analyst intern, analytics intern, business intelligence intern]
     key_skills: [SQL, Python, Tableau, Power BI, Excel, A/B testing, statistics]
     resume: profile/resumes/DA.pdf

@@ -30,7 +30,7 @@ def test_real_config_loads():
     cfg = load_config()
     assert [d.short for d in cfg.directions.enabled()] == ["AI_E", "DS", "DE", "PM", "DA"]  # ML is off
     b = cfg.sources.company_boards
-    assert (len(b.greenhouse), len(b.lever), len(b.ashby), len(b.unresolved)) == (76, 7, 38, 108)
+    assert (len(b.greenhouse), len(b.lever), len(b.ashby), len(b.unresolved)) == (77, 8, 42, 102)
     assert len(cfg.sources.github_lists) == 3
 
 

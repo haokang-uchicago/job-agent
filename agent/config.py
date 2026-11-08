@@ -87,11 +87,23 @@ class DirectionsConfig(_Strict):
 class InternPrefs(_Strict):
     enabled: bool
     terms: list[str]
+    title_keywords: list[str] = ["intern", "internship"]
+
+    @field_validator("title_keywords")
+    @classmethod
+    def _rx(cls, v: list[str]) -> list[str]:
+        return _check_regexes(v)
 
 
 class NewGradPrefs(_Strict):
     enabled: bool
     max_posting_age_days: int = Field(gt=0)
+    title_keywords: list[str] = ["new grad"]
+
+    @field_validator("title_keywords")
+    @classmethod
+    def _rx(cls, v: list[str]) -> list[str]:
+        return _check_regexes(v)
 
 
 class JobTypes(_Strict):
@@ -187,7 +199,8 @@ class WorkdayConfig(_Strict):
     discover_from_github_lists: bool = True
     extra_sites: list[WorkdaySite] = []
     queries_from_directions: bool = True
-    max_requests_per_minute: int = Field(gt=0, le=120)
+    max_requests_per_minute: int = Field(gt=0, le=120)   # per site (D29)
+    max_parallel_sites: int = Field(default=4, gt=0, le=16)
 
 
 class SourcesConfig(_Strict):

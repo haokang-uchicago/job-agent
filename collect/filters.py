@@ -19,14 +19,26 @@ NON_US = re.compile(
     r"china|beijing|shanghai|shenzhen|singapore|japan|tokyo|korea|seoul|taiwan|taipei|hong kong|israel|tel aviv|australia|sydney|"
     r"melbourne|netherlands|amsterdam|switzerland|zurich|spain|madrid|barcelona|poland|warsaw|krakow|mexico|brazil|sao paulo|"
     r"sweden|stockholm|denmark|copenhagen|finland|norway|italy|milan|czech|prague|romania|portugal|lisbon|vietnam|philippines|"
-    r"malaysia|uae|dubai|emea|apac|latam)\b|,\s*(ON|BC|QC|AB|NS|MB)\b",
+    r"malaysia|kuala lumpur|uae|dubai|mumbai|delhi|new delhi|kolkata|ahmedabad|manila|jakarta|indonesia|thailand|bangkok|"
+    r"hanoi|ho chi minh|new zealand|auckland|argentina|buenos aires|chile|colombia|bogota|medellin|peru|lima, peru|"
+    r"guadalajara|monterrey|egypt|cairo|turkey|istanbul|greece|athens|hungary|budapest|austria|vienna|belgium|brussels|"
+    r"luxembourg|edinburgh|manchester|belfast|south africa|johannesburg|cape town|kenya|nairobi|nigeria|lagos|saudi|riyadh|"
+    r"qatar|doha|serbia|belgrade|croatia|zagreb|ukraine|kyiv|bulgaria|sofia, bg|slovakia|bratislava|estonia|tallinn|"
+    r"latvia|riga|lithuania|vilnius|iceland|jiangsu|guangdong|zhejiang|suzhou|hangzhou|nanjing|chengdu|wuhan|"
+    r"emea|apac|latam)\b|,\s*(ON|BC|QC|AB|NS|MB)\b",
     re.I,
 )
 US_HINT = re.compile(r"\b(us|usa|united states|u\.s\.)\b", re.I)
 
 
-def is_us(locations: list[str]) -> bool:
-    """True if any location is (or may be) in the US. Unknown location counts as US."""
+def is_us(locations: list[str], title: str = "") -> bool:
+    """True if any location is (or may be) in the US. Unknown location counts as US.
+
+    Boards often put the city in the title ("Product Manager Intern - London, UK") and only
+    "In-Office" in the location field, so a non-US place in the title also counts.
+    """
+    if title and NON_US.search(title) and not US_HINT.search(title):
+        return False
     if not locations:
         return True
     return any(US_HINT.search(loc) or not NON_US.search(loc) for loc in locations)
@@ -68,3 +80,48 @@ class TitleRules:
         if any(a in c for a in self._agencies):
             return "staffing_agency"
         return None
+
+
+_SEASONS = ("summer", "fall", "autumn", "winter", "spring")
+
+
+@dataclass
+class JobTypeRules:
+    """Decide intern / new grad from the title alone (company boards and Workday have no type field)."""
+    _intern: re.Pattern
+    _new_grad: re.Pattern
+    _seasons: set[str]          # allowed seasons, from preferences terms ("Summer 2027" -> summer)
+    _years: set[str]            # allowed years ("2027")
+    intern_enabled: bool
+    new_grad_enabled: bool
+    max_age_days: int
+
+    @classmethod
+    def from_config(cls, cfg: AppConfig) -> JobTypeRules:
+        jt = cfg.preferences.job_types
+        words = [w.lower() for t in jt.intern.terms for w in t.split()]
+        return cls(
+            _intern=re.compile(r"\b(?:" + "|".join(jt.intern.title_keywords) + r")\b", re.I),
+            _new_grad=re.compile(r"\b(?:" + "|".join(jt.new_grad.title_keywords) + ")", re.I),
+            _seasons={w for w in words if w in _SEASONS},
+            _years={w for w in words if re.fullmatch(r"20\d\d", w)},
+            intern_enabled=jt.intern.enabled, new_grad_enabled=jt.new_grad.enabled,
+            max_age_days=jt.new_grad.max_posting_age_days,
+        )
+
+    def job_type(self, title: str) -> tuple[str | None, str | None]:
+        """Return (job_type, drop_reason). job_type is intern | new_grad | None."""
+        t = title.lower()
+        if self._intern.search(t):
+            if not self.intern_enabled:
+                return None, "drop_term"
+            seasons = {s for s in _SEASONS if re.search(rf"\b{s}\b", t)}
+            years = set(re.findall(r"\b20\d\d\b", t))
+            if seasons and not seasons & self._seasons:
+                return None, "drop_term"
+            if years and not years & self._years:
+                return None, "drop_term"
+            return "intern", None
+        if self._new_grad.search(t):
+            return ("new_grad", None) if self.new_grad_enabled else (None, "drop_term")
+        return None, "drop_not_entry_level"

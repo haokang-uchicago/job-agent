@@ -11,7 +11,7 @@ github_lists:
 #   lever:      https://api.lever.co/v0/postings/{slug}?mode=json
 #   ashby:      https://api.ashbyhq.com/posting-api/job-board/{slug}
 company_boards:
-  greenhouse:  # round-01 已确认，76 家
+  greenhouse:  # round-01 已确认 76 家；2026-11-08 每周重试新发现 1 家（optiver）
     - abnormalsecurity
     - affirm
     - airbnb
@@ -64,6 +64,7 @@ company_boards:
     - nextdoor
     - nuro
     - okta
+    - optiver
     - optiverus
     - peloton
     - pinterest
@@ -88,25 +89,29 @@ company_boards:
     - udemy
     - vercel
     - waymo
-  lever:  # round-01 已确认，7 家
+  lever:  # round-01 已确认 7 家；2026-11-08 每周重试新发现 1 家（docusign）
     - anyscale
     - belvederetrading
+    - docusign
     - jamcity
     - palantir
     - shieldai
     - spotify
     - zoox
-  ashby:  # round-01 已确认，38 家
+  ashby:  # round-01 已确认 38 家；2026-11-08 每周重试新发现 4 家（bumble、confluent、goodrx、wiz）
     - applied
     - baseten
     - benchling
+    - bumble
     - cerebras
     - cohere
+    - confluent
     - cursor
     - decagon
     - drata
     - elevenlabs
     - fireworks
+    - goodrx
     - harvey
     - hex
     - insitro
@@ -134,15 +139,15 @@ company_boards:
     - vanta
     - weaviate
     - whoop
+    - wiz
     - writer
-  unresolved:  # round-01 三个系统都没应答的 slug（108 个），每周重试一次，可能用 Workday 或别的系统
+  unresolved:  # 三个系统都没应答的 slug（round-01 108 个，2026-11-08 找到 6 个后剩 102 个），每周重试一次，可能用 Workday 或别的系统
     - tempus
     - avant
     - carscom
     - vividseats
     - grubhub
     - peak6
-    - optiver
     - wolverinetrading
     - hudsonrivertrading
     - cmegroup
@@ -160,7 +165,6 @@ company_boards:
     - uptake
     - ampushealth
     - m1finance
-    - goodrx
     - perplexityai
     - glean
     - rippling
@@ -193,7 +197,6 @@ company_boards:
     - hinge
     - match
     - tinder
-    - bumble
     - yelp
     - zillow
     - redfin
@@ -209,8 +212,6 @@ company_boards:
     - atlassian
     - hubspot
     - zoom
-    - docusign
-    - confluent
     - hashicorp
     - wix
     - shopify
@@ -231,7 +232,6 @@ company_boards:
     - 23andme
     - grail
     - verily
-    - wiz
     - crowdstrike
     - sentinelone
     - mckinsey
@@ -249,6 +249,7 @@ workday:
   discover_from_github_lists: true   # 从清单里已有的 myworkdayjobs.com 链接反推招聘站（round-01 推出 294 个）
   extra_sites: []                    # 手动补充：{tenant: ..., host: ..., site: ...}
   queries_from_directions: true      # 搜索词读 directions.yaml 里各方向的 search_queries
-  max_requests_per_minute: 30        # 非官方接口，务必限速
+  max_requests_per_minute: 30        # 非官方接口，务必限速。按每个招聘站计算（D29）
+  max_parallel_sites: 4              # 最多同时查几个招聘站（D29）
 
 # 以后可加：smartrecruiters、adzuna（需免费 key）、usajobs（需免费 key）
