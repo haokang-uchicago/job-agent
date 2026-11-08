@@ -71,7 +71,13 @@ def cmd_collect(sources: str) -> int:
         for k in ("boards_no_answer", "unresolved_found"):
             if st.get(k):
                 print(f"  {'':18} {k}: {', '.join(st[k])}")
-    print(f"Unique jobs: {s['total_unique']}  new={s['inserted']} already_seen={s['updated']}")
+    print(f"Unique jobs this run: {s['total_unique']}  (rows added {s['inserted']}, seen again {s['updated']}, "
+          f"merged into an existing row {s['merged']})")
+    if s["baseline"]:
+        print("This was the first full collection: it is the baseline, so none of these jobs count as new (D26).")
+    elif not s["full"]:
+        print("Partial run (not every source): it does not close jobs or set the baseline.")
+    print(f"New jobs: {s['new']}   Closed (missing {load_config().sources.close_after_missed_runs} full runs): {s['closed']}")
     print(f"By source: {s['by_source']}")
     print(f"By direction: {s['by_direction']}   By type: {s['by_job_type']}")
     return 0

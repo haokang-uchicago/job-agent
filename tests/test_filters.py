@@ -53,6 +53,15 @@ def test_exclusion(rules, title, company, reason):
     (["London, UK"], False),
     (["London, UK", "New York, NY"], True),
     (["Suzhou, Jiangsu"], False),
+    (["Remote in Finland", "Remote in Czechia", "Remote in Monaco", "Remote in Jersey"], False),
+    (["Jersey City, NJ"], True),
+    (["Brno, Czechia"], False),
+    (["SGP - Woodlands"], False),
+    (["POL-Gdynia-3T Office Park"], False),
+    (["Montréal"], False),
+    (["Panama City, FL"], True),       # US state code wins over a foreign name
+    (["Dublin, OH"], True),
+    (["Moscow, ID"], True),
 ])
 def test_is_us(locs, ok):
     assert is_us(locs) is ok

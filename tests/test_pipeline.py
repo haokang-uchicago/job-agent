@@ -59,6 +59,39 @@ def test_full_run_dedups_across_sources(setup):
         assert conn.execute("SELECT COUNT(*) FROM jobs WHERE source = 'workday' AND company = 'Morningstar'").fetchone()[0] == 1
         run = conn.execute("SELECT ok, summary FROM runs").fetchone()
         assert run["ok"] == 1 and '"total_unique": 8' in run["summary"]
+        # first full run is the baseline (D26)
+        assert s["full"] and s["baseline"] and s["new"] == 0
+
+
+def test_baseline_then_new_then_closed(setup, monkeypatch):
+    cfg, db = setup
+    extra = {"on": False}
+    base_handler = handler
+
+    def with_extra(req):
+        r = base_handler(req)
+        if extra["on"] and "boards-api.greenhouse.io/v1/boards/tempus/" in str(req.url):
+            return httpx.Response(200, json={"jobs": [{"title": "Data Engineer Intern", "company_name": "Tempus",
+                                                       "absolute_url": "https://job-boards.greenhouse.io/tempus/jobs/999",
+                                                       "location": {"name": "Chicago, IL"}}]})
+        return r
+
+    with closing(connect(db)) as conn, httpx.Client(transport=httpx.MockTransport(with_extra)) as client:
+        s1 = pipeline.run_collect(conn, cfg, client, now=NOW)
+        extra["on"] = True
+        s2 = pipeline.run_collect(conn, cfg, client, now=NOW + timedelta(days=1))
+        assert s1["baseline"] and not s2["baseline"]
+        assert s2["new"] == 1 and s2["inserted"] == 1
+        new_title = conn.execute("SELECT title FROM jobs WHERE id = ?", (s2["new_ids"][0],)).fetchone()[0]
+        assert new_title == "Data Engineer Intern"
+        # the Tempus Data Scientist posting itself is now missing from the board but still in the lists,
+        # so nothing closes; then the new job disappears for 3 full runs -> closed
+        extra["on"] = False
+        closed = [pipeline.run_collect(conn, cfg, client, now=NOW + timedelta(days=d))["closed"] for d in (2, 3, 4)]
+        assert closed == [0, 0, 1]
+        # partial runs never close anything or count as full
+        sp = pipeline.run_collect(conn, cfg, client, now=NOW + timedelta(days=9), sources=("lists",))
+        assert not sp["full"] and sp["closed"] == 0
 
 
 def test_unresolved_slugs_retried_weekly(setup):

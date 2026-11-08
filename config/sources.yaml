@@ -1,6 +1,8 @@
 # 岗位来源配置。阶段 1 由采集模块读取。
 # 来源：旧版 collect_lists.py 的 REPOS、sweep_boards.py 的 SLUGS（229 个）和 round-01 的解析结果（121 个有应答）、sweep_workday.py。
 
+close_after_missed_runs: 3   # D31: not seen in this many consecutive full collections -> closed
+
 github_lists:
   - {name: simplify_intern,  repo: SimplifyJobs/Summer2027-Internships, job_type: intern}
   - {name: simplify_newgrad, repo: SimplifyJobs/New-Grad-Positions,     job_type: new_grad}

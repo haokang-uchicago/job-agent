@@ -1,10 +1,12 @@
 """Collection pipeline (DESIGN 7.1).
 
-Phase 1 so far: GitHub lists -> company boards (Greenhouse / Lever / Ashby) -> Workday -> jobs table.
-Later steps add incremental closing, enrich, H-1B and scoring here.
+Phase 1 so far: GitHub lists -> company boards (Greenhouse / Lever / Ashby) -> Workday -> jobs table,
+with cross-source merging, closing of vanished postings and the first-run baseline.
+Later steps add enrich, H-1B and scoring here.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import traceback
 from collections import Counter
@@ -19,7 +21,7 @@ from agent.paths import DATA_DIR
 from agent.runs import finish_run, start_run
 from collect.models import Job
 from collect.sources import boards, github_lists, workday
-from collect.store import upsert_jobs
+from collect.store import close_missing, get_baseline, set_baseline, upsert_jobs
 from collect.urls import board_key
 
 ALL_SOURCES = ("lists", "boards", "workday")
@@ -39,6 +41,16 @@ def _known_from_db(conn: sqlite3.Connection) -> tuple[dict[tuple[str, str], str]
 def _unresolved_due(conn: sqlite3.Connection, now: datetime) -> bool:
     row = conn.execute("SELECT value FROM settings WHERE key = ?", (UNRESOLVED_KEY,)).fetchone()
     return row is None or now - datetime.fromisoformat(row["value"]) >= UNRESOLVED_EVERY
+
+
+def _previous_full_runs(conn: sqlite3.Connection, limit: int) -> list[datetime]:
+    out = []
+    for row in conn.execute("SELECT started_at, summary FROM runs WHERE task = 'collect' AND ok = 1 ORDER BY id DESC"):
+        if json.loads(row["summary"] or "{}").get("full"):
+            out.append(datetime.fromisoformat(row["started_at"]))
+            if len(out) >= limit:
+                break
+    return out
 
 
 def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, now: datetime | None = None,
@@ -77,14 +89,34 @@ def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, 
 
         # the same posting can come from several sources: keep the first one seen (lists > boards > workday)
         unique = list({j.id: j for j in reversed(jobs)}.values())[::-1]
-        counts = upsert_jobs(conn, unique, now.isoformat(timespec="seconds"))
+        res = upsert_jobs(conn, unique, now.isoformat(timespec="seconds"))
+
+        # Full = every source ran and every GitHub list downloaded. Only full runs set the baseline
+        # and count toward closing (D26, D31): a partial run must not make other sources' jobs look gone.
+        full = set(sources) == set(ALL_SOURCES) and not any(
+            isinstance(v, dict) and "error" in v for k, v in report.items() if k not in ("boards", "workday"))
+        baseline = get_baseline(conn)
+        is_baseline = full and baseline is None
+        if is_baseline:
+            set_baseline(conn, now)
+        new_ids = [] if (is_baseline or (baseline is None)) else res.inserted
+        closed = 0
+        if full:
+            starts = [now] + _previous_full_runs(conn, cfg.sources.close_after_missed_runs - 1)
+            closed = close_missing(conn, starts, cfg.sources.close_after_missed_runs, now)
+
         summary = {
             "sources": report,
+            "full": full,
+            "baseline": is_baseline,
             "total_unique": len(unique),
             "by_source": dict(Counter(j.source for j in unique).most_common()),
             "by_direction": dict(Counter(j.direction for j in unique).most_common()),
             "by_job_type": dict(Counter(j.job_type for j in unique)),
-            **counts,
+            **res.counts(),
+            "new": len(new_ids),            # handed to auto-prepare from phase 4 on
+            "new_ids": new_ids,
+            "closed": closed,
         }
         finish_run(conn, run_id, datetime.now(now.tzinfo), ok=True, summary=summary)
         return summary

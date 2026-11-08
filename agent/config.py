@@ -204,6 +204,7 @@ class WorkdayConfig(_Strict):
 
 
 class SourcesConfig(_Strict):
+    close_after_missed_runs: int = Field(default=3, ge=1)   # D31
     github_lists: list[GithubList]
     company_boards: CompanyBoards
     workday: WorkdayConfig

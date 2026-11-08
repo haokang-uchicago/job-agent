@@ -1,8 +1,15 @@
 from contextlib import closing
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from collect.models import Job
-from collect.store import upsert_jobs
+from collect.store import close_missing, get_baseline, job_key, new_jobs_on, set_baseline, upsert_jobs
 from db.database import connect, init_db
+
+TZ = ZoneInfo("America/Chicago")
+D1 = datetime(2026, 11, 7, 7, 0, tzinfo=TZ)
 
 
 def _job(**kw):
@@ -11,28 +18,91 @@ def _job(**kw):
     return Job(**{**base, **kw})
 
 
-def test_insert_then_update_keeps_first_seen(tmp_path):
+@pytest.fixture
+def conn(tmp_path):
     db = tmp_path / "agent.db"
     init_db(db)
-    with closing(connect(db)) as conn:
-        assert upsert_jobs(conn, [_job()], "2026-11-07T07:00:00-06:00") == {"inserted": 1, "updated": 0}
-        # same posting from another source the next day: same id, not new
-        again = _job(source="greenhouse", url="https://job-boards.greenhouse.io/acme/jobs/1?utm_source=x",
-                     locations=["Chicago, IL"])
-        assert upsert_jobs(conn, [again], "2026-11-08T07:00:00-06:00") == {"inserted": 0, "updated": 1}
-        row = conn.execute("SELECT * FROM jobs").fetchone()
-        assert row["first_seen"].startswith("2026-11-07") and row["last_seen"].startswith("2026-11-08")
-        assert row["source"] == "simplify_intern"      # original source kept
-        assert row["location"] == "Chicago, IL"         # empty field filled
-        assert row["ats"] == "greenhouse"
+    with closing(connect(db)) as c:
+        yield c
 
 
-def test_reopens_closed_job(tmp_path):
-    db = tmp_path / "agent.db"
-    init_db(db)
-    with closing(connect(db)) as conn:
-        upsert_jobs(conn, [_job()], "2026-11-07T07:00:00-06:00")
-        conn.execute("UPDATE jobs SET is_open = 0, closed_at = '2026-11-08'")
-        upsert_jobs(conn, [_job()], "2026-11-09T07:00:00-06:00")
-        row = conn.execute("SELECT is_open, closed_at FROM jobs").fetchone()
-        assert row["is_open"] == 1 and row["closed_at"] is None
+def _iso(d: datetime) -> str:
+    return d.isoformat(timespec="seconds")
+
+
+def test_insert_then_update_keeps_first_seen(conn):
+    assert upsert_jobs(conn, [_job()], _iso(D1)).counts() == {"inserted": 1, "updated": 0, "merged": 0}
+    again = _job(source="greenhouse", url="https://job-boards.greenhouse.io/acme/jobs/1?utm_source=x", locations=["Chicago, IL"])
+    assert upsert_jobs(conn, [again], _iso(D1 + timedelta(days=1))).counts() == {"inserted": 0, "updated": 1, "merged": 0}
+    row = conn.execute("SELECT * FROM jobs").fetchone()
+    assert row["first_seen"].startswith("2026-11-07") and row["last_seen"].startswith("2026-11-08")
+    assert row["source"] == "simplify_intern" and row["location"] == "Chicago, IL"
+
+
+def test_same_company_title_type_merged(conn):
+    # Palantir-style: one role posted once per city, each with its own URL
+    a = _job(company="Palantir", title="Forward Deployed Engineer, Internship", url="https://jobs.lever.co/palantir/0b2c6a41-5a6c-4a0b-9c47-0d4f1e5e2a11", locations=["New York, NY"])
+    b = _job(company="palantir", title="Forward Deployed Engineer - Internship", url="https://jobs.lever.co/palantir/1b2c6a41-5a6c-4a0b-9c47-0d4f1e5e2a11", locations=["Washington, D.C."])
+    res = upsert_jobs(conn, [a, b], _iso(D1))
+    assert res.counts() == {"inserted": 1, "updated": 0, "merged": 1}
+    rows = conn.execute("SELECT location FROM jobs").fetchall()
+    assert [r["location"] for r in rows] == ["New York, NY; Washington, D.C."]
+    # next day the second URL alone still maps to the same row
+    res = upsert_jobs(conn, [b], _iso(D1 + timedelta(days=1)))
+    assert res.counts() == {"inserted": 0, "updated": 0, "merged": 1}
+    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+
+
+def test_intern_and_new_grad_not_merged(conn):
+    upsert_jobs(conn, [_job(), _job(job_type="new_grad", url="https://boards.greenhouse.io/acme/jobs/2")], _iso(D1))
+    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 2
+
+
+def test_job_key_normalises_punctuation_and_case():
+    assert job_key("Acme, Inc.", "Data Analyst — Intern", "intern") == job_key("acme inc", "data analyst intern", "intern")
+
+
+def test_direction_follows_config(conn):
+    upsert_jobs(conn, [_job(direction="DA")], _iso(D1))
+    upsert_jobs(conn, [_job(direction="DS")], _iso(D1 + timedelta(days=1)))
+    assert conn.execute("SELECT direction FROM jobs").fetchone()[0] == "DS"
+
+
+def test_close_after_three_missed_full_runs_and_reopen(conn):
+    runs = [D1 + timedelta(days=i) for i in range(5)]
+    upsert_jobs(conn, [_job()], _iso(runs[0]))
+    # runs 1..3 do not see it
+    for i in (1, 2):
+        assert close_missing(conn, sorted(runs[: i + 1], reverse=True), 3, runs[i]) == 0
+    assert close_missing(conn, sorted(runs[:4], reverse=True), 3, runs[3]) == 1
+    row = conn.execute("SELECT is_open, closed_at FROM jobs").fetchone()
+    assert row["is_open"] == 0 and row["closed_at"].startswith("2026-11-10")
+    # it comes back
+    upsert_jobs(conn, [_job()], _iso(runs[4]))
+    row = conn.execute("SELECT is_open, closed_at FROM jobs").fetchone()
+    assert row["is_open"] == 1 and row["closed_at"] is None
+
+
+def test_nothing_closed_before_enough_full_runs(conn):
+    upsert_jobs(conn, [_job()], _iso(D1))
+    assert close_missing(conn, [D1 + timedelta(days=2), D1 + timedelta(days=1)], 3, D1 + timedelta(days=2)) == 0
+
+
+def test_close_ignores_dst_offset_change(conn):
+    # first_seen in CDT (-05:00), cutoff in CST (-06:00): compare as datetimes, not strings
+    summer = datetime(2026, 10, 31, 23, 30, tzinfo=TZ)
+    upsert_jobs(conn, [_job()], _iso(summer))
+    later = [datetime(2026, 11, 1, 0, 30, tzinfo=TZ) + timedelta(hours=h) for h in (0, 1, 2)]
+    assert close_missing(conn, sorted([summer] + later[:2], reverse=True), 3, later[1]) == 0
+
+
+def test_baseline_and_new_jobs_on(conn):
+    assert new_jobs_on(conn, D1.date()) == []                 # no baseline yet: nothing is new
+    upsert_jobs(conn, [_job()], _iso(D1))
+    set_baseline(conn, D1)
+    assert get_baseline(conn) == D1
+    assert new_jobs_on(conn, D1.date()) == []                 # baseline jobs are not new
+    later = D1 + timedelta(hours=5)                           # same calendar day, later run
+    upsert_jobs(conn, [_job(url="https://boards.greenhouse.io/acme/jobs/9", title="Data Engineer Intern", direction="DE")], _iso(later))
+    assert [r["title"] for r in new_jobs_on(conn, D1.date())] == ["Data Engineer Intern"]
+    assert new_jobs_on(conn, date(2026, 11, 8)) == []

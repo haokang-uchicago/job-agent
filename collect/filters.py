@@ -18,17 +18,26 @@ NON_US = re.compile(
     r"scotland|ireland|dublin|germany|berlin|munich|france|paris|india|bangalore|bengaluru|hyderabad|pune|chennai|gurgaon|noida|"
     r"china|beijing|shanghai|shenzhen|singapore|japan|tokyo|korea|seoul|taiwan|taipei|hong kong|israel|tel aviv|australia|sydney|"
     r"melbourne|netherlands|amsterdam|switzerland|zurich|spain|madrid|barcelona|poland|warsaw|krakow|mexico|brazil|sao paulo|"
-    r"sweden|stockholm|denmark|copenhagen|finland|norway|italy|milan|czech|prague|romania|portugal|lisbon|vietnam|philippines|"
+    r"sweden|stockholm|denmark|copenhagen|finland|norway|italy|milan|czech(?:ia)?|prague|romania|portugal|lisbon|vietnam|philippines|"
     r"malaysia|kuala lumpur|uae|dubai|mumbai|delhi|new delhi|kolkata|ahmedabad|manila|jakarta|indonesia|thailand|bangkok|"
     r"hanoi|ho chi minh|new zealand|auckland|argentina|buenos aires|chile|colombia|bogota|medellin|peru|lima, peru|"
     r"guadalajara|monterrey|egypt|cairo|turkey|istanbul|greece|athens|hungary|budapest|austria|vienna|belgium|brussels|"
     r"luxembourg|edinburgh|manchester|belfast|south africa|johannesburg|cape town|kenya|nairobi|nigeria|lagos|saudi|riyadh|"
     r"qatar|doha|serbia|belgrade|croatia|zagreb|ukraine|kyiv|bulgaria|sofia, bg|slovakia|bratislava|estonia|tallinn|"
     r"latvia|riga|lithuania|vilnius|iceland|jiangsu|guangdong|zhejiang|suzhou|hangzhou|nanjing|chengdu|wuhan|"
-    r"emea|apac|latam)\b|,\s*(ON|BC|QC|AB|NS|MB)\b",
+    r"russia|belarus|minsk|slovenia|ljubljana|north macedonia|monaco|guernsey|(?<!new )jersey(?! city)|faroe|andorra|"
+    r"svalbard|liechtenstein|san marino|vatican|holy see|malta|albania|moldova|isle of man|åland|aland islands|gibraltar|"
+    r"montenegro|bosnia|kosovo|cyprus|tbilisi|armenia|yerevan|azerbaijan|kazakhstan|pakistan|karachi|lahore|"
+    r"bangladesh|dhaka|sri lanka|colombo|nepal|morocco|tunisia|ghana|europe|emea|apac|latam|"
+    r"montréal|calgary|edmonton|ottawa|winnipeg|halifax|glasgow|newcastle|cheltenham|stevenage|knutsford|rotterdam|"
+    r"eindhoven|oslo|milano|pozzuoli|praha|gdynia|cluj|rotkreuz|schwalbach|costa rica|panama|taguig|putrajaya|petaling jaya)\b|^(?:SGP|POL|IND|CAN|GBR|DEU|FRA|MEX|BRA|CHN|JPN|IRL|NLD|ESP|ITA|ROU|PHL|MYS)\s*-|,\s*(ON|BC|QC|AB|NS|MB)\b",
     re.I,
 )
 US_HINT = re.compile(r"\b(us|usa|united states|u\.s\.)\b", re.I)
+# "Panama City, FL", "Dublin, OH", "Newcastle, WA": a US state code after the city wins over a foreign name.
+US_STATE = re.compile(
+    r",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|"
+    r"OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|PR)\b")
 
 
 def is_us(locations: list[str], title: str = "") -> bool:
@@ -41,7 +50,7 @@ def is_us(locations: list[str], title: str = "") -> bool:
         return False
     if not locations:
         return True
-    return any(US_HINT.search(loc) or not NON_US.search(loc) for loc in locations)
+    return any(US_HINT.search(loc) or US_STATE.search(loc) or not NON_US.search(loc) for loc in locations)
 
 
 @dataclass
