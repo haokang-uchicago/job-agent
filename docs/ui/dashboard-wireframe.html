@@ -1,0 +1,538 @@
+<!-- Wireframe v3: layout only. Grayscale on purpose; blue boxes are review notes, not part of the UI. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>求职 Dashboard 线框图</title>
+<style>
+:root{
+  --bg:#ffffff; --surface:#f5f5f5; --fill:#e4e4e4; --line:#d2d2d2; --line-strong:#9e9e9e;
+  --text:#1b1b1b; --muted:#6a6a6a; --anno:#2a64a8; --anno-bg:#edf3fa;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme: dark;
+    --bg:#181818; --surface:#212121; --fill:#2e2e2e; --line:#3b3b3b; --line-strong:#6e6e6e;
+    --text:#ececec; --muted:#9c9c9c; --anno:#86b6ea; --anno-bg:#1b2836;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--anno);outline-offset:2px}
+
+/* review bar (not part of the product) */
+.review{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 20px;background:var(--anno-bg);color:var(--anno);font-size:13px}
+.review label{display:flex;gap:6px;align-items:center;cursor:pointer}
+
+/* app chrome */
+header{display:flex;align-items:center;gap:24px;padding:0 20px;height:56px;border-bottom:1px solid var(--line)}
+.brand{font-weight:650}
+nav{display:flex;gap:4px;flex:1}
+nav button{border:0;background:none;padding:8px 14px;border-radius:6px;color:var(--muted)}
+nav button[aria-current="page"]{background:var(--fill);color:var(--text);font-weight:600}
+.meta{color:var(--muted);font-size:13px;white-space:nowrap}
+.gear{border:1px solid var(--line);background:none;width:34px;height:34px;border-radius:6px}
+
+main{max-width:1080px;margin:0 auto;padding:28px 20px 80px}
+section.page{display:none}
+section.page.on{display:block}
+h2{font-size:20px;margin:0 0 4px}
+h3{font-size:16px;margin:0}
+.sub{color:var(--muted);margin:0 0 20px}
+.block{margin-bottom:36px}
+.block-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+.link{border:0;background:none;color:var(--muted);text-decoration:underline;padding:0}
+
+/* rows */
+.list{border:1px solid var(--line);border-radius:8px}
+.row{display:grid;align-items:center;gap:14px;padding:12px 16px;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.todo .row{grid-template-columns:96px 1fr auto}
+.jobs .row{grid-template-columns:1.1fr 1.6fr 64px 1fr 56px 88px 80px}
+.jobs .row.click{cursor:pointer}
+.jobs .row.click:hover{background:var(--surface)}
+.jobs .hdr{color:var(--muted);font-size:13px;padding-top:8px;padding-bottom:8px}
+.tag{display:inline-block;border:1px solid var(--line-strong);border-radius:4px;padding:1px 7px;font-size:12px;white-space:nowrap;justify-self:start}
+.score{font-weight:650;font-variant-numeric:tabular-nums}
+.small{font-size:13px;color:var(--muted)}
+.btn{border:1px solid var(--line-strong);background:var(--bg);border-radius:6px;padding:6px 12px;white-space:nowrap}
+.btn.primary{background:var(--text);color:var(--bg);border-color:var(--text)}
+.co{font-weight:600}
+
+.stats{display:flex;flex-wrap:wrap;gap:28px;padding:14px 0;border-top:1px solid var(--line)}
+.stats b{font-size:18px;margin-right:6px;font-variant-numeric:tabular-nums}
+
+/* filters */
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+.seg{display:flex;border:1px solid var(--line-strong);border-radius:6px;overflow:hidden}
+.seg button{border:0;border-left:1px solid var(--line);background:none;padding:6px 12px}
+.seg button:first-child{border-left:0}
+.seg button.on{background:var(--fill);font-weight:600}
+select,input[type=text]{border:1px solid var(--line-strong);background:var(--bg);color:var(--text);border-radius:6px;padding:6px 10px;font:inherit}
+input[type=text]{flex:1;min-width:180px}
+
+/* kanban */
+.board{display:grid;grid-template-columns:repeat(5,minmax(180px,1fr));gap:12px;overflow-x:auto;padding-bottom:6px}
+.col{background:var(--surface);border-radius:8px;padding:10px;min-height:260px}
+.col h3{font-size:14px;margin:2px 4px 10px;display:flex;justify-content:space-between}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:8px;cursor:grab}
+.card .t{font-size:14px;margin:2px 0 6px}
+.card .mail{border-style:dashed;border-color:var(--line-strong)}
+.empty{color:var(--muted);font-size:13px;text-align:center;padding:24px 0}
+details.closed{margin-top:16px;border:1px solid var(--line);border-radius:8px;padding:10px 16px}
+details.closed summary{cursor:pointer;color:var(--muted)}
+
+/* knowledge base */
+.qa .row{grid-template-columns:1.4fr 1fr 120px 60px}
+.ask{border:1px solid var(--line-strong);border-radius:8px;padding:14px 16px;margin-bottom:10px}
+.ask .q{margin:0 0 4px}
+.ask .from{margin:0 0 10px}
+.ask .ctl{display:flex;gap:8px;flex-wrap:wrap}
+
+/* drawer */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.25);display:none}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--bg);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .2s ease;display:flex;flex-direction:column}
+.open .scrim{display:block}
+.open .drawer{transform:none}
+.d-head{padding:18px 20px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px}
+.d-body{padding:16px 20px;overflow:auto;flex:1}
+.d-body h4{margin:18px 0 6px;font-size:14px}
+.d-body h4:first-child{margin-top:0}
+.d-body ul{margin:0;padding-left:18px}
+.bar{height:9px;background:var(--fill);border-radius:3px;margin:8px 0}
+.d-foot{padding:14px 20px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px}
+.dv{display:none;flex-direction:column;flex:1;min-height:0}
+.dv.on{display:flex}
+.grow{flex:1}
+.steps{margin:0;padding-left:22px}
+.steps li{margin-bottom:14px;color:var(--muted)}
+.steps li b{color:var(--text);font-weight:600}
+.steps li.done b::after{content:" ✓";color:var(--muted)}
+.steps li.now{color:var(--text)}
+.steps li.now::marker{font-weight:700}
+.x{border:0;background:none;font-size:20px;line-height:1;color:var(--muted)}
+
+
+/* review overlay */
+.review-wrap{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:5}
+.review-wrap.on{display:flex}
+.rv-top{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid var(--line)}
+.rv-grid{flex:1;min-height:0;display:grid;grid-template-columns:240px minmax(0,1fr) 300px}
+.rv-queue{border-right:1px solid var(--line);padding:12px;overflow:auto}
+.q-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;border:1px solid transparent;background:none;border-radius:6px;padding:10px 12px;margin-bottom:6px}
+.q-item.on{background:var(--fill);border-color:var(--line-strong)}
+.rv-main{padding:20px 28px;overflow:auto}
+.rv-head{margin-bottom:14px}
+.files{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:22px}
+.file{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.rv-sec{margin-bottom:22px}
+.rv-sec h4{margin:0 0 8px;font-size:15px}
+.qa-item{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:8px}
+.need-tempus .qa-item{border-color:var(--line-strong);border-width:2px}
+.qa-item .q{margin:0 0 8px}
+.qa-item .ctl{display:flex;gap:8px;flex-wrap:wrap}
+.qa-item textarea{width:100%;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;padding:8px 10px;resize:vertical}
+.src{font-size:12px;border:1px dashed var(--line-strong);border-radius:4px;padding:1px 6px;color:var(--muted);margin-left:6px;white-space:nowrap}
+.ans{font-weight:600}
+.rest summary{cursor:pointer}
+.row.kv{grid-template-columns:1fr 1fr}
+.rv-side{border-left:1px solid var(--line);padding:16px;overflow:auto}
+.rv-side h4{margin:0 0 10px;font-size:14px}
+.shot{height:150px;background:var(--surface);border:1px solid var(--line);border-radius:6px;margin-bottom:10px;display:flex;align-items:flex-end;padding:8px;cursor:zoom-in}
+.rv-foot{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:14px 20px;border-top:1px solid var(--line)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+@media (max-width:1000px){.rv-grid{grid-template-columns:1fr;overflow:auto}.rv-queue,.rv-side{border:0;border-bottom:1px solid var(--line)}.rv-main{overflow:visible}}
+
+/* settings */
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);width:min(520px,94%);padding:0}
+dialog::backdrop{background:rgba(0,0,0,.3)}
+.set-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 20px;border-top:1px solid var(--line)}
+
+/* review notes */
+.anno{display:none;border:1px dashed var(--anno);background:var(--anno-bg);color:var(--anno);border-radius:6px;padding:8px 12px;font-size:13px;margin:8px 0 12px}
+body.notes .anno{display:block}
+
+@media (max-width:760px){
+  header{flex-wrap:wrap;height:auto;padding:10px 16px;gap:8px}
+  nav{order:3;flex-basis:100%;overflow-x:auto}
+  .jobs .row{grid-template-columns:1fr auto;row-gap:4px}
+  .jobs .row > :nth-child(n+3):not(:last-child){display:none}
+  .jobs .hdr{display:none}
+  .todo .row{grid-template-columns:1fr;gap:6px}
+  .qa .row{grid-template-columns:1fr auto}
+  .qa .row > :nth-child(3){display:none}
+}
+@media (prefers-reduced-motion: reduce){.drawer{transition:none}}
+</style>
+
+<body class="notes">
+<div class="review">
+  <span>线框图 v3：只看布局和内容，颜色和样式之后再定。以下数据都是示例。</span>
+  <label><input type="checkbox" id="noteToggle" checked> 显示说明</label>
+</div>
+
+<header>
+  <div class="brand">求职助手</div>
+  <nav aria-label="页面">
+    <button data-page="today" aria-current="page">今天</button>
+    <button data-page="jobs">岗位</button>
+    <button data-page="apps">我的申请</button>
+    <button data-page="kb">知识库</button>
+  </nav>
+  <span class="meta">岗位更新于 07:00，邮件检查于 15:00</span>
+  <button class="gear" id="gearBtn" aria-label="设置">⚙</button>
+</header>
+
+<main>
+<!-- ============ 今天 ============ -->
+<section class="page on" id="today">
+  <h2>11 月 5 日，星期四</h2>
+  <p class="sub">4 件事需要你处理，今天有 12 个新岗位</p>
+  <div class="anno">首页只回答“今天该做什么”。从上到下的顺序就是优先级：先处理别人在等你的事，再看新岗位。</div>
+
+  <div class="block">
+    <div class="block-head"><h3>需要你处理</h3></div>
+    <div class="list todo">
+      <div class="row"><span class="tag">待确认</span><div>3 份自动申请已经填好，等你检查后提交<div class="small">Tempus AI、Morningstar、CME Group。其中 1 份还差 2 个答案</div></div><button class="btn primary" data-review="tempus">开始检查</button></div>
+      <div class="row"><span class="tag">需要接手</span><div><span class="co">Discover</span> Data Engineer Intern<div class="small">Workday 要求先创建账号，agent 停在了这一步</div></div><button class="btn">打开申请页</button></div>
+      <div class="row"><span class="tag">笔试邀请</span><div><span class="co">Plaid</span> Data Science Intern<div class="small">11/4 收到在线笔试邀请，11/9 截止</div></div><button class="btn">打开邮件</button></div>
+      <div class="row"><span class="tag">需要跟进</span><div><span class="co">Braze</span> Data Scientist Intern<div class="small">已申请 15 天，还没有回复</div></div><button class="btn">写跟进邮件</button></div>
+    </div>
+    <div class="anno">填好等你检查的申请、agent 处理不了要你接手的、邮件追踪发现的事项、到期提醒，都汇总在这里。待确认的申请合成一条，点进去一份接一份地检查。每条只有一个按钮，就是下一步要做的事。处理完自动消失。</div>
+  </div>
+
+  <div class="block">
+    <div class="block-head"><h3>今天新出现的岗位</h3><button class="link" data-goto="jobs">查看全部 12 个</button></div>
+    <div class="list jobs">
+      <div class="row click" data-open><span class="co">Tempus AI</span><span>Data Scientist Intern, Summer 2027</span><span class="tag">DS</span><span class="small">Chicago, IL</span><span class="score">91</span><span class="small">有担保记录</span><button class="btn">查看</button></div>
+      <div class="row click" data-open><span class="co">Morningstar</span><span>Data Engineering Intern</span><span class="tag">DE</span><span class="small">Chicago, IL</span><span class="score">87</span><span class="small">有担保记录</span><button class="btn">查看</button></div>
+      <div class="row click" data-open><span class="co">Databricks</span><span>AI Engineer, New Grad 2027</span><span class="tag">AI E</span><span class="small">San Francisco, CA</span><span class="score">85</span><span class="small">明确提供</span><button class="btn">查看</button></div>
+      <div class="row click" data-open><span class="co">Braze</span><span>Product Manager Intern</span><span class="tag">PM</span><span class="small">Chicago / 远程</span><span class="score">80</span><span class="small">有担保记录</span><button class="btn">查看</button></div>
+      <div class="row click" data-open><span class="co">Sprout Social</span><span>Data Analyst Intern</span><span class="tag">DA</span><span class="small">Chicago, IL</span><span class="score">78</span><span class="small">未知</span><button class="btn">查看</button></div>
+    </div>
+    <div class="anno">只显示分数最高的 5 个，按分数排序。点任意一行打开右侧详情面板。</div>
+  </div>
+
+  <div class="stats">
+    <span><b>14</b>已申请</span><span><b>9</b>等待回复</span><span><b>1</b>本周面试</span><span><b>2</b>本周被拒</span>
+  </div>
+  <div class="anno">进度概况只用一行数字，取代旧版的统计页和图表。</div>
+</section>
+
+<!-- ============ 岗位 ============ -->
+<section class="page" id="jobs">
+  <h2>岗位</h2>
+  <p class="sub">286 个符合条件、仍在招的岗位</p>
+  <div class="filters">
+    <div class="seg" role="group" aria-label="方向">
+      <button class="on">全部</button><button>DE</button><button>DA</button><button>DS</button><button>AI E</button><button>PM</button>
+    </div>
+    <select aria-label="类型"><option>实习 + 全职</option><option>实习</option><option>全职</option></select>
+    <select aria-label="地点"><option>所有地点</option><option>芝加哥</option><option>加州</option><option>远程</option></select>
+    <input type="text" placeholder="搜索公司或职位" aria-label="搜索">
+  </div>
+  <div class="anno">只露出 3 个筛选和一个搜索框。分数线、薪资下限这些不常用的条件放进设置。默认按分数排序，新岗位排在同分数的前面。</div>
+  <div class="list jobs">
+    <div class="row hdr"><span>公司</span><span>职位</span><span>方向</span><span>地点</span><span>分数</span><span>担保</span><span>发布</span></div>
+    <div class="row click" data-open><span class="co">Tempus AI</span><span>Data Scientist Intern, Summer 2027</span><span class="tag">DS</span><span class="small">Chicago, IL</span><span class="score">91</span><span class="small">有记录</span><span class="small">今天</span></div>
+    <div class="row click" data-open><span class="co">Morningstar</span><span>Data Engineering Intern</span><span class="tag">DE</span><span class="small">Chicago, IL</span><span class="score">87</span><span class="small">有记录</span><span class="small">今天</span></div>
+    <div class="row click" data-open><span class="co">Databricks</span><span>AI Engineer, New Grad 2027</span><span class="tag">AI E</span><span class="small">San Francisco, CA</span><span class="score">85</span><span class="small">明确提供</span><span class="small">今天</span></div>
+    <div class="row click" data-open><span class="co">CME Group</span><span>Data Analyst Intern</span><span class="tag">DA</span><span class="small">Chicago, IL</span><span class="score">83</span><span class="small">有记录</span><span class="small">3 天前</span></div>
+    <div class="row click" data-open><span class="co">Snowflake</span><span>Data Engineer, University Grad</span><span class="tag">DE</span><span class="small">San Mateo, CA</span><span class="score">82</span><span class="small">有记录</span><span class="small">5 天前</span></div>
+    <div class="row click" data-open><span class="co">Braze</span><span>Product Manager Intern</span><span class="tag">PM</span><span class="small">Chicago / 远程</span><span class="score">80</span><span class="small">有记录</span><span class="small">今天</span></div>
+    <div class="row click" data-open><span class="co">Sprout Social</span><span>Data Analyst Intern</span><span class="tag">DA</span><span class="small">Chicago, IL</span><span class="score">78</span><span class="small">未知</span><span class="small">今天</span></div>
+    <div class="row click" data-open><span class="co">Grubhub</span><span>Data Science Intern</span><span class="tag">DS</span><span class="small">Chicago, IL</span><span class="score">75</span><span class="small">有记录</span><span class="small">9 天前</span></div>
+  </div>
+  <div class="anno">每行固定 7 项信息，其他内容（JD、薪资、人脉）都在详情面板里。已申请或标记“不感兴趣”的岗位会从这个列表里移走。</div>
+</section>
+
+<!-- ============ 我的申请 ============ -->
+<section class="page" id="apps">
+  <h2>我的申请</h2>
+  <p class="sub">拖动卡片可以手动改状态</p>
+  <div class="anno">看板的五列就是申请的五个阶段。虚线边框的卡片表示状态是邮件自动改的，点开能看到原邮件，判断错了可以撤回。</div>
+  <div class="board">
+    <div class="col"><h3>待申请 <span class="small">2</span></h3>
+      <div class="card" data-open-auto><div class="co">Tempus AI</div><div class="t">Data Scientist Intern</div><div class="small">已填好，等你检查（差 2 个答案）</div></div>
+      <div class="card" data-open><div class="co">Morningstar</div><div class="t">Data Engineering Intern</div><div class="small">已填好，等你检查</div></div>
+    </div>
+    <div class="col"><h3>已申请 <span class="small">9</span></h3>
+      <div class="card"><div class="co">Braze</div><div class="t">Data Scientist Intern</div><div class="small">15 天无回复</div></div>
+      <div class="card"><div class="co">Snowflake</div><div class="t">Data Engineer, University Grad</div><div class="small">10/30 申请</div></div>
+      <div class="card"><div class="co">CME Group</div><div class="t">Data Analyst Intern</div><div class="small">11/2 申请</div></div>
+      <div class="small" style="text-align:center">还有 6 个</div>
+    </div>
+    <div class="col"><h3>笔试 <span class="small">1</span></h3>
+      <div class="card mail"><div class="co">Plaid</div><div class="t">Data Science Intern</div><div class="small">邮件：11/4 收到笔试邀请</div></div>
+    </div>
+    <div class="col"><h3>面试 <span class="small">1</span></h3>
+      <div class="card mail"><div class="co">Discover</div><div class="t">Data Engineer Intern</div><div class="small">邮件：11/10 第一轮面试</div></div>
+    </div>
+    <div class="col"><h3>Offer <span class="small">0</span></h3><div class="empty">暂无</div></div>
+  </div>
+  <details class="closed"><summary>已结束 3 个（被拒 2，撤回 1）</summary>
+    <div class="list" style="margin-top:10px">
+      <div class="row" style="grid-template-columns:1fr auto auto"><span><span class="co">Grubhub</span> Data Analyst Intern</span><span class="small">被拒（邮件）</span><button class="link">撤回判断</button></div>
+      <div class="row" style="grid-template-columns:1fr auto auto"><span><span class="co">Avant</span> Data Science Intern</span><span class="small">被拒（邮件）</span><button class="link">撤回判断</button></div>
+      <div class="row" style="grid-template-columns:1fr auto auto"><span><span class="co">Enova</span> Data Engineer Intern</span><span class="small">我撤回</span><span></span></div>
+    </div>
+  </details>
+  <div class="anno">被拒的申请收进底部折叠区，不占看板空间，但记录保留，以后能算回复率。</div>
+</section>
+
+<!-- ============ 知识库 ============ -->
+<section class="page" id="kb">
+  <h2>知识库</h2>
+  <p class="sub">申请表里填过的问题和答案，下次自动使用</p>
+
+  <div class="block">
+    <div class="block-head"><h3>等你回答</h3></div>
+    <div class="ask">
+      <p class="q">Are you willing to relocate to New York for this internship?</p>
+      <p class="from small">来自 Ramp · Data Analyst Intern 的申请表</p>
+      <div class="ctl"><input type="text" placeholder="你的回答"><select aria-label="适用范围"><option>以后都用这个答案</option><option>只用于 Ramp</option></select><button class="btn primary">保存</button></div>
+    </div>
+    <div class="ask">
+      <p class="q">What is your expected graduation date?</p>
+      <p class="from small">来自 Tempus AI · Data Scientist Intern 的申请表</p>
+      <div class="ctl"><input type="text" placeholder="你的回答"><select aria-label="适用范围"><option>以后都用这个答案</option><option>只用于 Tempus AI</option></select><button class="btn primary">保存</button></div>
+    </div>
+    <div class="anno">没把握的问题会出现在这里。你回答后选择“以后都用”还是“只用于这家公司”，保存后就进入下面的列表。</div>
+  </div>
+
+  <div class="block">
+    <div class="block-head"><h3>已记录的答案</h3><select aria-label="分类"><option>全部分类</option><option>固定信息</option><option>标准问题</option><option>公司专属</option></select></div>
+    <div class="list qa">
+      <div class="row"><span>Will you now or in the future require sponsorship?</span><span>Yes</span><span class="small">标准问题，用过 1 次</span><button class="link">编辑</button></div>
+      <div class="row"><span>Are you currently eligible to work in the US?</span><span>Yes（F-1，通过 CPT）</span><span class="small">标准问题，用过 1 次</span><button class="link">编辑</button></div>
+      <div class="row"><span>Preferred name</span><span>Hao</span><span class="small">固定信息</span><button class="link">编辑</button></div>
+      <div class="row"><span>Gender / race / veteran status</span><span>Decline to self-identify</span><span class="small">固定信息</span><button class="link">编辑</button></div>
+      <div class="row"><span>Which office do you prefer?</span><span>SF > NYC > Seattle</span><span class="small">公司专属：Stripe</span><button class="link">编辑</button></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<!-- ============ 详情面板 ============ -->
+<div id="drawerWrap">
+  <div class="scrim" data-close></div>
+  <aside class="drawer" aria-label="岗位详情">
+    <div class="d-head">
+      <div><div class="co">Tempus AI</div><div>Data Scientist Intern, Summer 2027</div><div class="small">Chicago, IL，今天发布，分数 91</div></div>
+      <button class="x" data-close aria-label="关闭">✕</button>
+    </div>
+
+    <!-- 视图 1：岗位信息 -->
+    <div class="dv on" id="dv-info">
+      <div class="d-body">
+        <div class="anno" style="margin-top:0">点开任何岗位都是这个面板，不跳页面。内容从上到下：值不值得投、能不能投、用什么投。</div>
+        <h4>为什么推荐</h4>
+        <ul><li>JD 要求的 Python、SQL、实验设计都在你的简历里</li><li>芝加哥，符合你的首选地点</li><li>过去两年给数据类岗位办过 H-1B</li></ul>
+        <h4>担保情况</h4><p class="small" style="margin:0">JD 没有写明。H-1B 记录：2024–2025 年有 23 份数据类申报。</p>
+        <h4>薪资</h4><p class="small" style="margin:0">$40–48 / 小时（JD 标明）</p>
+        <h4>推荐简历</h4><p class="small" style="margin:0">DS 简历。匹配 7 项技能中的 6 项。</p>
+        <h4>人脉</h4><p class="small" style="margin:0">你有 1 位联系人在这家公司</p>
+        <h4>JD 摘要</h4>
+        <div class="bar" style="width:96%"></div><div class="bar" style="width:88%"></div><div class="bar" style="width:92%"></div><div class="bar" style="width:60%"></div>
+        <button class="link" style="margin-top:6px">展开完整 JD</button>
+      </div>
+      <div class="d-foot">
+        <button class="btn primary grow" data-view="dv-auto">自动申请</button>
+        <button class="btn grow" data-view="dv-manual">手动申请</button>
+        <button class="link" style="margin-left:auto">不感兴趣</button>
+      </div>
+    </div>
+
+    <!-- 视图 2：自动申请 -->
+    <div class="dv" id="dv-auto">
+      <div class="d-body">
+        <button class="link" data-view="dv-info">返回岗位信息</button>
+        <h4 style="margin-top:14px">自动申请进度</h4>
+        <ol class="steps">
+          <li class="done"><b>选择简历</b><div class="small">DS 简历 <button class="link">换一份</button></div></li>
+          <li class="done"><b>生成 cover letter</b><div class="small">已生成，一页 <button class="link">预览和修改</button></div></li>
+          <li class="done"><b>填写申请表</b><div class="small">共 18 个问题，16 个已用知识库里的答案填好</div></li>
+          <li class="now"><b>回答 2 个新问题</b>
+            <div class="ask" style="margin:8px 0 6px">
+              <p class="q small" style="color:var(--text)">What is your expected graduation date?</p>
+              <div class="ctl"><input type="text" placeholder="你的回答"><button class="btn">保存</button></div>
+            </div>
+            <div class="ask" style="margin:0">
+              <p class="q small" style="color:var(--text)">Have you previously worked at Tempus?</p>
+              <div class="ctl"><input type="text" placeholder="你的回答"><button class="btn">保存</button></div>
+            </div>
+          </li>
+          <li><b>你检查后提交</b><div class="small">填好后进入检查页，确认无误再提交</div></li>
+        </ol>
+        <div class="anno">点“自动申请”后 agent 在后台做前三步。遇到知识库里没有的问题会停下来问你，你的回答自动存进知识库。全部填好后一定等你确认才会提交。</div>
+      </div>
+      <div class="d-foot">
+        <button class="btn primary grow" data-review="tempus">去检查页</button>
+        <button class="btn">暂停</button>
+        <button class="link" style="margin-left:auto">改为手动申请</button>
+      </div>
+    </div>
+
+    <!-- 视图 3：手动申请 -->
+    <div class="dv" id="dv-manual">
+      <div class="d-body">
+        <button class="link" data-view="dv-info">返回岗位信息</button>
+        <h4 style="margin-top:14px">手动申请需要的材料</h4>
+        <div class="list">
+          <div class="row" style="grid-template-columns:1fr auto"><div><b>申请页</b><div class="small">Greenhouse，在新标签页打开</div></div><button class="btn primary">打开申请页</button></div>
+          <div class="row" style="grid-template-columns:1fr auto"><div><b>简历</b><div class="small">推荐 DS 简历</div></div><button class="btn">下载 PDF</button></div>
+          <div class="row" style="grid-template-columns:1fr auto"><div><b>Cover letter</b><div class="small">还没有生成</div></div><button class="btn">生成</button></div>
+        </div>
+        <h4>常用答案</h4>
+        <div class="list">
+          <div class="row" style="grid-template-columns:1fr auto"><div class="small">Require sponsorship?</div><span>Yes <button class="link">复制</button></span></div>
+          <div class="row" style="grid-template-columns:1fr auto"><div class="small">Eligible to work in the US?</div><span>Yes <button class="link">复制</button></span></div>
+          <div class="row" style="grid-template-columns:1fr auto"><div class="small">Preferred name</div><span>Hao <button class="link">复制</button></span></div>
+        </div>
+        <div class="anno">手动申请时，材料和知识库里的答案都摆在这里，一键下载或复制。你在申请页上填了新问题，回来可以顺手记进知识库。</div>
+      </div>
+      <div class="d-foot">
+        <button class="btn primary grow">我已提交，标记为已申请</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+
+<!-- ============ 检查页（全屏） ============ -->
+<div id="review" class="review-wrap" aria-label="检查待提交的申请">
+  <div class="rv-top">
+    <h3>检查待提交的申请</h3>
+    <span class="small">3 份待确认</span>
+    <button class="btn" data-review-close style="margin-left:auto">退出检查</button>
+  </div>
+  <div class="rv-grid">
+    <!-- 队列 -->
+    <div class="rv-queue">
+      <button class="q-item on" data-pick="tempus"><span class="co">Tempus AI</span><span>Data Scientist Intern</span><span class="small">差 2 个答案</span></button>
+      <button class="q-item" data-pick="morningstar"><span class="co">Morningstar</span><span>Data Engineering Intern</span><span class="small">可以提交</span></button>
+      <button class="q-item" data-pick="cme"><span class="co">CME Group</span><span>Data Analyst Intern</span><span class="small">可以提交</span></button>
+      <div class="anno">左边是待确认的队列。提交或跳过一份后自动跳到下一份，早上可以一口气检查完。</div>
+    </div>
+
+    <!-- 主体 -->
+    <div class="rv-main">
+      <div class="rv-head">
+        <div><div class="co" data-f="co">Tempus AI</div><div data-f="title">Data Scientist Intern, Summer 2027</div><div class="small" data-f="ats">Greenhouse，3 页表单，共 18 个问题</div></div>
+      </div>
+      <div class="files">
+        <div class="file"><b>简历</b><span class="small" data-f="resume">DS 简历</span><span><button class="link">查看</button>　<button class="link">换一份</button></span></div>
+        <div class="file"><b>Cover letter</b><span class="small">已生成，一页</span><span><button class="link">预览和修改</button>　<button class="link">重新生成</button></span></div>
+      </div>
+
+      <div class="rv-sec need-tempus">
+        <h4>需要你回答 <span class="small">2</span></h4>
+        <div class="qa-item"><p class="q">What is your expected graduation date?</p>
+          <div class="ctl"><input type="text" placeholder="你的回答"><select aria-label="适用范围"><option>以后都用</option><option>只用于这家公司</option></select></div></div>
+        <div class="qa-item"><p class="q">Have you previously worked at Tempus?</p>
+          <div class="ctl"><input type="text" placeholder="你的回答"><select aria-label="适用范围"><option>以后都用</option><option>只用于这家公司</option></select></div></div>
+      </div>
+
+      <div class="rv-sec">
+        <h4>建议你看一眼 <span class="small">2</span></h4>
+        <div class="qa-item"><p class="q">Why are you interested in this role? <span class="src">agent 写的</span></p>
+          <textarea rows="4">I want to work on clinical and molecular data at the scale Tempus operates... （根据 JD 和你的简历生成，可以直接修改）</textarea></div>
+        <div class="qa-item"><p class="q">Will you require visa sponsorship to work in the US? <span class="src">知识库，措辞不同</span></p>
+          <div class="ans">Yes</div>
+          <p class="small" style="margin:4px 0 0">知识库里的原问题是 “Will you now or in the future require sponsorship?”，agent 判断是同一个意思。</p></div>
+        <div class="anno">先列出最可能出错的：你还没回答的、agent 自己写的开放题、和知识库措辞不完全一样的问题。其余照搬知识库的答案折叠在下面。</div>
+      </div>
+
+      <details class="rv-sec rest"><summary><b>其他已填内容</b> <span class="small">14 项，全部来自知识库</span></summary>
+        <div class="list" style="margin-top:10px">
+          <div class="row kv"><span class="small">First name / Last name</span><span>Hao / Kang</span></div>
+          <div class="row kv"><span class="small">Email</span><span>you@example.edu</span></div>
+          <div class="row kv"><span class="small">Are you currently eligible to work in the US?</span><span>Yes</span></div>
+          <div class="row kv"><span class="small">Gender / race / veteran status</span><span>Decline to self-identify</span></div>
+          <div class="row kv"><span class="small">还有 10 项</span><span></span></div>
+        </div>
+      </details>
+    </div>
+
+    <!-- 截图 -->
+    <div class="rv-side">
+      <h4>填好的页面截图</h4>
+      <div class="shot"><span class="small">第 1 页：基本信息</span></div>
+      <div class="shot"><span class="small">第 2 页：问题</span></div>
+      <div class="shot"><span class="small">第 3 页：自愿披露</span></div>
+      <div class="anno">截图来自 agent 浏览器里真实填好的申请页，雇主收到的就是这些。点开可以放大。</div>
+    </div>
+  </div>
+
+  <div class="rv-foot">
+    <button class="btn primary" id="submitBtn">确认提交</button>
+    <button class="btn">去网站上检查</button>
+    <span class="small" id="submitHint">还差 2 个答案，填完才能提交</span>
+    <button class="link" style="margin-left:auto">跳过，稍后再看</button>
+    <button class="link">放弃这份申请</button>
+  </div>
+  <div class="anno" style="margin:0 20px 12px">“确认提交”由 agent 在它的浏览器里点提交，并截一张成功页面存档。“去网站上检查”会打开那个停在提交前的真实页面，你在网站上改完自己点提交，agent 识别到成功页后自动标记为已申请。</div>
+</div>
+
+<!-- ============ 设置 ============ -->
+<dialog id="settings">
+  <div class="d-head"><h3>设置</h3><button class="x" id="closeSettings" aria-label="关闭">✕</button></div>
+  <div class="set-row"><span>采集方向</span><span class="small">DE、DA、DS、AI E、PM</span></div>
+  <div class="set-row"><span>公司清单</span><span class="small">230 家 <button class="link">编辑</button></span></div>
+  <div class="set-row"><span>岗位更新时间</span><span class="small">每天 07:00</span></div>
+  <div class="set-row"><span>邮件检查时间</span><span class="small">每天 09:00 和 15:00</span></div>
+  <div class="set-row"><span>打分权重</span><button class="link">调整</button></div>
+  <div class="set-row"><span>更多筛选（分数线、薪资下限）</span><button class="link">调整</button></div>
+  <div class="anno" style="margin:12px 20px 16px">很少改的东西都收在这里，平时看不到。</div>
+</dialog>
+
+<script>
+const pages = document.querySelectorAll('section.page');
+const navBtns = document.querySelectorAll('nav button');
+function go(id){
+  pages.forEach(p => p.classList.toggle('on', p.id === id));
+  navBtns.forEach(b => b.dataset.page === id ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current'));
+  window.scrollTo(0,0);
+}
+navBtns.forEach(b => b.addEventListener('click', () => go(b.dataset.page)));
+document.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); go(b.dataset.goto); }));
+
+const wrap = document.getElementById('drawerWrap');
+function showView(id){ document.querySelectorAll('.dv').forEach(v => v.classList.toggle('on', v.id === id)); }
+function openDrawer(view){ showView(view); wrap.classList.add('open'); }
+document.querySelectorAll('[data-open]').forEach(el => el.addEventListener('click', () => openDrawer('dv-info')));
+document.querySelectorAll('[data-open-auto]').forEach(el => el.addEventListener('click', e => { e.stopPropagation(); openDrawer('dv-auto'); }));
+document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
+document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', () => wrap.classList.remove('open')));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { wrap.classList.remove('open'); rv.classList.remove('on'); } });
+
+
+const rv = document.getElementById('review');
+const apps = {
+  tempus:{co:'Tempus AI',title:'Data Scientist Intern, Summer 2027',ats:'Greenhouse，3 页表单，共 18 个问题',resume:'DS 简历',missing:true},
+  morningstar:{co:'Morningstar',title:'Data Engineering Intern',ats:'Workday，4 页表单，共 22 个问题',resume:'DE 简历',missing:false},
+  cme:{co:'CME Group',title:'Data Analyst Intern',ats:'Workday，3 页表单，共 16 个问题',resume:'DA 简历',missing:false}
+};
+function pick(id){
+  const a = apps[id];
+  rv.querySelectorAll('.q-item').forEach(q => q.classList.toggle('on', q.dataset.pick === id));
+  rv.querySelectorAll('[data-f]').forEach(el => el.textContent = a[el.dataset.f]);
+  rv.querySelector('.need-tempus').style.display = a.missing ? '' : 'none';
+  document.getElementById('submitBtn').disabled = a.missing;
+  document.getElementById('submitHint').textContent = a.missing ? '还差 2 个答案，填完才能提交' : '提交后自动跳到下一份';
+}
+document.querySelectorAll('[data-review]').forEach(b => b.addEventListener('click', e => {
+  e.stopPropagation(); wrap.classList.remove('open'); pick(b.dataset.review); rv.classList.add('on');
+}));
+rv.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => pick(b.dataset.pick)));
+rv.querySelector('[data-review-close]').addEventListener('click', () => rv.classList.remove('on'));
+
+const dlg = document.getElementById('settings');
+document.getElementById('gearBtn').addEventListener('click', () => dlg.showModal());
+document.getElementById('closeSettings').addEventListener('click', () => dlg.close());
+
+document.getElementById('noteToggle').addEventListener('change', e => document.body.classList.toggle('notes', e.target.checked));
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
+  b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+}));
+</script>
+</body>

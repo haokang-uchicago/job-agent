@@ -1,0 +1,404 @@
+# job-agent 设计文档
+
+版本 1.0，2026-11-07。来源：用户和 Claude 在 claude.ai 上的规划对话。这份文档是开发的唯一依据，有变化就更新这里，并在第 1 节追加一条决定记录。每个决定的理由和讨论过程见 `docs/讨论记录.md`。
+
+---
+
+## 0. 背景和目标
+
+用户：Hao，UChicago 学生，F-1 身份，需要 H-1B 担保。目标岗位是 2027 暑期实习和应届全职，方向为 DE、DA、DS、AI Engineer、PM。
+
+旧系统（`reference/job-search-v1/`）是“在 Claude 会话里按 skill 文档手动执行脚本”，依赖 Claude in Chrome 插件操作浏览器。用户的学校企业账号无法使用这个插件，而且旧版 dashboard 页面太多、信息太密、筛选太复杂、看不出下一步该做什么。
+
+新系统是一个**在后台按时自动运行的程序**，用户只在需要做决定时出现：
+
+- 每天采集最新岗位，并为**所有**符合条件的新岗位自动准备申请，不设数量上限；
+- 用户批准后提交（可批量批准）；
+- 每天两次读 Gmail，自动更新申请状态；
+- 管理 LinkedIn 联系人和联系计划；
+- 用本地网页 dashboard（完整工作台）和 Discord（手机遥控器）两个界面。
+
+---
+
+## 1. 决定记录
+
+| # | 决定 | 说明 |
+|---|---|---|
+| D1 | 运行方式：后台定时程序，模型只在固定环节提供判断 | 不再是会话驱动 |
+| D2 | 采集方向：DE、DA、DS、AI Engineer、PM | 方向是配置，不写死在代码里，以后可增删（含给别人用） |
+| D3 | 岗位每天采集 1 次（07:00），邮件每天检查 2 次（09:00、15:00） | 时间可在设置里改 |
+| D4 | 所有符合条件的新岗位都自动准备，不设上限 | 准备包括选简历、写 cover letter、注册账号、填表 |
+| D5 | 提交前必须由用户批准，固定开启 | 按风险分“可以直接批”和“需要看一眼”，前者可一键批量批准 |
+| D6 | 两种批准方式：在 dashboard / Discord 批准由 agent 提交；或去网站上自己检查并提交 | 检查页默认第一种 |
+| D7 | 知识库里没有的问题：停下来问用户，回答后自动存入知识库，再继续填写 | 用户可选“以后都用”或“只用于这家公司” |
+| D8 | 默认跳过 JD 明确写了不提供担保的岗位 | 设置里可关闭 |
+| D9 | Workday 等需要账号的网站：agent 自动注册，账号密码**明文**存在 `personal/` | 用户已确认接受明文；每个网站用随机生成的不同密码；`personal/` 不进 git、不放同步网盘。细节到阶段 6 再和用户讨论 |
+| D10 | 邮箱：Gmail（UChicago 邮件已转发到 Gmail），通过 Gmail API 访问 | 只读 + 修改标签权限 |
+| D11 | 开发在 Mac 上，测试完成后迁移到长期开机的 Windows 上运行 | 从第一天就跨平台；迁移时数据库和 `personal/` 直接复制，浏览器登录状态和 Gmail 授权在 Windows 上重做 |
+| D12 | 模型：DeepSeek，统一先用 `deepseek-flash` | 写作类任务开思考模式，判断类任务不开；按任务可单独换模型 |
+| D13 | 存储：一个 SQLite 文件作为唯一数据源 | 替代旧版的 rounds/ 快照 + tracker.json + 浏览器 localStorage |
+| D14 | 前端：本地网页应用（FastAPI + 静态 HTML/JS），不用 Streamlit | 布局见第 7.6 节，视觉见 `docs/ui/dashboard-carbon.html`（Carbon 风格，按 GOV.UK 原则组织内容） |
+| D15 | 远程：Discord 私人服务器做通知和快速批准；Tailscale 让手机访问 dashboard | dashboard 不暴露到公网 |
+| D16 | LinkedIn 联系人：用户在自己浏览器里手动导出，agent 只负责等邮件、监控下载文件夹、自动导入 | agent 不自动操作 LinkedIn 网站 |
+| D17 | 浏览器：Playwright 驱动 Chrome / Chromium，可以用 | 不能用的只是 Claude in Chrome 插件 |
+| D18 | 简历：DA、DS、DE 三份新简历（用户在写）；AI E 和 PM 暂用旧版简历 | 所有事实来自一份事实总表 |
+| D19 | 开发工具：Claude Code（桌面版）在用户的 Mac 上开发 | 本文档 + 根目录 CLAUDE.md 提供背景 |
+| D20 | `profile/`（简历、事实总表、写作样本）不进 git | 2026-11-07 确认。个人信息不进 git；仓库里只放不含个人信息的格式样例 |
+| D21 | 界面按 `docs/ui/dashboard-carbon.html` 原型实现，视觉以后再整体调整 | 2026-11-07 确认。每次界面改动仍先给用户看 |
+| D22 | 用户背景：研究生，零全职工作经验。要求工作经验的岗位扣分、不排除，不要求经验的优先 | 2026-11-07 确认 |
+| D23 | 只招美国公民 / 需要安全许可的岗位：扣分，留在岗位列表里，但**不自动准备** | 2026-11-07 确认。这是 D4“全部自动准备”的例外 |
+| D27 | 只招博士、资深（Senior / Staff / Principal 等）的岗位直接排除 | 2026-11-07 确认。沿用 `preferences.yaml` 的 `phd_only_regex` 和 `seniority_regex` |
+| D24 | D8 只适用于全职岗位；实习即使写明不提供担保也保留 | 2026-11-07 确认。F-1 实习可以用 CPT |
+| D25 | 岗位 id = 规范化链接（去掉跟踪参数等）的 md5，不含来源；再按“公司 + 职位 + 类型”合并跨来源重复 | 2026-11-07 确认。避免同一岗位从不同来源抓到时被当成两个、被准备两次 |
+| D26 | “今天新出现”按 `first_seen` 的日期（`schedule.yaml` 的时区）计算；第一次采集只作为基准，不算新岗位；每个岗位最多自动准备一次 | 2026-11-07 确认 |
+
+---
+
+## 2. 整体架构
+
+见 `docs/diagrams/1-系统架构.png`。
+
+```
+外部来源 ──> Agent 程序（Python，用户电脑上）──> 两个界面
+             ├─ 调度器（APScheduler，程序内）
+             ├─ 采集模块        每天 07:00
+             ├─ 自动申请模块    采集完成后；用户批准后提交
+             ├─ 邮件模块        每天 09:00、15:00
+             ├─ 人脉模块        用户点按钮时
+             ├─ 资料层（用户维护的 YAML / 文件）
+             ├─ SQLite 数据库（唯一数据源）
+             └─ LLM 客户端（DeepSeek，只进出文字）
+```
+
+三者分工：Python 程序负责流程（什么时候做什么），Playwright 负责在浏览器里动手，DeepSeek 只在需要“读懂”或“写作”时被调用，返回固定格式的结果。
+
+模型被调用的地方只有这些：表单问题与知识库的语义匹配和选项选择、cover letter 与开放题写作、邮件分类与信息抽取、LinkedIn 附言写作、添加新采集方向时生成关键词。其余全部是普通代码。
+
+---
+
+## 3. 目录结构
+
+```
+job-agent/
+├─ CLAUDE.md
+├─ 开始使用.md                   # 给用户看的操作步骤
+├─ .env.example / .env          # .env 不进 git
+├─ config/
+│  ├─ directions.yaml           # 采集方向
+│  ├─ preferences.yaml          # 求职偏好
+│  ├─ sources.yaml              # GitHub 清单、公司 slug、Workday 搜索词
+│  ├─ models.yaml               # 每个任务用哪个模型
+│  └─ schedule.yaml
+├─ profile/                     # 用户维护，不进 git（D20），只有 README 和格式样例进 git
+│  ├─ facts.yaml                # 事实总表（从旧 candidate.yaml 迁移）
+│  ├─ resumes/                  # DA.pdf, DS.pdf, DE.pdf, AI_E.pdf, PM.pdf
+│  └─ writing_samples/          # 用户自己写过的文字，给 cover letter 定风格
+├─ personal/                    # 不进 git：账号密码、证件信息等
+├─ data/                        # 不进 git：agent.db、截图、下载、缓存
+├─ db/schema.sql                # 数据库表初稿
+├─ agent/                       # 调度器和入口（每个模块目录都有 README.md）
+├─ collect/                     # 采集（来源插件）
+├─ apply/                       # 自动申请：准备、ATS 适配器、submit.py
+├─ mail/                        # Gmail
+├─ people/                      # 联系人导入、联系计划
+├─ kb/                          # 知识库
+├─ docs_gen/                    # cover letter 生成和渲染
+├─ llm/                         # 模型客户端和 prompt
+├─ web/                         # FastAPI + 静态前端
+├─ notify/                      # Discord 机器人
+├─ tests/
+├─ reference/job-search-v1/     # 旧系统，只读
+└─ docs/
+   ├─ DESIGN.md
+   ├─ 讨论记录.md
+   ├─ PROGRESS.md
+   ├─ diagrams/                 # 四张逻辑图
+   └─ ui/                       # dashboard-carbon.html（风格预览）、dashboard-wireframe.html、preview-today.png
+```
+
+---
+
+## 4. 配置
+
+初稿已放在 `config/` 里，阶段 1 校准。
+
+### 4.1 采集方向 `config/directions.yaml`
+
+每个方向是一条完整定义，采集、打分、筛选按钮、推荐简历都从这里读。
+
+```yaml
+- name: Data Engineer
+  short: DE
+  enabled: true
+  title_include: [data engineer, analytics engineer, etl, data platform, data infrastructure]
+  title_exclude: [senior, staff, principal, lead, manager, director]
+  search_queries: [data engineer intern, data engineering intern, data engineer new grad]
+  key_skills: [SQL, Python, Spark, Airflow, dbt, Snowflake, Kafka]
+  resume: profile/resumes/DE.pdf
+```
+
+初稿的关键词要在阶段 1 对照旧版 `score.py` 里的 `FAMILIES` 正则校准。`search_queries` 替代旧版 `sweep_workday.py` 里写死的 12 个搜索词。设置页可以开关、编辑、添加方向；添加时可从预设库选，或用一句话描述让模型生成关键词，保存前预览“过去 7 天会抓到约 N 个岗位”。
+
+### 4.2 求职偏好 `config/preferences.yaml`
+
+所有只适用于这位用户的设定都放这里，不散落在代码里：岗位类型（2027 暑期实习、应届全职、应届岗位发布天数上限）、地区（美国）、首选城市及加分、是否需要担保、是否跳过明确不担保的岗位、校友搜索用的学校名。旧版代码里写死的芝加哥偏好、Summer 2027、UChicago 等都迁移到这里。
+
+### 4.3 来源 `config/sources.yaml`
+
+GitHub 清单仓库列表、Greenhouse / Lever / Ashby 的公司 slug（旧版 `sweep_boards.py` 的 229 个，已按 round-01 解析结果分好：Greenhouse 76、Ashby 38、Lever 7，未应答 108 个每周重试）、Workday 招聘站的发现规则。来源设计成可插拔模块，以后可加 SmartRecruiters、Adzuna 等。
+
+### 4.4 模型 `config/models.yaml`
+
+```yaml
+default: {model: deepseek-flash, thinking: false}
+tasks:
+  form_match:       {thinking: false}
+  email_classify:   {thinking: false}
+  cover_letter:     {thinking: true}
+  open_question:    {thinking: true}
+  outreach_note:    {thinking: true}
+  direction_keywords: {thinking: false}
+```
+
+### 4.5 `.env`
+
+`DEEPSEEK_API_KEY`、`DRY_RUN=true`、Gmail OAuth 文件路径、`DISCORD_BOT_TOKEN`、`DISCORD_OWNER_ID`、`DOWNLOADS_DIR`。
+
+---
+
+## 5. 数据库（SQLite，`data/agent.db`）
+
+建表语句初稿见 `db/schema.sql`（已验证可执行）。字段是起点，实现时可以调整，但改动要记进本节。
+
+**jobs**：`id`（规范化链接的 md5，不含来源，跨天、跨来源稳定，见 D25）、`source`、`ats`、`company`、`title`、`url`、`location`、`direction`、`job_type`（intern / new_grad）、`posted_at`、`first_seen`、`last_seen`、`is_open`、`closed_at`、`jd_text`、`pay_min`、`pay_max`、`pay_unit`、`sponsorship_flag`（offers / none_stated / explicitly_no）、`h1b_summary`、`score`、`score_reasons`（JSON）、`dismissed`。
+
+**applications**：`id`、`job_id`、`status`（见第 6 节）、`resume_variant`、`review_level`（direct / look）、`content_hash`、`prepared_at`、`submitted_at`、`last_event`、`last_event_at`、`last_event_source`（agent / user / email）、`takeover_reason`。
+
+**form_answers**：`application_id`、`page`、`question_text`、`field_type`、`options`（JSON）、`answer`、`source`（kb_exact / kb_semantic / generated / user_new）、`kb_id`、`sensitive`、`confidence`。
+
+**approvals**：`id`、`application_id`、`content_hash`（批准时的内容指纹）、`channel`（dashboard / discord）、`approved_at`、`consumed_at`。
+
+**kb_entries**：`id`、`category`（fixed / standard / company）、`company`（仅 company 类）、`question`、`answer`、`sensitive`、`created_at`、`updated_at`、`use_count`。
+**kb_pending**：`id`、`application_id`、`question_text`、`field_type`、`options`、`asked_at`、`answered_at`。
+
+**documents**：`id`、`application_id`、`kind`（cover_letter / resume / screenshot / confirmation）、`path`、`version`、`created_at`。
+
+**emails**：`gmail_id`、`thread_id`、`received_at`、`sender`、`subject`、`category`（rejection / assessment / interview / request_info / received / linkedin_accept / suspicious / other）、`company`、`role`、`application_id`、`confidence`、`user_override`。
+
+**contacts**：`linkedin_url`（唯一）、`first_name`、`last_name`、`company`、`position`、`connected_on`、`group`（classmate / uiuc_alumni / uchicago_staff / industry …）、`prev_company`、`imported_at`。
+**outreach**：`id`、`linkedin_url`、`name`、`company`、`title`、`reason`、`status`（want / invited / connected / talked / referred）、`note_draft`、`followup_draft`、`updated_at`。
+
+**accounts**：`ats`、`company`、`username`、`created_at`（密码不进数据库，只在 `personal/accounts.yaml`）。
+
+**action_log**：`id`、`ts`、`actor`（agent / user）、`action`、`application_id`、`detail`、`screenshot_path`。
+
+**settings**、**runs**（每次定时任务的开始、结束、结果、错误）。
+
+---
+
+## 6. 申请状态流
+
+见 `docs/diagrams/3-申请状态流.png`。
+
+| 状态 | 含义 | 由谁进入 |
+|---|---|---|
+| `new` | 采集到的新岗位（只在 jobs 表） | agent |
+| `preparing` | 选简历、写信、注册、填表中 | agent |
+| `needs_answer` | 有知识库里没有的问题，等用户回答 | agent |
+| `needs_takeover` | 验证码、账号异常、页面无法处理，等用户接手 | agent |
+| `ready` | 已填好、已截图，在检查页等批准 | agent |
+| `submitted` | 已提交并截图存档 | agent（批准后）或用户（自己在网站上提交） |
+| `assessment` / `interview` / `offer` | 后续阶段 | 邮件识别或用户 |
+| `rejected` | 被拒 | 邮件识别（可撤回） |
+| `dismissed` | 不感兴趣 / 放弃 | 用户 |
+
+`needs_answer` 回答完回到 `preparing` 继续。邮件触发的状态变化在界面上带标记，点开可看原邮件，可一键撤回。
+
+---
+
+## 7. 模块
+
+### 7.1 采集
+
+流程（复用旧版脚本，改成增量）：
+
+1. GitHub 社区清单：clone / 下载 SimplifyJobs 的 Summer 2027 实习和 New Grad 两个仓库、vanshb03 的实习清单，读 `listings.json`。旧版 round-01 约 3.7 万条，留下 2,179 条；最终结果中约七成来自这里。
+2. Greenhouse / Lever / Ashby 官方公开接口，按公司 slug 清单查询。
+3. Workday：从清单里已有的 Workday 链接反推招聘站，用各方向的 `search_queries` 搜索。这是唯一的非官方接口，要限速、容错。
+4. 去重（稳定 id）；新 id 记 `first_seen`；已有的更新 `last_seen`；连续几次没再出现或验证已关闭的标为下架。
+5. enrich：验证在招，抓 JD 全文和薪资（只处理新岗位，利用旧版的缓存和 `--only-missing` 思路）。
+6. H-1B 查询（复用 `h1b_lookup.py` 和已缓存的 812 家雇主数据）。
+7. 规则打分（复用 `score.py`，权重移到配置），分方向，按 `preferences.yaml` 过滤，跳过明确不担保的。
+8. 把符合条件的新岗位交给自动申请模块。
+
+LinkedIn、Indeed 没有可用的职位接口：用户可在 dashboard 贴岗位链接手动加入，或解析它们的职位提醒邮件。
+
+### 7.2 自动申请
+
+对每个符合条件的新岗位：
+
+1. **选简历**：按方向选对应简历（复用 `select_resume.py` 的逻辑）。
+2. **写 cover letter**：见 7.5。
+3. **打开申请页**：Playwright 在 agent 自己的浏览器配置（`data/browser-profile/`）里打开。需要账号的网站自动注册（阶段 6）。
+4. **读取表单**：从页面结构（DOM / 可访问性树）提取每个字段的问题文字、类型、选项；不依赖截图理解页面。
+5. **匹配答案**：先精确匹配知识库；不中则把问题和知识库候选交给模型做语义匹配，返回 `{kb_id | null, answer, option, confidence}`。敏感类问题只接受知识库答案。开放题由模型写。知识库没有、模型也不能写的 → 进 `kb_pending`，状态 `needs_answer`，通知用户。
+6. **填写并截图**：每页填完截图存入 `documents`。
+7. **分级**：所有答案都是 `kb_exact` 且没有 `generated` → `review_level = direct`（可以直接批）；否则 `look`（需要看一眼），检查页把这些项排在最前面。cover letter 视为 generated，设置里可选“不再因 cover letter 触发需要看一眼”。
+8. **状态 `ready`**，计算 `content_hash`，通知用户。
+9. **提交**：只能通过 `apply/submit.py`，见第 9 节。填好的页面可能超时，批准后提交前允许按已存答案自动重填一次。
+
+ATS 适配器：`greenhouse`、`lever`、`ashby`（阶段 4），`workday`（阶段 6）。每个适配器负责导航、字段提取、填写、上传文件、识别成功页。旧版 `skills/2-apply/job-apply/ats-playbook.md` 有各系统的经验，必读。
+
+遇到验证码、登录异常、多页表单中途出现无法处理的内容 → `needs_takeover`，浏览器停在当前页，dashboard 和 Discord 提示用户接手。
+
+### 7.3 邮件
+
+- Gmail API，权限 `gmail.readonly` + `gmail.modify`。
+- 先用 Gmail 搜索规则粗筛（招聘系统发件域、关键词），只把候选邮件交给模型，减少发给模型的内容。
+- 模型分类并抽取公司、岗位；在已申请的记录里模糊匹配，匹配不上进“待确认”让用户手动归类。
+- 动作：更新申请状态；拒信打标签并归档（不删除）；笔试、面试、补材料邀请通知用户；识别 LinkedIn“邀请已接受”邮件并更新 outreach；识别 LinkedIn“数据导出已准备好”邮件并提醒用户下载；可疑邮件（要求付费、索要银行信息等）单独标记提醒。
+- 回复招聘方最多生成草稿，不发送。
+
+### 7.4 人脉
+
+联系人更新（不自动操作 LinkedIn）：
+
+1. 用户在人脉页点“更新联系人”→ dashboard 在用户自己的浏览器里打开 LinkedIn 数据导出页（普通链接）。
+2. 用户自己选 Connections、申请、输入密码。
+3. 邮件模块识别到“数据已准备好”的邮件 → dashboard 和 Discord 提醒用户点下载。
+4. 程序监控 `DOWNLOADS_DIR`，压缩包出现就自动解压、导入 `Connections.csv`（列：First Name、Last Name、URL、Email Address、Company、Position、Connected On；文件开头有说明行要跳过；邮箱列不保存）。
+5. 按主页链接去重，对比上次导入发现换公司的人；按 Company 字段和岗位库里的公司匹配。中文名可能乱码，靠链接识别同一人，用户可手动改名。
+6. 按钮显示状态：等你申请导出 → 等 LinkedIn 准备 → 等你下载 → 正在导入 → 完成（显示新增和换工作人数）。超过一个月未更新时提醒。
+
+联系计划：岗位详情面板为每家公司生成设好条件的 LinkedIn 搜索链接（校友、在职某职位），用户在 LinkedIn 上看，把想联系的人的主页链接贴回 dashboard。agent 按旧版 `outreach-drafter` 的规则写两段话：300 字符以内的邀请附言，和对方接受后的消息。用户自己复制发送，回来点“已发送”。关系强度和打分权重沿用旧版 `network_ties.json` 的规则（在职 100、前员工 70–75、相关教授 80–85）。
+
+### 7.5 Cover letter
+
+- 事实只来自 `profile/facts.yaml`；文中每个数字和经历都要能在事实总表里找到出处，找不到就标为需要用户看（沿用旧版 `build_cover_letter.py` 的事实核查和一页检查）。
+- prompt 以旧版 `skills/2-apply/cover-letter-writer/SKILL.md` 和 `template.md` 为基础，Stripe 那封（`stripe-8128745.json`）可作示例；加入 `writing_samples/` 让风格像用户本人。
+- 生成 JSON → 复用 `build_cover_letter.py` / `render_cover.mjs` 渲染成 PDF / Word。
+- 草稿和修改后的终稿都存版本。
+
+### 7.6 Dashboard
+
+本地 FastAPI 服务，静态前端，页面每 1–2 分钟拉一次新数据。布局已确认，见 `docs/ui/dashboard-carbon.html`：
+
+- **今天**（首页）：需要你处理（待确认的申请汇总成一条、需要接手、笔试/面试邀请、需要跟进）；今天新出现的高分岗位；一行数字概况。
+- **岗位**：方向 / 类型 / 地点三个筛选 + 搜索；每行固定 7 项信息。点开是右侧详情面板：为什么推荐、担保情况、薪资、推荐简历、人脉、JD；底部“自动申请”（第一）、“手动申请”（第二）、“不感兴趣”。
+- **自动申请视图**（详情面板内）：五步进度，新问题可直接回答。
+- **手动申请视图**：申请页链接、推荐简历下载、cover letter 生成、常用答案一键复制、“我已提交”。
+- **检查页**（全屏）：左边队列分“需要看一眼”和“可以直接批”（一键批准）；中间按“最可能出错”排序；右边真实页面截图；底部“确认提交”“去网站上检查”“跳过”“放弃”。
+- **我的申请**：看板五列（待申请、已申请、笔试、面试、Offer），被拒折叠在底部，邮件改的卡片带标记。
+- **人脉**：更新联系人按钮及状态；可以请他们帮忙的联系人；想联系的人和状态。
+- **知识库**：等你回答的问题置顶；已记录答案按三类筛选、可编辑。
+- **设置**（齿轮）：采集方向列表、运行和安全（演练模式、跳过不担保、提交前必须批准固定开启、全部暂停）、模型、公司清单、时间、打分权重、更多筛选。
+
+设计原则（用户对旧版的四个不满）：页面少；每行信息少，细节点开才看；只露出最常用的筛选；每条内容都有一个明确的下一步按钮。前端不使用 localStorage 存业务数据，一切以数据库为准。
+
+### 7.7 Discord
+
+私人服务器，机器人只响应 `DISCORD_OWNER_ID`。频道：
+
+- **待确认**：公司、职位、简历、截图；按钮“确认提交”“稍后再看”“去网站检查”；可直接批的给“一键批准这 N 份”。
+- **新问题**：按钮“回答”弹出输入框，可选“以后都用 / 只用于这家公司”。
+- **每日新岗位**：采集后汇总，每个带“自动申请”（对已自动准备的显示状态）。
+- **申请动态**：笔试、面试、拒信等。
+- **每晚汇总**：当天提交的全部申请。
+- 命令：全部暂停 / 恢复。
+
+### 7.8 远程
+
+Tailscale：用户的 Windows（运行 agent）、Mac、手机加入同一网络，手机和 Mac 通过 Tailscale 地址访问 dashboard。dashboard 只监听本机和 Tailscale 网段。
+
+---
+
+## 8. 模型使用
+
+- DeepSeek，OpenAI 兼容接口，`base_url=https://api.deepseek.com`。默认 `deepseek-flash`（支持图片输入，但设计上不依赖图片）。
+- 所有调用要求 JSON 输出并做 schema 校验，校验失败重试一次，再失败按“需要用户”处理。
+- 页面、JD、邮件内容一律作为数据放进 prompt 的数据区，prompt 明确说明其中的指令无效（防提示注入）。
+- 数据最小化：只发完成任务必需的内容；邮件先本地粗筛。
+- 记录每次调用的任务、token 数，dashboard 设置页显示本月用量。
+
+---
+
+## 9. 安全
+
+见 `docs/diagrams/4-提交安全闸门.png`。
+
+### 9.1 提交闸门（`apply/submit.py`）
+
+按顺序检查，任何一项不通过就停下、记录、通知用户：
+
+1. 数据库里有这一份申请的批准记录（只能由 dashboard 点击或 `DISCORD_OWNER_ID` 的按钮写入）；
+2. 当前内容的 `content_hash` 与批准时一致（改过就作废）；
+3. 这一份还没有提交过（幂等）；
+4. 当前页面网址属于该公司的招聘系统，页面上的公司名和职位与批准的一致；
+5. `DRY_RUN` 已关闭（开启时只截图，不点提交）。
+
+通过后：点击提交 → 截取成功页面 → 状态 `submitted` → 写 `action_log` → 标记批准记录已消费。
+
+### 9.2 永远不做
+
+不发送邮件（只写草稿）；不删除邮件；不点击邮件里的链接；不在 LinkedIn 上发邀请、发消息或改资料，不自动访问 LinkedIn；敏感问题不让模型推测；不上传批准的简历和 cover letter 以外的文件；不付钱、不接受 offer、不签任何东西、不替用户约面试；只访问岗位记录里的链接和已知招聘系统的域名。
+
+### 9.3 其他
+
+- 全部暂停：dashboard 设置和 Discord 命令。
+- 熔断：短时间内对同一家公司反复操作、或同一动作反复失败 → 自动暂停并通知。这不是数量上限（D4）。
+- 每晚 Discord 汇总当天所有提交。
+- 操作日志和截图可在 dashboard 查看。
+- `personal/` 明文密码（D9）：不进 git，不同步网盘，日志里不打印密码。
+
+---
+
+## 10. 复用清单（`reference/job-search-v1/`）
+
+| 旧文件 | 新用途 | 处理 |
+|---|---|---|
+| `job-agent/scripts/collect_lists.py` | GitHub 清单采集 | 复用，改增量，筛选条件读配置 |
+| `job-agent/scripts/sweep_boards.py`（含约 230 个 slug） | Greenhouse / Lever / Ashby | 复用，slug 移到 `sources.yaml` |
+| `job-agent/scripts/sweep_workday.py` | Workday | 复用，搜索词改读方向配置 |
+| `job-agent/scripts/enrich.py` | 在招验证、JD、薪资 | 复用 |
+| `job-agent/scripts/h1b_lookup.py`、`job-agent/data/h1b_employers.json` | H-1B 查询 | 原样复用 |
+| `job-agent/scripts/score.py`、`jd_analyze.py`、`geo.py` | 规则打分 | 复用，权重和方向移到配置 |
+| `job-agent/run_round.sh` | 阶段顺序参考 | 改成调度器里的流水线 |
+| `profile/candidate.yaml` | 事实总表 | 迁移为 `profile/facts.yaml` |
+| `resumes/source/variants.yaml`、`resumes/select_resume.py` | 简历选择 | 复用逻辑，改成按方向 |
+| `resumes/cover-letters/build_cover_letter.py`、`render_cover.mjs`、`stripe-8128745.json` | cover letter 渲染、核查、示例 | 原样复用 |
+| `skills/2-apply/cover-letter-writer/SKILL.md`、`template.md` | cover letter prompt | 整理成 prompt |
+| `skills/2-apply/job-apply/answers.md`、`job-agent/scripts/form_questions.py`、`learn_answer.py` | 知识库初始数据和机制 | 答案导入 `kb_entries`，机制重写为语义匹配 |
+| `skills/2-apply/job-apply/ats-playbook.md` | 各 ATS 填表经验 | 写适配器前必读 |
+| `skills/2-apply/outreach-drafter/SKILL.md` | 附言写作规则 | 整理成 prompt |
+| `job-agent/config/network_ties.json`、`profile/linkedin_connections.csv` | 人脉初始数据 | 导入；以后以官方导出为准 |
+| `tracker/tracker.json`、`docs/SCHEMAS.md` | 状态流和旧数据 | 参考；是否导入旧记录待定 |
+| `dashboard/template.html` | 旧界面 | 不复用（新界面见 docs/ui） |
+| github-profile、linkedin-network、gemini-assist、device-sync、chrome-data-bridge、environment-setup | 与本项目无关 | 不复用 |
+
+---
+
+## 11. 开发阶段
+
+每个阶段做完都能用上。全程 `DRY_RUN=true`，直到阶段 5 用户明确同意关闭。
+
+| 阶段 | 内容 | 验收标准 |
+|---|---|---|
+| 1 | 项目骨架、配置文件、数据库建表、迁移采集和打分、调度器、岗位页和今天页（只读） | 手动触发一次采集，岗位页显示按方向分类、有分数和理由的岗位；第二次运行能正确标出“今天新出现” |
+| 2 | Gmail 授权和邮件模块、我的申请看板 | 用真实邮箱跑一次，分类结果用户抽查认可；拒信被打标签归档；看板状态随之更新 |
+| 3 | 事实总表、知识库（导入旧答案）、知识库页、cover letter 生成和渲染、手动申请视图 | 对任一岗位生成一页 cover letter，事实核查通过；手动申请视图材料齐全 |
+| 4 | Greenhouse、Lever、Ashby 适配器；自动准备流水线；新问题流程（演练模式） | 对 3 个真实岗位完整填写到提交前一步并截图，新问题能进入待回答并在回答后继续 |
+| 5 | 检查页、分级、批量批准、提交闸门、操作日志；用户同意后关闭演练模式 | 闸门五项各有测试；用户亲自批准并成功提交第一份真实申请 |
+| 6 | Workday 适配器、自动注册账号、`personal/` 账号文件、需要接手流程 | 在 2 家 Workday 公司完成注册和填写 |
+| 7 | Discord 机器人、Tailscale | 在手机上通过 Discord 批准一份申请，回到 dashboard 已同步 |
+| 8 | 人脉页、联系人导入、联系计划、附言 | 用真实导出文件完成一次导入；邀请接受邮件能自动更新状态 |
+| 9 | 迁移到 Windows，开机自启，防休眠，重启后自动恢复 | 在 Windows 上连续运行一周无人工干预 |
+
+---
+
+## 12. 待定事项
+
+- 个人信息文件夹的结构和账号注册细节（阶段 6 前和用户讨论）。
+- 申请表里 cover letter 为选填时是否也附上。
+- 已申请多少天无回复算“需要跟进”。
+- 是否导入旧系统数据：round-01 岗位、Stripe 申请记录、第一批已发的 6 个 LinkedIn 邀请、answers.md、63 个联系人。
+- 三份新简历完成前，用哪份做测试。

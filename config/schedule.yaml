@@ -1,0 +1,6 @@
+timezone: America/Chicago
+collect: ["07:00"]                 # 采集后自动准备申请
+email_check: ["09:00", "15:00"]
+daily_summary: "21:00"             # Discord 每晚汇总
+contacts_reminder_days: 30         # 联系人超过多少天没更新就提醒
+catch_up_on_start: true            # 到点时电脑没开，开机后补跑

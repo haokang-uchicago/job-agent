@@ -1,0 +1,64 @@
+# 采集方向。采集、打分、dashboard 筛选、推荐简历都从这里读。
+# 关键词初稿来自旧版 score.py 的 FAMILIES 正则（见 reference/job-search-v1/job-agent/scripts/score.py 第 27 行起）。
+# 注意：旧版是“按顺序匹配，第一个命中的归类”，顺序很重要（AI 在 ML 之前，DS 在 DA 之前，DA 的 "analyst" 很宽）。
+# base_score 沿用旧版每个方向的基础分。
+
+match_order: [AI_E, DS, DE, PM, DA, ML]   # 按此顺序归类，先命中先得
+
+directions:
+  - short: DE
+    name: Data Engineer
+    enabled: true
+    base_score: 86
+    title_include: [data engineer, analytics engineer, data platform, etl, data infrastructure, data pipeline, data warehouse, big data, database engineer, data integration]
+    search_queries: [data engineer intern, data engineering intern, data engineer new grad]
+    key_skills: [SQL, Python, Spark, Airflow, dbt, Snowflake, Kafka, AWS]
+    resume: profile/resumes/DE.pdf
+
+  - short: DA
+    name: Data Analyst
+    enabled: true
+    base_score: 72
+    title_include: [data analyst, analytics, business intelligence, "\\bbi\\b", business analyst, insights, reporting, analyst]
+    search_queries: [data analyst intern, analytics intern, business intelligence intern]
+    key_skills: [SQL, Python, Tableau, Power BI, Excel, A/B testing, statistics]
+    resume: profile/resumes/DA.pdf
+
+  - short: DS
+    name: Data Scientist
+    enabled: true
+    base_score: 90
+    title_include: [data scien, applied scien, decision scien, research scien, statistic, econometric, causal, experimentation, quantitative analyst, data science]
+    search_queries: [data science intern, data scientist intern, data scientist new grad]
+    key_skills: [Python, SQL, statistics, machine learning, experimentation, causal inference]
+    resume: profile/resumes/DS.pdf
+
+  - short: AI_E
+    label: AI E
+    name: AI Engineer
+    enabled: true
+    base_score: 96
+    title_include: [llm, genai, gen ai, generative, ai engineer, applied ai, ai/ml, ml/ai, agent, agentic, nlp, ai platform, ai solutions, ai developer, ai research engineer, forward deployed, ai product engineer, ai software]
+    search_queries: [AI intern, AI engineer intern, AI engineer new grad]
+    key_skills: [Python, LLM, RAG, prompt engineering, PyTorch, APIs]
+    resume: profile/resumes/AI_E.pdf     # 暂用旧版 AI Engineer 简历
+
+  - short: PM
+    name: Product Manager
+    enabled: true
+    base_score: 78
+    title_include: [product manager, product management, "\\bapm\\b", associate product, technical program, product owner, product analyst, product strategy]
+    search_queries: [product manager intern, associate product manager]
+    key_skills: [product sense, SQL, experimentation, roadmap, user research]
+    resume: profile/resumes/PM.pdf       # 暂用旧版 Product Manager 简历
+
+  - short: ML
+    name: ML Engineer
+    enabled: false                        # 用户暂未选择；round-01 有 229 个此类岗位
+    base_score: 88
+    title_include: [machine learning, ml engineer, "mle\\b", mlops, ml ops, deep learning, computer vision, perception, recommendation, ranking, ml infrastructure]
+    search_queries: [machine learning intern, machine learning engineer]
+    key_skills: [Python, PyTorch, ML systems]
+    resume: null
+
+# 旧版还有 Quant 和 Software (data/AI) 两类，用户决定不抓（round-01 分别 167 和 605 个）。

@@ -1,0 +1,12 @@
+# 模型配置（D12）。DeepSeek 接口兼容 OpenAI，base_url: https://api.deepseek.com
+provider: deepseek
+base_url: https://api.deepseek.com
+default: {model: deepseek-flash, thinking: false}
+tasks:
+  form_match:         {thinking: false}   # 表单问题 ↔ 知识库语义匹配、选项选择
+  email_classify:     {thinking: false}   # 邮件分类和公司/岗位抽取
+  direction_keywords: {thinking: false}   # 添加新方向时生成关键词
+  cover_letter:       {thinking: true}
+  open_question:      {thinking: true}    # 申请表开放题
+  outreach_note:      {thinking: true}    # LinkedIn 附言
+# 单个任务想换模型：在该任务下加 model: xxx

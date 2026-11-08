@@ -1,0 +1,19 @@
+# secrets and personal data — never commit
+.env
+personal/
+data/
+reference/
+# profile/ holds resumes and the facts file (D20); only the README and example files are tracked
+profile/*
+!profile/README.md
+!profile/*.example.yaml
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# os
+.DS_Store
+Thumbs.db

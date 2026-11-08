@@ -1,0 +1,34 @@
+# 求职偏好：所有只适用于这位用户的设定都放这里，代码里不写死。
+# 带 TODO 的项需要用户确认或从 reference/job-search-v1/profile/candidate.yaml 迁移。
+
+job_types:
+  intern:
+    enabled: true
+    terms: [Summer 2027]          # 旧版过滤：Summer 2027；排除 fall / spring / winter
+  new_grad:
+    enabled: true
+    max_posting_age_days: 120     # 旧版规则：应届岗位只看 120 天内发布的
+
+location:
+  country: US                     # 旧版排除非美国地点的正则见 sweep_boards.py 的 NON_US
+  preferred_cities: [Chicago]     # TODO 用户确认首选城市和其他城市的排序
+  remote_ok: true
+
+work_authorization:
+  status: F-1                     # TODO 确认（旧版答案库里是“通过 CPT 实习”）
+  needs_sponsorship: true
+  skip_explicit_no_sponsorship: true   # D8; full-time only — internships are kept even if they say no sponsorship (D24, CPT)
+
+exclude:
+  seniority_regex: "\\b(senior|sr\\.?|staff|principal|lead|manager(?! intern)|director|head of|vp|architect|ii\\b|iii\\b|iv\\b)"
+  phd_only_regex: "\\b(ph\\.?d|doctoral|postdoc)"
+  annotation_regex: "\\b(annotat|labell?ing|data label|rater|transcription|linguist|ai trainer|evaluator)\\b"
+  staffing_agencies: [ascendion, insight global, teksystems, robert half, randstad, kforce, apex systems, cybercoders, jobot, revature, synergisticit, mindlance, collabera, hirequest, motion recruitment, harnham, beacon hill, dataannotation, outlier, mercor, alignerr, welocalize, welo global, appen, telus digital, innodata]
+
+networking:
+  schools: [University of Chicago, University of Illinois Urbana-Champaign]   # TODO 确认
+  program: Applied Data Science     # 旧版校友搜索用的项目名
+
+application:
+  attach_optional_cover_letter: null   # 待定（DESIGN 第 12 节）
+  follow_up_after_days: null           # 待定

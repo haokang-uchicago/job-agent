@@ -1,0 +1,16 @@
+# apply/ — 自动申请：准备、ATS 适配器、提交闸门
+
+所属阶段：4、5、6。详细设计见 docs/DESIGN.md。
+
+## 职责
+
+- `prepare.py`：对一个新岗位依次选简历 → 写 cover letter → 打开申请页 → 读表单 → 匹配答案 → 填写并截图 → 分级 → `ready`。
+- `adapters/greenhouse.py`、`lever.py`、`ashby.py`（阶段 4）、`workday.py`（阶段 6）：导航、提取字段、填写、上传、识别成功页。共同接口写在 `adapters/base.py`。
+- `form.py`：从 DOM / 可访问性树提取问题文字、类型、选项。
+- `submit.py`：**唯一能点提交的地方**，实现 DESIGN 9.1 的五道检查。不允许其他任何代码点击提交按钮。
+- 浏览器配置目录 `data/browser-profile/`（agent 专用，不是用户日常的 Chrome）。
+- 验证码、登录异常、无法处理的页面 → `needs_takeover`，浏览器停在原地。
+
+## 可复用的旧代码（reference/job-search-v1/）
+
+skills/2-apply/job-apply/ats-playbook.md（必读）, job-apply/SKILL.md, auto-apply/SKILL.md, resumes/select_resume.py
