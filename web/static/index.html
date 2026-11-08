@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>求职助手</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+
+<header>
+  <div class="brand">求职<b>助手</b></div>
+  <nav aria-label="页面">
+    <button data-page="today" aria-current="page">今天</button>
+    <button data-page="jobs">岗位</button>
+  </nav>
+  <span class="meta"><span class="dot"></span><span id="status">读取中…</span></span><span class="sample" id="dry"></span>
+</header>
+
+<main>
+<section class="page on" id="today">
+  <h2 id="todayTitle"></h2>
+  <p class="sub" id="todaySub"></p>
+
+  <div class="block">
+    <div class="block-head"><h3>需要你处理</h3></div>
+    <div class="list todo"><div class="empty-row">现在没有需要你处理的事。自动申请上线后，等你检查的申请会出现在这里。</div></div>
+  </div>
+
+  <div class="block">
+    <div class="block-head"><h3>今天新出现的岗位</h3><button class="link" data-goto="jobs" id="seeAll">查看全部岗位</button></div>
+    <div class="list jobs" id="newList"></div>
+  </div>
+
+  <div class="stats" id="stats"></div>
+</section>
+
+<section class="page" id="jobs">
+  <h2>岗位</h2>
+  <p class="sub" id="jobsSub"></p>
+  <div class="filters">
+    <div class="seg" role="group" aria-label="方向" id="dirSeg"></div>
+    <select aria-label="类型" id="typeSel"><option value="">实习 + 全职</option><option value="intern">实习</option><option value="new_grad">全职</option></select>
+    <select aria-label="地点" id="locSel"><option value="">所有地点</option></select>
+    <input type="text" placeholder="搜索公司或职位" aria-label="搜索" id="q">
+  </div>
+  <div class="list jobs" id="jobList"></div>
+  <div class="more"><button class="btn" id="moreBtn" hidden>显示更多</button></div>
+</section>
+</main>
+
+<div id="drawerWrap">
+  <div class="scrim" data-close></div>
+  <aside class="drawer" aria-label="岗位详情">
+    <div class="d-head">
+      <div><div class="co" id="dCo"></div><div id="dTitle"></div><div class="small" id="dMeta"></div></div>
+      <button class="x" data-close aria-label="关闭">✕</button>
+    </div>
+    <div class="dv on">
+      <div class="d-body" id="dBody"></div>
+      <div class="d-foot">
+        <a class="btn primary grow" id="dLink" target="_blank" rel="noopener">打开岗位页</a>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

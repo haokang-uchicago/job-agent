@@ -2,6 +2,12 @@
 
 所属阶段：1 起逐步增加。详细设计见 docs/DESIGN.md。
 
+## 现状（阶段 1）
+
+- `app.py`：FastAPI，只读接口 `/api/status`、`/api/today`、`/api/jobs`、`/api/jobs/{id}`；`static/` 里是“今天”“岗位”两页和详情面板（`app.css` 取自 `docs/ui/dashboard-carbon.html` 的样式）。2026-11-08 用户确认界面。
+- `uv run python -m agent run` 同时启动调度器和网页（http://127.0.0.1:8000）；`agent web` 只开网页。
+- 详情面板目前只有“打开岗位页”；自动申请、手动申请、不感兴趣、人脉、其他页面和设置在后面阶段加。
+
 ## 职责
 
 - 页面：今天、岗位（含详情面板、自动/手动申请视图）、我的申请、人脉、知识库、检查页、设置。布局和视觉以 `docs/ui/dashboard-carbon.html` 为准。

@@ -1,0 +1,97 @@
+import json
+from contextlib import closing
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agent.config import load_config
+from collect.models import Job
+from collect.score import score_jobs
+from collect.store import set_baseline, upsert_jobs
+from db.database import connect, init_db
+from web.app import create_app, sponsor_label
+
+TZ = ZoneInfo("America/Chicago")
+CFG = load_config()
+BASE = datetime(2026, 11, 8, 2, 0, tzinfo=TZ)
+NOW = datetime(2026, 11, 8, 16, 0, tzinfo=TZ)
+
+
+@pytest.fixture
+def client(tmp_path):
+    db = tmp_path / "agent.db"
+    init_db(db)
+    with closing(connect(db)) as c:
+        old = [Job(source="simplify_intern", company="Tempus", title="Data Scientist Intern", job_type="intern", direction="DS",
+                   url="https://boards.greenhouse.io/tempus/jobs/1", locations=["Chicago, IL"]),
+               Job(source="simplify_newgrad", company="Gov Co", title="Data Analyst", job_type="new_grad", direction="DA",
+                   url="https://boards.greenhouse.io/gov/jobs/2", locations=["Chantilly, VA"])]
+        upsert_jobs(c, old, BASE.isoformat(timespec="seconds"))
+        set_baseline(c, BASE)
+        new = [Job(source="simplify_intern", company="Acme", title="Data Engineer Intern", job_type="intern", direction="DE",
+                   url="https://boards.greenhouse.io/acme/jobs/3", locations=["Remote; United States"])]
+        upsert_jobs(c, new, datetime(2026, 11, 8, 14, 0, tzinfo=TZ).isoformat(timespec="seconds"))
+        c.execute("UPDATE jobs SET sponsorship_flag = 'citizenship_required' WHERE company = 'Gov Co'")
+        c.execute("UPDATE jobs SET jd_text = ?, pay_min = 40, pay_max = 48, pay_unit = 'hour', "
+                  "h1b_summary = '{\"total\": 50, \"filings\": 23}' WHERE company = 'Tempus'",
+                  ("We use Python, SQL and experimentation. " * 20,))
+        c.commit()
+        score_jobs(c, CFG, NOW)
+    return TestClient(create_app(CFG, db_path=db, now=lambda: NOW))
+
+
+def test_index_and_static(client):
+    assert "求职" in client.get("/").text
+    assert client.get("/static/app.js").status_code == 200
+
+
+def test_status(client):
+    s = client.get("/api/status").json()
+    assert s["dry_run"] in (True, False) and [d["short"] for d in s["directions"]] == ["AI_E", "DS", "DE", "PM", "DA"]
+
+
+def test_today_lists_only_jobs_after_the_baseline(client):
+    t = client.get("/api/today").json()
+    assert t["date"] == "2026-11-08" and t["weekday"] == 7 and t["baseline_today"]
+    assert t["new_count"] == 1 and t["new_top"][0]["company"] == "Acme"
+    assert t["stats"] == {"applied": 0, "waiting": 0, "interview": 0, "rejected": 0}
+
+
+def test_jobs_sorted_by_score_with_list_fields(client):
+    jobs = client.get("/api/jobs").json()["jobs"]
+    assert [j["score"] for j in jobs] == sorted((j["score"] for j in jobs), reverse=True)
+    by = {j["company"]: j for j in jobs}
+    assert by["Tempus"]["loc_tier"] == "preferred" and by["Acme"]["loc_tier"] == "remote" and by["Gov Co"]["loc_tier"] == "other"
+    assert by["Tempus"]["sponsor"] == "有记录" and by["Gov Co"]["sponsor"] == "只招公民" and by["Gov Co"]["skip"]
+    assert by["Acme"]["new"] and not by["Tempus"]["new"]
+
+
+def test_job_detail(client):
+    jid = next(j["id"] for j in client.get("/api/jobs").json()["jobs"] if j["company"] == "Tempus")
+    d = client.get(f"/api/jobs/{jid}").json()
+    assert d["url"].startswith("https://") and d["pay"] == {"min": 40, "max": 48, "unit": "hour"}
+    assert d["h1b"]["filings"] == 23 and d["resume"] == {"label": "DS", "skills_total": 6}
+    assert set(d["reasons"]["skills"]) >= {"Python", "SQL", "experimentation"}
+    assert client.get("/api/jobs/nope").status_code == 404
+
+
+def test_hidden_and_dismissed_jobs_are_not_listed(client, tmp_path):
+    with closing(connect(tmp_path / "agent.db")) as c:
+        c.execute("UPDATE jobs SET dismissed = 1 WHERE company = 'Acme'")
+        c.execute("UPDATE jobs SET score = NULL, direction = NULL WHERE company = 'Gov Co'")
+        c.commit()
+    assert [j["company"] for j in client.get("/api/jobs").json()["jobs"]] == ["Tempus"]
+
+
+def test_api_is_read_only(client):
+    assert client.post("/api/jobs").status_code == 405
+
+
+@pytest.mark.parametrize("flag,h1b,label", [
+    ("offers", None, "明确提供"), ("explicitly_no", None, "写明不担保"), ("none_stated", None, "未知"),
+    ("none_stated", {"total": 5, "filings": 0}, "其他职位有记录"), ("none_stated", {"total": 0, "filings": 0}, "无记录"),
+])
+def test_sponsor_label(flag, h1b, label):
+    assert sponsor_label(flag, h1b) == label

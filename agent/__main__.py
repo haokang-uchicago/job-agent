@@ -5,6 +5,8 @@
     uv run python -m agent collect        # one full collection (+ enrich and H-1B)
     uv run python -m agent enrich         # only enrich + H-1B for open jobs not checked yet
     uv run python -m agent score          # re-score all open jobs with the current config
+    uv run python -m agent run            # keep running: scheduled tasks + dashboard at http://127.0.0.1:8000
+    uv run python -m agent web            # only the dashboard (no scheduled tasks)
 """
 from __future__ import annotations
 
@@ -150,6 +152,48 @@ def cmd_score() -> int:
     return 0
 
 
+def cmd_run(port: int) -> int:
+    import logging
+
+    import uvicorn
+
+    from agent.scheduler import Agent, setup_logging
+    from web.app import create_app
+
+    cfg = load_config()
+    init_db()
+    setup_logging()
+    log = logging.getLogger("agent")
+    agent = Agent(cfg)
+    missed = agent.setup()
+    agent.scheduler.start()
+    log.info("agent running (DRY_RUN %s). Dashboard: http://127.0.0.1:%d  Press Ctrl+C to stop.",
+             "ON" if load_env().dry_run else "OFF", port)
+    if missed:
+        log.info("catching up now: %s", ", ".join(missed))
+    for job_id, when in agent.next_runs():
+        log.info("next %s at %s", job_id, when.strftime("%Y-%m-%d %H:%M %Z"))
+    try:
+        # only this computer for now; Tailscale access comes in phase 7
+        uvicorn.run(create_app(cfg), host="127.0.0.1", port=port, log_level="warning")
+    finally:
+        log.info("stopping")
+        agent.scheduler.shutdown(wait=False)
+    return 0
+
+
+def cmd_web(port: int) -> int:
+    import uvicorn
+
+    from web.app import create_app
+
+    cfg = load_config()
+    init_db()
+    print(f"Dashboard: http://127.0.0.1:{port}  (web only, no scheduled tasks; Ctrl+C to stop)")
+    uvicorn.run(create_app(cfg), host="127.0.0.1", port=port, log_level="warning")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m agent")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -159,9 +203,17 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--sources", default="lists,boards,workday", help="comma list from: lists, boards, workday")
     sub.add_parser("enrich", help="check open jobs not checked yet: still open, JD, pay, H-1B")
     sub.add_parser("score", help="re-score all open jobs with the current config")
+    r = sub.add_parser("run", help="keep running: scheduled tasks + dashboard (Ctrl+C to stop)")
+    r.add_argument("--port", type=int, default=8000)
+    w = sub.add_parser("web", help="only the dashboard, no scheduled tasks")
+    w.add_argument("--port", type=int, default=8000)
     args = ap.parse_args(argv)
     if args.cmd == "collect":
         return cmd_collect(args.sources)
+    if args.cmd == "web":
+        return cmd_web(args.port)
+    if args.cmd == "run":
+        return cmd_run(args.port)
     return {"check-config": cmd_check_config, "init-db": cmd_init_db, "enrich": cmd_enrich, "score": cmd_score}[args.cmd]()
 
 

@@ -61,16 +61,22 @@ def _city_rx(city: str) -> re.Pattern:
     return re.compile(rf"\b{re.escape(c)}\b|\b(?:{names})\b{tail}", re.I)
 
 
-def location_score(location: str | None, cfg: AppConfig) -> tuple[float, str]:
+def location_tier(location: str | None, cfg: AppConfig) -> tuple[str, str]:
+    """('preferred' | 'remote' | 'other', reason)."""
     loc = cfg.preferences.location
     parts = [p.strip() for p in (location or "").split(";") if p.strip()]
     for city in loc.preferred_cities:
         rx = _city_rx(city)
         if any(rx.search(p) for p in parts):
-            return loc.tiers.preferred, f"{city} 地区（首选）"
+            return "preferred", f"{city} 地区（首选）"
     if loc.remote_ok and any(REMOTE.search(p) for p in parts):
-        return loc.tiers.remote, "可远程"
-    return loc.tiers.other, "其他地点" if parts else "未写地点"
+        return "remote", "可远程"
+    return "other", "其他地点" if parts else "未写地点"
+
+
+def location_score(location: str | None, cfg: AppConfig) -> tuple[float, str]:
+    tier, reason = location_tier(location, cfg)
+    return getattr(cfg.preferences.location.tiers, tier), reason
 
 
 def _skill_rx(skill: str) -> re.Pattern:

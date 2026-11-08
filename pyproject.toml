@@ -4,11 +4,14 @@ version = "0.1.0"
 description = "Personal job-search agent: collect jobs, prepare applications, track email."
 requires-python = ">=3.11"
 dependencies = [
+    "apscheduler>=3.10,<4",
+    "fastapi>=0.162.2",
     "httpx>=0.28.1",
     "pydantic>=2.7",
     "python-dotenv>=1.0",
     "pyyaml>=6.0",
     "tzdata>=2026.6",
+    "uvicorn>=0.30",
 ]
 
 [dependency-groups]

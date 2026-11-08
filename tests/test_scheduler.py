@@ -1,0 +1,117 @@
+import threading
+from contextlib import closing
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from agent.config import load_config
+from agent.runs import finish_run, start_run
+from agent.scheduler import Agent, last_slot, mark_interrupted, slot_done
+from db.database import connect, init_db
+
+TZ = ZoneInfo("America/Chicago")
+CFG = load_config()                     # collect at 07:00, catch_up_on_start: true
+
+
+def at(day, h, m=0):
+    return datetime(2026, 11, day, h, m, tzinfo=TZ)
+
+
+@pytest.fixture
+def db(tmp_path):
+    p = tmp_path / "agent.db"
+    init_db(p)
+    return p
+
+
+def _run(db, task, when, ok=True, summary=None):
+    with closing(connect(db)) as c:
+        finish_run(c, start_run(c, task, when), when + timedelta(minutes=80), ok=ok, summary=summary)
+
+
+def test_last_slot():
+    assert last_slot(["07:00"], at(8, 9)) == at(8, 7)
+    assert last_slot(["07:00"], at(8, 6, 59)) == at(7, 7)          # before today's time: yesterday's
+    assert last_slot(["09:00", "15:00"], at(8, 16)) == at(8, 15)
+    assert last_slot(["09:00", "15:00"], at(8, 12)) == at(8, 9)
+
+
+def test_slot_done_needs_a_full_successful_collect(db):
+    with closing(connect(db)) as c:
+        assert not slot_done(c, "collect", at(8, 7))
+    _run(db, "collect", at(8, 7, 30), summary={"full": False})             # manual partial run
+    _run(db, "collect", at(8, 8), ok=False, summary={})                    # failed run
+    with closing(connect(db)) as c:
+        assert not slot_done(c, "collect", at(8, 7))
+    _run(db, "collect", at(8, 9), summary={"full": True})
+    with closing(connect(db)) as c:
+        assert slot_done(c, "collect", at(8, 7)) and not slot_done(c, "collect", at(9, 7))
+
+
+def test_catch_up_runs_a_missed_task_once(db):
+    calls = []
+    agent = Agent(CFG, tasks={"collect": lambda: calls.append(1)}, db_path=db, now=lambda: at(8, 10))
+    _run(db, "collect", at(7, 7), summary={"full": True})                 # yesterday's ran, today's was missed
+    assert agent.setup() == ["collect"]
+    assert {j.id for j in agent.scheduler.get_jobs()} == {"collect@07:00", "collect@catch-up"}
+    # the daily job fires next at 07:00 tomorrow
+    nxt = dict(agent.next_runs())
+    assert nxt["collect@07:00"] == at(9, 7)
+
+
+def test_no_catch_up_when_done_or_disabled(db):
+    _run(db, "collect", at(8, 7), summary={"full": True})
+    agent = Agent(CFG, tasks={"collect": lambda: None}, db_path=db, now=lambda: at(8, 10))
+    assert agent.setup() == []
+    off = CFG.model_copy(update={"schedule": CFG.schedule.model_copy(update={"catch_up_on_start": False})})
+    agent = Agent(off, tasks={"collect": lambda: None}, db_path=db, now=lambda: at(9, 10))
+    assert agent.setup() == []
+
+
+def test_paused_skips_and_is_recorded(db):
+    calls = []
+    agent = Agent(CFG, tasks={"collect": lambda: calls.append(1)}, db_path=db, now=lambda: at(8, 7))
+    with closing(connect(db)) as c:
+        c.execute("INSERT INTO settings (key, value) VALUES ('paused', 'true')")
+        c.commit()
+    assert agent.run_task("collect") == "paused" and calls == []
+    with closing(connect(db)) as c:
+        assert slot_done(c, "collect", at(8, 7))                      # a paused day is not caught up later
+        c.execute("UPDATE settings SET value = 'false' WHERE key = 'paused'")
+        c.commit()
+    assert agent.run_task("collect") == "ran" and calls == [1]
+
+
+def test_same_task_never_runs_twice_at_once(db):
+    started, release = threading.Event(), threading.Event()
+
+    def slow():
+        started.set()
+        release.wait(5)
+
+    agent = Agent(CFG, tasks={"collect": slow}, db_path=db, now=lambda: at(8, 7))
+    t = threading.Thread(target=agent.run_task, args=("collect",))
+    t.start()
+    started.wait(5)
+    assert agent.run_task("collect") == "busy"
+    release.set()
+    t.join(5)
+
+
+def test_failing_task_does_not_stop_the_agent(db):
+    def boom():
+        raise RuntimeError("network down")
+
+    agent = Agent(CFG, tasks={"collect": boom}, db_path=db, now=lambda: at(8, 7))
+    assert agent.run_task("collect") == "failed"
+
+
+def test_unfinished_runs_are_marked_interrupted(db):
+    with closing(connect(db)) as c:
+        old = start_run(c, "collect", at(8, 7))
+        recent = start_run(c, "collect", at(8, 9, 30))                # maybe a manual run still going
+        assert mark_interrupted(c, at(8, 10, 30)) == 1
+        rows = {r["id"]: r for r in c.execute("SELECT id, ok, finished_at, error FROM runs")}
+    assert rows[old]["ok"] == 0 and "interrupted" in rows[old]["error"]
+    assert rows[recent]["finished_at"] is None

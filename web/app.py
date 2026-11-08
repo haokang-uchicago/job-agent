@@ -1,0 +1,141 @@
+"""Local dashboard: FastAPI serving static HTML + a small read-only JSON API (phase 1).
+
+Pages (web/static/): 今天 and 岗位 with the job detail panel. Layout and look follow
+docs/ui/dashboard-carbon.html. Phase 1 is read-only: nothing here changes the database.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from agent.config import AppConfig
+from agent.env import load_env
+from agent.paths import DB_PATH
+from collect.score import location_tier
+from collect.store import get_baseline
+from db.database import connect
+
+STATIC = Path(__file__).parent / "static"
+LIST_COLS = """id, company, title, location, direction, job_type, posted_at, first_seen, score,
+               sponsorship_flag, h1b_summary, score_reasons, pay_min, pay_max, pay_unit"""
+
+
+def sponsor_label(flag: str | None, h1b: dict | None) -> str:
+    """Short label for the list column."""
+    if flag == "offers":
+        return "明确提供"
+    if flag == "citizenship_required":
+        return "只招公民"
+    if flag == "explicitly_no":
+        return "写明不担保"
+    if not h1b:
+        return "未知"
+    if h1b.get("filings"):
+        return "有记录"
+    return "其他职位有记录" if h1b.get("total") else "无记录"
+
+
+def _row(r: sqlite3.Row, baseline: datetime | None, cfg: AppConfig) -> dict:
+    h1b = json.loads(r["h1b_summary"]) if r["h1b_summary"] else None
+    reasons = json.loads(r["score_reasons"]) if r["score_reasons"] else {}
+    first = datetime.fromisoformat(r["first_seen"])
+    return {
+        "id": r["id"], "company": r["company"], "title": r["title"], "location": r["location"] or "",
+        "direction": r["direction"], "job_type": r["job_type"], "score": r["score"],
+        "posted": (r["posted_at"] or r["first_seen"])[:10], "first_seen": r["first_seen"][:10],
+        "new": bool(baseline and first > baseline),
+        "sponsor": sponsor_label(r["sponsorship_flag"], h1b),
+        "skip": reasons.get("skip"),
+        "loc_tier": location_tier(r["location"], cfg)[0],
+    }
+
+
+def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], datetime] | None = None) -> FastAPI:
+    tz = ZoneInfo(cfg.schedule.timezone)
+    now = now or (lambda: datetime.now(tz))
+    app = FastAPI(title="job-agent", docs_url=None, redoc_url=None)
+
+    def db() -> sqlite3.Connection:
+        return connect(db_path)
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/status")
+    def status() -> dict:
+        conn = db()
+        try:
+            last = conn.execute("SELECT finished_at, ok FROM runs WHERE task = 'collect' AND finished_at IS NOT NULL "
+                                "ORDER BY id DESC LIMIT 1").fetchone()
+            running = conn.execute("SELECT started_at FROM runs WHERE task = 'collect' AND finished_at IS NULL "
+                                   "ORDER BY id DESC LIMIT 1").fetchone()
+        finally:
+            conn.close()
+        return {"dry_run": load_env().dry_run,
+                "last_collect": dict(last) if last else None,
+                "collect_running_since": running["started_at"] if running else None,
+                "directions": [{"short": d.short, "label": d.display} for d in cfg.directions.enabled()],
+                "preferred_cities": cfg.preferences.location.preferred_cities}
+
+    @app.get("/api/today")
+    def today() -> dict:
+        n = now()
+        conn = db()
+        try:
+            base = get_baseline(conn)
+            rows = conn.execute(f"SELECT {LIST_COLS} FROM jobs WHERE is_open = 1 AND dismissed = 0 AND score IS NOT NULL "
+                                "AND substr(first_seen, 1, 10) = ? ORDER BY score DESC", (n.date().isoformat(),)).fetchall()
+            new = [j for j in (_row(r, base, cfg) for r in rows) if j["new"]]
+            apps = dict(conn.execute("SELECT status, COUNT(*) FROM applications GROUP BY status").fetchall())
+        finally:
+            conn.close()
+        return {"date": n.date().isoformat(), "weekday": n.isoweekday(), "new_count": len(new), "new_top": new[:5],
+                "baseline_today": bool(base and base.date() == n.date()),
+                "stats": {"applied": sum(v for k, v in apps.items() if k in ("submitted", "assessment", "interview", "offer", "rejected")),
+                          "waiting": apps.get("submitted", 0), "interview": apps.get("interview", 0),
+                          "rejected": apps.get("rejected", 0)}}
+
+    @app.get("/api/jobs")
+    def jobs() -> dict:
+        conn = db()
+        try:
+            base = get_baseline(conn)
+            rows = conn.execute(f"SELECT {LIST_COLS} FROM jobs WHERE is_open = 1 AND dismissed = 0 AND score IS NOT NULL "
+                                "ORDER BY score DESC, first_seen DESC").fetchall()
+        finally:
+            conn.close()
+        return {"jobs": [_row(r, base, cfg) for r in rows]}
+
+    @app.get("/api/jobs/{job_id}")
+    def job(job_id: str) -> dict:
+        conn = db()
+        try:
+            r = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            base = get_baseline(conn)
+        finally:
+            conn.close()
+        if not r:
+            raise HTTPException(404, "no such job")
+        out = _row(r, base, cfg)
+        d = next((x for x in cfg.directions.directions if x.short == r["direction"]), None)
+        out.update({
+            "url": r["url"], "ats": r["ats"], "jd_text": r["jd_text"] or "",
+            "pay": {"min": r["pay_min"], "max": r["pay_max"], "unit": r["pay_unit"]} if (r["pay_min"] or r["pay_max"]) else None,
+            "sponsorship_flag": r["sponsorship_flag"],
+            "h1b": json.loads(r["h1b_summary"]) if r["h1b_summary"] else None,
+            "reasons": json.loads(r["score_reasons"]) if r["score_reasons"] else {},
+            "resume": {"label": d.display, "skills_total": len(d.key_skills)} if d else None,
+        })
+        return out
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
