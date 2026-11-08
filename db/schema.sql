@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   closed_at        TEXT,
   jd_text          TEXT,
   pay_min          REAL, pay_max REAL, pay_unit TEXT,   -- hour | year
-  sponsorship_flag TEXT,                      -- offers | none_stated | explicitly_no
+  sponsorship_flag TEXT,                      -- offers | none_stated | explicitly_no | citizenship_required (D23)
   h1b_summary      TEXT,                      -- JSON
   score            REAL,
   score_reasons    TEXT,                      -- JSON list of strings

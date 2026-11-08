@@ -48,6 +48,7 @@
 | D22 | 用户背景：研究生，零全职工作经验。要求工作经验的岗位扣分、不排除，不要求经验的优先 | 2026-11-07 确认 |
 | D23 | 只招美国公民 / 需要安全许可的岗位：扣分，留在岗位列表里，但**不自动准备** | 2026-11-07 确认。这是 D4“全部自动准备”的例外 |
 | D27 | 只招博士、资深（Senior / Staff / Principal 等）的岗位直接排除 | 2026-11-07 确认。沿用 `preferences.yaml` 的 `phd_only_regex` 和 `seniority_regex` |
+| D28 | 非目标领域的职位直接排除：硬件、财会、税务、审计、法务、护理/临床、制药、销售、招聘/HR 等 | 2026-11-08 确认。规则在 `preferences.yaml` 的 `field_regex`；GitHub 清单里分类为 Hardware 的也排除。主要防止 DA 的 “analyst” 把 “Tax Analyst” 这类职位带进来 |
 | D24 | D8 只适用于全职岗位；实习即使写明不提供担保也保留 | 2026-11-07 确认。F-1 实习可以用 CPT |
 | D25 | 岗位 id = 规范化链接（去掉跟踪参数等）的 md5，不含来源；再按“公司 + 职位 + 类型”合并跨来源重复 | 2026-11-07 确认。避免同一岗位从不同来源抓到时被当成两个、被准备两次 |
 | D26 | “今天新出现”按 `first_seen` 的日期（`schedule.yaml` 的时区）计算；第一次采集只作为基准，不算新岗位；每个岗位最多自动准备一次 | 2026-11-07 确认 |
@@ -170,7 +171,7 @@ tasks:
 
 建表语句初稿见 `db/schema.sql`（已验证可执行）。字段是起点，实现时可以调整，但改动要记进本节。
 
-**jobs**：`id`（规范化链接的 md5，不含来源，跨天、跨来源稳定，见 D25）、`source`、`ats`、`company`、`title`、`url`、`location`、`direction`、`job_type`（intern / new_grad）、`posted_at`、`first_seen`、`last_seen`、`is_open`、`closed_at`、`jd_text`、`pay_min`、`pay_max`、`pay_unit`、`sponsorship_flag`（offers / none_stated / explicitly_no）、`h1b_summary`、`score`、`score_reasons`（JSON）、`dismissed`。
+**jobs**：`id`（规范化链接的 md5，不含来源，跨天、跨来源稳定，见 D25）、`source`、`ats`、`company`、`title`、`url`、`location`、`direction`、`job_type`（intern / new_grad）、`posted_at`、`first_seen`、`last_seen`、`is_open`、`closed_at`、`jd_text`、`pay_min`、`pay_max`、`pay_unit`、`sponsorship_flag`（offers / none_stated / explicitly_no / citizenship_required，后者见 D23）、`h1b_summary`、`score`、`score_reasons`（JSON）、`dismissed`。
 
 **applications**：`id`、`job_id`、`status`（见第 6 节）、`resume_variant`、`review_level`（direct / look）、`content_hash`、`prepared_at`、`submitted_at`、`last_event`、`last_event_at`、`last_event_source`（agent / user / email）、`takeover_reason`。
 

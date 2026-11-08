@@ -20,9 +20,13 @@ work_authorization:
   skip_explicit_no_sponsorship: true   # D8; full-time only — internships are kept even if they say no sponsorship (D24, CPT)
 
 exclude:
-  seniority_regex: "\\b(senior|sr\\.?|staff|principal|lead|manager(?! intern)|director|head of|vp|architect|ii\\b|iii\\b|iv\\b)"
+  # D27: hard excludes. Words end with (?!\w) so "lead" does not hit "leadership program" and "staff" does not hit "staffing";
+  # "manager" is senior except product / program / project manager (those are PM titles, incl. new grad APM).
+  seniority_regex: "\\b(?:senior|sr\\.?|staff|principal|lead|director|head of|vp|architect|ii|iii|iv)(?!\\w)|\\b(?<!product )(?<!program )(?<!project )manager(?!\\w)(?! intern)"
   phd_only_regex: "\\b(ph\\.?d|doctoral|postdoc)"
-  annotation_regex: "\\b(annotat|labell?ing|data label|rater|transcription|linguist|ai trainer|evaluator)\\b"
+  annotation_regex: "\\b(annotat|labell?ing|data label|rater|transcription|linguist|ai trainer|evaluator)"   # no trailing \\b: "annotat" must match "annotation"
+  # D28: titles outside the target fields (hardware, accounting, legal, clinical ...) are excluded
+  field_regex: "\\b(hardware|asic|fpga|rtl|mechanical|electrical|chemical|civil|firmware|embedded|silicon|verification|analog|manufacturing|technician|nurse|clinical|pharmac|sales representative|account executive|recruit(?:er|ing)|human resources|legal|accounting|audit|tax)\\b"
   staffing_agencies: [ascendion, insight global, teksystems, robert half, randstad, kforce, apex systems, cybercoders, jobot, revature, synergisticit, mindlance, collabera, hirequest, motion recruitment, harnham, beacon hill, dataannotation, outlier, mercor, alignerr, welocalize, welo global, appen, telus digital, innodata]
 
 networking:

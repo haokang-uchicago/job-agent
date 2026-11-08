@@ -1,0 +1,8 @@
+[
+  {"company_name": "Databricks", "title": "AI Engineer, New Grad 2027", "active": true, "is_visible": true, "category": "AI/ML/Data", "date_posted": 1794000000, "url": "https://www.databricks.com/company/careers/x?gh_jid=111&gh_jid=111", "locations": ["San Francisco, CA"], "sponsorship": "Other", "degrees": []},
+  {"company_name": "Old Co", "title": "Data Analyst", "active": true, "is_visible": true, "category": "AI/ML/Data", "date_posted": 1770000000, "url": "https://example.com/old", "locations": [], "sponsorship": "Other", "degrees": []},
+  {"company_name": "Shop Co", "title": "Associate Product Manager", "active": true, "is_visible": true, "category": "Product", "date_posted": 1794000000, "url": "https://example.com/apm", "locations": ["Seattle, WA"], "sponsorship": "Other", "degrees": []},
+  {"company_name": "Bank Co", "title": "Senior Data Engineer", "active": true, "is_visible": true, "category": "AI/ML/Data", "date_posted": 1794000000, "url": "https://example.com/senior", "locations": ["Chicago, IL"], "sponsorship": "Other", "degrees": []},
+  {"company_name": "Retail Co", "title": "Data Analyst, Rotational Leadership Program", "active": true, "is_visible": true, "category": "AI/ML/Data", "date_posted": 1794000000, "url": "https://example.com/leadership", "locations": ["Minneapolis, MN"], "sponsorship": "Other", "degrees": []},
+  {"company_name": "Ins Co", "title": "Data Scientist", "active": true, "is_visible": true, "category": "AI/ML/Data", "date_posted": 1794000000, "url": "https://example.com/nospons-ft", "locations": ["Chicago, IL"], "sponsorship": "Does Not Offer Sponsorship", "degrees": []}
+]

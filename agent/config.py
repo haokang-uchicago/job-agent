@@ -115,12 +115,14 @@ class ExcludePrefs(_Strict):
     seniority_regex: str
     phd_only_regex: str
     annotation_regex: str
+    field_regex: str | None = None      # titles outside the target fields
     staffing_agencies: list[str] = []
 
-    @field_validator("seniority_regex", "phd_only_regex", "annotation_regex")
+    @field_validator("seniority_regex", "phd_only_regex", "annotation_regex", "field_regex")
     @classmethod
-    def _rx(cls, v: str) -> str:
-        _check_regexes([v])
+    def _rx(cls, v: str | None) -> str | None:
+        if v:
+            _check_regexes([v])
         return v
 
 

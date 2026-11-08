@@ -2,6 +2,8 @@
 # 关键词初稿来自旧版 score.py 的 FAMILIES 正则（见 reference/job-search-v1/job-agent/scripts/score.py 第 27 行起）。
 # 注意：旧版是“按顺序匹配，第一个命中的归类”，顺序很重要（AI 在 ML 之前，DS 在 DA 之前，DA 的 "analyst" 很宽）。
 # base_score 沿用旧版每个方向的基础分。
+# 匹配规则（collect/filters.py）：每个词条是正则片段，不分大小写，从词首开始匹配、可以往后延续：
+#   "data scien" 能匹配 "data scientist"，"statistic" 能匹配 "statistics"。需要整词时自己写 \\b（如 "\\bbi\\b"）。
 
 match_order: [AI_E, DS, DE, PM, DA, ML]   # 按此顺序归类，先命中先得
 

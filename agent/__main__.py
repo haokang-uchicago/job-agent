@@ -42,13 +42,38 @@ def cmd_init_db() -> int:
     return 0
 
 
+def cmd_collect() -> int:
+    from collect.http import make_client
+    from collect.pipeline import run_collect
+    from db.database import connect
+
+    cfg = load_config()
+    init_db()
+    conn = connect()
+    try:
+        with make_client() as client:
+            s = run_collect(conn, cfg, client)
+    finally:
+        conn.close()
+    for name, st in s["sources"].items():
+        if "error" in st:
+            print(f"  {name:18} ERROR {st['error']}")
+            continue
+        drops = ", ".join(f"{k[5:]}={v}" for k, v in sorted(st.items(), key=lambda kv: -kv[1]) if k.startswith("drop_"))
+        print(f"  {name:18} listed={st['listed']} active={st['active']} kept={st['kept']}  ({drops})")
+    print(f"Unique jobs: {s['total_unique']}  new={s['inserted']} already_seen={s['updated']}")
+    print(f"By direction: {s['by_direction']}   By type: {s['by_job_type']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m agent")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check-config", help="validate config/*.yaml and print a summary")
     sub.add_parser("init-db", help="create data/agent.db from db/schema.sql")
+    sub.add_parser("collect", help="run one collection now and write jobs to the database")
     args = ap.parse_args(argv)
-    return {"check-config": cmd_check_config, "init-db": cmd_init_db}[args.cmd]()
+    return {"check-config": cmd_check_config, "init-db": cmd_init_db, "collect": cmd_collect}[args.cmd]()
 
 
 if __name__ == "__main__":
