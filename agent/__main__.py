@@ -2,6 +2,9 @@
 
     uv run python -m agent check-config   # validate config/ and print a summary
     uv run python -m agent init-db        # create data/agent.db (safe to re-run)
+    uv run python -m agent collect        # one full collection (+ enrich and H-1B)
+    uv run python -m agent enrich         # only enrich + H-1B for open jobs not checked yet
+    uv run python -m agent score          # re-score all open jobs with the current config
 """
 from __future__ import annotations
 
@@ -80,6 +83,70 @@ def cmd_collect(sources: str) -> int:
     print(f"New jobs: {s['new']}   Closed (missing {load_config().sources.close_after_missed_runs} full runs): {s['closed']}")
     print(f"By source: {s['by_source']}")
     print(f"By direction: {s['by_direction']}   By type: {s['by_job_type']}")
+    if "enrich" in s:
+        _print_enrich(s)
+    _print_score(s["score"])
+    return 0
+
+
+def _print_score(sc: dict) -> None:
+    print(f"Scored {sc['scored']} open jobs ({sc['score_70_plus']} at 70+; {sc['skip']} listed but not auto-prepared); "
+          f"{sc['hidden']} no longer pass the title / location rules and are hidden")
+
+
+def _print_enrich(s: dict) -> None:
+    e, h = s["enrich"], s["h1b"]
+    flags = {k[5:]: v for k, v in e.items() if k.startswith("flag_")}
+    print(f"Enrich: checked {e['checked']}  open {e.get('live', 0)}  closed {e.get('closed', 0)}  "
+          f"can't tell {e.get('unknown', 0)}  failed (retry next run) {e.get('error', 0)}  with pay {e.get('with_pay', 0)}  "
+          f"sponsorship wording found {flags or '{}'}")
+    print(f"H-1B: {h['companies']} employers, looked up {h['looked_up']} (failed {h['failed']}"
+          f"{', stopped early: site not answering' if h['stopped_early'] else ''}); "
+          f"sponsor H-1B at all {h['sponsors']}, for roles like ours {h['with_filings']}")
+
+
+def cmd_enrich() -> int:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from agent.runs import finish_run, start_run
+    from collect.http import make_client
+    from collect.pipeline import enrich_and_h1b
+    from db.database import connect
+
+    cfg = load_config()
+    init_db()
+    conn = connect()
+    now = datetime.now(ZoneInfo(cfg.schedule.timezone))
+    run_id = start_run(conn, "enrich", now)
+    try:
+        with make_client() as client:
+            s = enrich_and_h1b(conn, cfg, client, now, lambda m: print(m, flush=True))
+        s["enrich"]["closed"] = len(s["enrich"].pop("closed_ids"))
+        finish_run(conn, run_id, datetime.now(now.tzinfo), ok=True, summary=s)
+    except Exception as ex:
+        finish_run(conn, run_id, datetime.now(now.tzinfo), ok=False, error=repr(ex)[:2000])
+        raise
+    finally:
+        conn.close()
+    _print_enrich(s)
+    return 0
+
+
+def cmd_score() -> int:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from collect.score import score_jobs
+    from db.database import connect
+
+    cfg = load_config()
+    init_db()
+    conn = connect()
+    try:
+        _print_score(score_jobs(conn, cfg, datetime.now(ZoneInfo(cfg.schedule.timezone))))
+    finally:
+        conn.close()
     return 0
 
 
@@ -90,10 +157,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("init-db", help="create data/agent.db from db/schema.sql")
     c = sub.add_parser("collect", help="run one collection now and write jobs to the database")
     c.add_argument("--sources", default="lists,boards,workday", help="comma list from: lists, boards, workday")
+    sub.add_parser("enrich", help="check open jobs not checked yet: still open, JD, pay, H-1B")
+    sub.add_parser("score", help="re-score all open jobs with the current config")
     args = ap.parse_args(argv)
     if args.cmd == "collect":
         return cmd_collect(args.sources)
-    return {"check-config": cmd_check_config, "init-db": cmd_init_db}[args.cmd]()
+    return {"check-config": cmd_check_config, "init-db": cmd_init_db, "enrich": cmd_enrich, "score": cmd_score}[args.cmd]()
 
 
 if __name__ == "__main__":

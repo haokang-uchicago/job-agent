@@ -43,11 +43,12 @@ class Direction(_Strict):
     base_score: float = Field(ge=0, le=100)
     title_include: list[str] = Field(min_length=1)   # regex fragments, matched case-insensitively
     title_exclude: list[str] = []
+    title_core: list[str] = []        # optional: titles without one of these score lower (broad directions like DA)
     search_queries: list[str] = []
     key_skills: list[str] = []
     resume: str | None = None
 
-    @field_validator("title_include", "title_exclude")
+    @field_validator("title_include", "title_exclude", "title_core")
     @classmethod
     def _rx(cls, v: list[str]) -> list[str]:
         return _check_regexes(v)
@@ -111,10 +112,18 @@ class JobTypes(_Strict):
     new_grad: NewGradPrefs
 
 
+class LocationTiers(_Strict):
+    """Location score (0-100); a job with several locations takes its best tier."""
+    preferred: float = Field(default=100, ge=0, le=100)   # a preferred city or its metro area
+    remote: float = Field(default=75, ge=0, le=100)       # remote within the US
+    other: float = Field(default=50, ge=0, le=100)        # any other US location, or none listed
+
+
 class LocationPrefs(_Strict):
     country: str
     preferred_cities: list[str] = []
     remote_ok: bool = True
+    tiers: LocationTiers = LocationTiers()
 
 
 class WorkAuth(_Strict):
@@ -148,6 +157,20 @@ class ApplicationPrefs(_Strict):
     follow_up_after_days: int | None = None            # pending (DESIGN section 12)
 
 
+class ScoreWeights(_Strict):
+    """Relative weights of the score components (any scale; the total is a weighted mean)."""
+    fit: float = Field(ge=0)
+    sponsorship: float = Field(ge=0)
+    network: float = Field(ge=0)        # counts only once contacts are imported (phase 8)
+    location: float = Field(ge=0)
+    pay: float = Field(ge=0)
+    freshness: float = Field(ge=0)
+
+
+class ScoringPrefs(_Strict):
+    weights: ScoreWeights
+
+
 class PreferencesConfig(_Strict):
     job_types: JobTypes
     location: LocationPrefs
@@ -155,6 +178,7 @@ class PreferencesConfig(_Strict):
     exclude: ExcludePrefs
     networking: NetworkingPrefs
     application: ApplicationPrefs
+    scoring: ScoringPrefs
 
 
 # ---------- sources.yaml ----------

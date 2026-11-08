@@ -22,6 +22,8 @@ directions:
     enabled: true
     base_score: 72
     title_include: [data analyst, analytics, business intelligence, "\\bbi\\b", business analyst, insights, reporting, analyst]   # D30: keep every "analyst" title on purpose
+    # D30 keeps every analyst, but ones without a data word in the title ("Fuel Supply Analyst") score lower
+    title_core: [data, analytic, business intelligence, business analyst, "\\bbi\\b", insight, reporting, statistic, quantitative, sql, tableau, power bi]
     search_queries: [data analyst intern, analytics intern, business intelligence intern]
     key_skills: [SQL, Python, Tableau, Power BI, Excel, A/B testing, statistics]
     resume: profile/resumes/DA.pdf
@@ -41,6 +43,9 @@ directions:
     enabled: true
     base_score: 96
     title_include: [llm, genai, gen ai, generative, ai engineer, applied ai, ai/ml, ml/ai, agent, agentic, nlp, ai platform, ai solutions, ai developer, ai research engineer, forward deployed, ai product engineer, ai software]
+    # AI words in non-engineering titles: "AI Agent Product Manager" goes on to PM, "Forward Deployed AI Analyst" to DA;
+    # designers / strategists / operations roles drop out
+    title_exclude: [product manag, analyst, designer, strategist, operations intern]
     search_queries: [AI intern, AI engineer intern, AI engineer new grad]
     key_skills: [Python, LLM, RAG, prompt engineering, PyTorch, APIs]
     resume: profile/resumes/AI_E.pdf     # 暂用旧版 AI Engineer 简历
@@ -49,7 +54,7 @@ directions:
     name: Product Manager
     enabled: true
     base_score: 78
-    title_include: [product manager, product management, "\\bapm\\b", associate product, technical program, product owner, product analyst, product strategy]
+    title_include: [product manager, product management, "\\bapm\\b", technical program, product owner, product analyst, product strategy]   # not bare "associate product": it took "Associate Product Designer / Engineer"
     search_queries: [product manager intern, associate product manager]
     key_skills: [product sense, SQL, experimentation, roadmap, user research]
     resume: profile/resumes/PM.pdf       # 暂用旧版 Product Manager 简历

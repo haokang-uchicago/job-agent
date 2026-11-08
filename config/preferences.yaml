@@ -18,8 +18,10 @@ job_types:
 
 location:
   country: US                     # 旧版排除非美国地点的正则见 sweep_boards.py 的 NON_US
-  preferred_cities: [Chicago]     # TODO 用户确认首选城市和其他城市的排序
+  preferred_cities: [Chicago]     # 含郊区（collect/score.py 的 METRO）
   remote_ok: true
+  # 地点分（0-100），2026-11-08 用户确认顺序：芝加哥 > 远程 > 其他；多个地点取最高的
+  tiers: {preferred: 100, remote: 75, other: 50}
 
 work_authorization:
   status: F-1                     # TODO 确认（旧版答案库里是“通过 CPT 实习”）
@@ -29,16 +31,20 @@ work_authorization:
 exclude:
   # D27: hard excludes. Words end with (?!\w) so "lead" does not hit "leadership program" and "staff" does not hit "staffing";
   # "manager" is senior except product / program / project manager (those are PM titles, incl. new grad APM).
-  seniority_regex: "\\b(?:senior|sr\\.?|staff|principal|lead|director|head of|vp|architect|ii|iii|iv)(?!\\w)|\\b(?<!product )(?<!program )(?<!project )manager(?!\\w)(?! intern)"
+  seniority_regex: "\\b(?:senior|sr\\.?|staff|principal|lead|director|head of|vp|vice president|architect|ii|iii|iv)(?!\\w)|\\b(?<!product )(?<!program )(?<!project )manager(?!\\w)(?! intern)"
   phd_only_regex: "\\b(ph\\.?d|doctoral|postdoc)"
   annotation_regex: "\\b(annotat|labell?ing|data label|rater|transcription|linguist|ai trainer|evaluator)"   # no trailing \\b: "annotat" must match "annotation"
   # D28: titles outside the target fields (hardware, accounting, legal, clinical ...) are excluded
-  field_regex: "\\b(hardware|asic|fpga|rtl|mechanical|electrical|chemical|civil|firmware|embedded|silicon|verification|analog|manufacturing|technician|nurse|clinical|pharmac|sales representative|account executive|recruit(?:er|ing)|human resources|legal|accounting|audit|tax)\\b"
+  field_regex: "\\b(hardware|pcb|asic|fpga|rtl|mechanical|electrical|chemical|civil|firmware|embedded|silicon|verification|analog|manufacturing|technician|nurse|clinical|pharmac|sales representative|account executive|recruit(?:er|ing)|human resources|legal|accounting|audit|tax)\\b"
   staffing_agencies: [ascendion, insight global, teksystems, robert half, randstad, kforce, apex systems, cybercoders, jobot, revature, synergisticit, mindlance, collabera, hirequest, motion recruitment, harnham, beacon hill, dataannotation, outlier, mercor, alignerr, welocalize, welo global, appen, telus digital, innodata]
 
 networking:
   schools: [University of Chicago, University of Illinois Urbana-Champaign]   # TODO 确认
   program: Applied Data Science     # 旧版校友搜索用的项目名
+
+scoring:
+  # 各项的相对权重（总分 = 加权平均，0-100）。设置页可改。人脉要到阶段 8 导入联系人后才计入。
+  weights: {fit: 28, sponsorship: 18, network: 16, location: 14, pay: 9, freshness: 8}
 
 application:
   attach_optional_cover_letter: null   # 待定（DESIGN 第 12 节）

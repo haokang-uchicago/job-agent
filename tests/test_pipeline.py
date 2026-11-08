@@ -36,6 +36,8 @@ def handler(req: httpx.Request) -> httpx.Response:
 def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path)
     monkeypatch.setattr(pipeline.workday.time, "sleep", lambda s: None)
+    # enrich / H-1B have their own tests; here they find nothing closed
+    monkeypatch.setattr(pipeline, "enrich_and_h1b", lambda *a: {"enrich": {"closed_ids": []}, "h1b": {}})
     cfg = load_config()
     cb = cfg.sources.company_boards.model_copy(update={"greenhouse": ["tempus"], "lever": [], "ashby": [], "unresolved": ["x"]})
     wd = cfg.sources.workday.model_copy(update={"max_requests_per_minute": 120})
@@ -111,3 +113,25 @@ def test_failed_run_is_recorded(setup, monkeypatch):
             pipeline.run_collect(conn, cfg, client, now=NOW, sources=("lists",))
         run = conn.execute("SELECT ok, error FROM runs").fetchone()
         assert run["ok"] == 0 and "disk full" in run["error"]
+
+
+def test_new_job_found_closed_by_enrich_is_not_new(setup, monkeypatch):
+    cfg, db = setup
+
+    def with_extra(req):
+        if "boards-api.greenhouse.io/v1/boards/tempus/" in str(req.url):
+            return httpx.Response(200, json={"jobs": [{"title": "Data Engineer Intern", "company_name": "Tempus",
+                                                       "absolute_url": "https://job-boards.greenhouse.io/tempus/jobs/999",
+                                                       "location": {"name": "Chicago, IL"}}]})
+        return handler(req)
+
+    with closing(connect(db)) as conn, httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        pipeline.run_collect(conn, cfg, client, now=NOW)
+    gone = []
+    monkeypatch.setattr(pipeline, "enrich_and_h1b",
+                        lambda conn, *a: {"enrich": {"closed_ids": gone[:]}, "h1b": {}})
+    from collect.urls import job_id
+    gone.append(job_id("https://boards.greenhouse.io/tempus/jobs/999"))
+    with closing(connect(db)) as conn, httpx.Client(transport=httpx.MockTransport(with_extra)) as client:
+        s = pipeline.run_collect(conn, cfg, client, now=NOW + timedelta(days=1))
+    assert s["inserted"] == 1 and s["new"] == 0 and s["enrich"]["closed"] == 1

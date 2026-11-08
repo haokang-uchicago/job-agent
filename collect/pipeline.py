@@ -1,8 +1,8 @@
 """Collection pipeline (DESIGN 7.1).
 
 Phase 1 so far: GitHub lists -> company boards (Greenhouse / Lever / Ashby) -> Workday -> jobs table,
-with cross-source merging, closing of vanished postings and the first-run baseline.
-Later steps add enrich, H-1B and scoring here.
+with cross-source merging, closing of vanished postings and the first-run baseline, then enrich
+(open check, JD, pay, sponsorship wording) and the H-1B lookup. Scoring comes next.
 """
 from __future__ import annotations
 
@@ -20,6 +20,9 @@ from agent.config import AppConfig
 from agent.paths import DATA_DIR
 from agent.runs import finish_run, start_run
 from collect.models import Job
+from collect.enrich import enrich_jobs
+from collect.h1b import update_h1b
+from collect.score import score_jobs
 from collect.sources import boards, github_lists, workday
 from collect.store import close_missing, get_baseline, set_baseline, upsert_jobs
 from collect.urls import board_key
@@ -53,8 +56,22 @@ def _previous_full_runs(conn: sqlite3.Connection, limit: int) -> list[datetime]:
     return out
 
 
+def enrich_and_h1b(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, now: datetime,
+                   say: Callable[[str], None]) -> dict:
+    """Steps 5-6 for every open job not checked yet (see collect/enrich.py, collect/h1b.py)."""
+    say("Enrich: open check, JD, pay ...")
+    tick = lambda done, total: say(f"  enrich {done}/{total}") if done % 200 == 0 or done == total else None  # noqa: E731
+    er = enrich_jobs(conn, client, now, DATA_DIR / "cache" / "jd",
+                     workday_interval=60 / cfg.sources.workday.max_requests_per_minute, progress=tick)
+    say("H-1B lookup ...")
+    tick = lambda done, total: say(f"  H-1B {done}/{total} employers")  # noqa: E731
+    hr = update_h1b(conn, client, now, DATA_DIR / "cache" / "h1b_employers.json", progress=tick)
+    return {"enrich": er, "h1b": hr}
+
+
 def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, now: datetime | None = None,
-                sources: tuple[str, ...] = ALL_SOURCES, progress: Callable[[str], None] | None = None) -> dict:
+                sources: tuple[str, ...] = ALL_SOURCES, progress: Callable[[str], None] | None = None,
+                enrich: bool = True) -> dict:
     now = now or datetime.now(ZoneInfo(cfg.schedule.timezone))
     say = progress or (lambda msg: None)
     run_id = start_run(conn, "collect", now)
@@ -105,6 +122,15 @@ def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, 
             starts = [now] + _previous_full_runs(conn, cfg.sources.close_after_missed_runs - 1)
             closed = close_missing(conn, starts, cfg.sources.close_after_missed_runs, now)
 
+        extra: dict = {}
+        if enrich:
+            extra = enrich_and_h1b(conn, cfg, client, now, say)
+            gone = set(extra["enrich"].pop("closed_ids"))
+            extra["enrich"]["closed"] = len(gone)
+            new_ids = [i for i in new_ids if i not in gone]        # verified closed: nothing to prepare
+        say("Scoring ...")
+        extra["score"] = score_jobs(conn, cfg, now)
+
         summary = {
             "sources": report,
             "full": full,
@@ -117,6 +143,7 @@ def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, 
             "new": len(new_ids),            # handed to auto-prepare from phase 4 on
             "new_ids": new_ids,
             "closed": closed,
+            **extra,
         }
         finish_run(conn, run_id, datetime.now(now.tzinfo), ok=True, summary=summary)
         return summary

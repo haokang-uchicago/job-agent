@@ -1,0 +1,62 @@
+{
+ "jobs": [
+  {
+   "id": "ffd6af1a-cebb-41f5-ac1d-e695adfd067c",
+   "title": "Forward Deployed Engineer (FDE) - Intern - 2026-2027",
+   "department": "University",
+   "team": "University",
+   "employmentType": "FullTime",
+   "location": "San Francisco",
+   "shouldDisplayCompensationOnJobPostings": true,
+   "secondaryLocations": [],
+   "publishedAt": "2026-07-15T23:48:14.247+00:00",
+   "isListed": true,
+   "isRemote": false,
+   "workplaceType": "OnSite",
+   "address": {
+    "postalAddress": {
+     "addressRegion": "California",
+     "addressCountry": "United States",
+     "addressLocality": "San Francisco"
+    }
+   },
+   "jobUrl": "https://jobs.ashbyhq.com/netic/ffd6af1a-cebb-41f5-ac1d-e695adfd067c",
+   "applyUrl": "https://jobs.ashbyhq.com/netic/ffd6af1a-cebb-41f5-ac1d-e695adfd067c/application",
+   "descriptionHtml": "<p style=\"min-height:1.5em\">Netic is the AI revenue engine for essential services who are the backbone of the American economy.  <strong>With $43M in funding from Founders Fund, Greylock, Hanabi, and Dylan Field who led our Series B, we helped our customers book hundreds of thousands of jobs across services industries in North America.</strong> There are now companies operating entirely AI-first on Netic.</p><p style=\"min-height:1.5em\"> </p><p style=\"min-height:1.5em\">You\u2019ll join our team with relentless builders from Scale, Databricks, HRT, Meta, MIT, Stanford, and Harvard in bringing frontier AI to the physical economy, where the problems are hard, the data is complex, and the impact is immediate and tangible.</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\">Our Forward Deployed Engineers are at the heart of building AI that transforms how essential service businesses operate. This role combines cutting-edge AI development with real-world impact, creating systems that handle complex business operations autonomously.</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\">We need to hire multiple FDEs to join our team for a 12-week internship that are available to start between winter of 2026 and summer of 2027. If you can start earlier - even better. </p><div style=\"min-height:1.2em;margin-top:0px;margin-bottom:0px\">\u00a0</div><p style=\"min-height:1.5em\"><strong>What You\u2019ll Do:</strong></p><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\"><strong>Architect agents:</strong> Build and ship multi-modal AI agents that drive business impact for essential service companies.</p></li><li><p style=\"min-height:1.5em\"><strong>Co\u2011build with customers:</strong> Work directly with enterprise stakeholders to map workflows and deploy our product to unlock immediate revenue lift.</p></li><li><p style=\"min-height:1.5em\"><strong>Own end\u2011to\u2011end lifecycle:</strong> Manage everything from design, to implementation, to rollout, including deployment, measuring success, and iterating with customers.</p></li><li><p style=\"min-height:1.5em\"><strong>Ensure scalability:</strong> Build reliable systems that support thousands of concurrent interactions with strong performance.</p></li><li><p style=\"min-height:1.5em\"><strong>Run rapid experiments:</strong> Evaluate cutting\u2011edge text/voice models, fine\u2011tune, live A/B test, and iterate within tight feedback loops.</p></li><li><p style=\"min-height:1.5em\"><strong>Elevate the platform:</strong> Surface patterns and opportunities across customers to inform product and engineering roadmaps.</p></li></ul><div style=\"min-height:1.2em;margin-top:0px;margin-bottom:0px\">\u00a0</div><p style=\"min-height:1.5em\"><strong>What You\u2019ll Bring:</strong></p><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\"><strong>Production systems:</strong> Experience building and maintaining production systems using Python (asyncio, FastAPI) and TypeScript (Node, React).</p></li><li><p style=\"min-height:1.5em\"><strong>AI systems:</strong> Hands-on experience with LLM, TTS and speech APIs, fine-tuning models, vector databases, RAG, and evaluation frameworks.</p></li><li><p style=\"min-height:1.5em\"><strong>Performance focus:</strong> Ability to meet SLAs, resolve issues, and optimize systems for speed and reliability at scale.</p></li><li><p style=\"min-height:1.5em\"><strong>Scale mindset:</strong> Experience building production monitoring and debugging systems across cloud infrastructure and databases.</p></li><li><p style=\"min-height:1.5em\"><strong>Customer obsession:</strong> Comfortable engaging directly with customers to troubleshoot issues, understand edge cases, and deliver fast solutions.</p></li></ul><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\"><strong>Our values</strong></p><ol style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">Obsess over the customer</p></li><li><p style=\"min-height:1.5em\">Every second counts</p></li><li><p style=\"min-height:1.5em\">Sweat the details</p></li><li><p style=\"min-height:1.5em\">There are no blockers</p></li><li><p style=\"min-height:1.5em\">Be self-directed</p></li><li><p style=\"min-height:1.5em\">Seek and speak the truth</p></li><li><p style=\"min-height:1.5em\">Enjoy the ride</p><p style=\"min-height:1.5em\"></p></li></ol><p style=\"min-height:1.5em\"><em>We are an equal opportunity employer and do not discriminate on the basis of race, religion, national origin, gender, sexual orientation, age, veteran status, disability or any other legally protected status. </em></p>",
+   "descriptionPlain": "Netic is the AI revenue engine for essential services who are the backbone of the American economy.  With $43M in funding from Founders Fund, Greylock, Hanabi, and Dylan Field who led our Series B, we helped our customers book hundreds of thousands of jobs across services industries in North America. There are now companies operating entirely AI-first on Netic.\n\n \n\nYou\u2019ll join our team with relentless builders from Scale, Databricks, HRT, Meta, MIT, Stanford, and Harvard in bringing frontier AI to the physical economy, where the problems are hard, the data is complex, and the impact is immediate and tangible.\n\n\n\nOur Forward Deployed Engineers are at the heart of building AI that transforms how essential service businesses operate. This role combines cutting-edge AI development with real-world impact, creating systems that handle complex business operations autonomously.\n\n\n\nWe need to hire multiple FDEs to join our team for a 12-week internship that are available to start between winter of 2026 and summer of 2027. If you can start earlier - even better. \n\n\u00a0\n\nWhat You\u2019ll Do:\n\n - Architect agents: Build and ship multi-modal AI agents that drive business impact for essential service companies.\n\n - Co\u2011build with customers: Work directly with enterprise stakeholders to map workflows and deploy our product to unlock immediate revenue lift.\n\n - Own end\u2011to\u2011end lifecycle: Manage everything from design, to implementation, to rollout, including deployment, measuring success, and iterating with customers.\n\n - Ensure scalability: Build reliable systems that support thousands of concurrent interactions with strong performance.\n\n - Run rapid experiments: Evaluate cutting\u2011edge text/voice models, fine\u2011tune, live A/B test, and iterate within tight feedback loops.\n\n - Elevate the platform: Surface patterns and opportunities across customers to inform product and engineering roadmaps.\n\n\u00a0\n\nWhat You\u2019ll Bring:\n\n - Production systems: Experience building and maintaining production systems using Python (asyncio, FastAPI) and TypeScript (Node, React).\n\n - AI systems: Hands-on experience with LLM, TTS and speech APIs, fine-tuning models, vector databases, RAG, and evaluation frameworks.\n\n - Performance focus: Ability to meet SLAs, resolve issues, and optimize systems for speed and reliability at scale.\n\n - Scale mindset: Experience building production monitoring and debugging systems across cloud infrastructure and databases.\n\n - Customer obsession: Comfortable engaging directly with customers to troubleshoot issues, understand edge cases, and deliver fast solutions.\n\n\n\nOur values\n\n 1. Obsess over the customer\n\n 2. Every second counts\n\n 3. Sweat the details\n\n 4. There are no blockers\n\n 5. Be self-directed\n\n 6. Seek and speak the truth\n\n 7. Enjoy the ride\n    \n    \n\nWe are an equal opportunity employer and do not discriminate on the basis of race, religion, national origin, gender, sexual orientation, age, veteran status, disability or any other legally protected status. ",
+   "compensation": {
+    "compensationTierSummary": "$138K \u2013 $160K",
+    "scrapeableCompensationSalarySummary": "$138K - $160K",
+    "compensationTiers": [
+     {
+      "id": "8b038a6c-7d9e-4e64-97e3-8020dac42058",
+      "tierSummary": "$138K \u2013 $160K",
+      "title": null,
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "c0776fe1-ef8f-4c03-94e7-0bae5976185f",
+        "summary": "$138K \u2013 $160K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "USD",
+        "minValue": 138000,
+        "maxValue": 160000
+       }
+      ]
+     }
+    ],
+    "summaryComponents": [
+     {
+      "compensationType": "Salary",
+      "interval": "1 YEAR",
+      "currencyCode": "USD",
+      "minValue": 138000,
+      "maxValue": 160000
+     }
+    ]
+   }
+  }
+ ],
+ "apiVersion": "1"
+}
