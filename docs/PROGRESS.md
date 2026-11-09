@@ -32,7 +32,7 @@
 |---|---|---|
 | ① 模型客户端 | 完成 | `llm/client.py`：只收发文字、JSON 输出加 schema 校验、失败重试一次、DATA 区防提示注入、每次调用记 `llm_usage`；不带任何工具调用。用户已建 `.env` 填好 DeepSeek key，Google Cloud 项目 `job-agent` 已开 Gmail API、建桌面客户端（Testing 状态，D44），授权文件在 `personal/gmail_credentials.json`。实测一次真实调用正常。255 个测试通过 |
 | ② Gmail 授权和读取 | 完成 | `mail/gmail.py`（只读 + 改标签两种权限，回调用 127.0.0.1）、`mail/fetch.py`（搜索粗筛、从首次授权开始增量读取、正文转纯文字限 4000 字）；新命令 `gmail-auth`、`mail-preview`。2026-11-08 23:15 授权成功，从此刻开始读邮件。最近 30 天粗筛出 16 封，排除 Canvas 课程通知后 10 封（5 封 LinkedIn 邀请接受，其余是学院邮件列表等），没有误收大量无关邮件。264 个测试通过 |
-| ③ 邮件分类 | 未开始 | |
+| ③ 邮件分类 | 完成 | `mail/classify.py` + `llm/prompts/email_classify.md`：LinkedIn 两类用规则，其余用模型（不开思考），返回类别、公司、岗位、截止日期、置信度和中英文说明；新增 offer 类别（对应申请状态 offer）。24 封编造样本（覆盖全部 10 类，含诈骗和夹带指令的邮件）：类别 24/24，公司名第一次错 1 个（只写在发件人名里），改提示词后 0 错，24 封约 30 秒。真实最近 30 天 10 封只分类不改动：5 封 LinkedIn 邀请接受、5 封学院/推广邮件归“其他”，全部正确。新命令 `mail-eval`、`mail-preview --classify`。270 个测试通过 |
 | ④ 对号入座和动作 | 未开始 | |
 | ⑤ 定时（09:00、15:00） | 未开始 | |
 | ⑥ “我的申请”看板、待确认、“我已申请”（先给用户看） | 未开始 | |
@@ -52,5 +52,6 @@ uv run python -m agent score           # 用当前配置给所有在招岗位重
 uv run python -m agent run             # 一直运行：按时间表自动跑任务 + 网页 http://127.0.0.1:8000（Ctrl+C 停止）
 uv run python -m agent web             # 只开网页，不跑定时任务
 uv run python -m agent gmail-auth      # 连接 Gmail（只读 + 改标签）；7 天过期后重跑（D44）
-uv run python -m agent mail-preview --days 30   # 只列出会被处理的候选邮件，不改任何东西
+uv run python -m agent mail-preview --days 30 [--classify]   # 列出（并分类）候选邮件，不改任何东西
+uv run python -m agent mail-eval       # 用编造的样本邮件测分类准确率（真实调用模型）
 ```

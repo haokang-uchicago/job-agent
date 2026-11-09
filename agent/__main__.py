@@ -8,7 +8,8 @@
     uv run python -m agent run            # keep running: scheduled tasks + dashboard at http://127.0.0.1:8000
     uv run python -m agent web            # only the dashboard (no scheduled tasks)
     uv run python -m agent gmail-auth     # connect Gmail (read + labels only); again when it expires (D44)
-    uv run python -m agent mail-preview [--days N]   # list candidate job emails; changes nothing
+    uv run python -m agent mail-preview [--days N] [--classify]   # list (and label) candidate emails; changes nothing
+    uv run python -m agent mail-eval      # run the made-up test emails through the live classifier
 """
 from __future__ import annotations
 
@@ -225,7 +226,7 @@ def cmd_gmail_auth() -> int:
     return 0
 
 
-def cmd_mail_preview(days: int | None) -> int:
+def cmd_mail_preview(days: int | None, classify: bool = False) -> int:
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
 
@@ -250,9 +251,43 @@ def cmd_mail_preview(days: int | None) -> int:
         print(str(e), file=sys.stderr)
         return 1
     print(f"{len(msgs)} candidate email(s){f' in the last {days} days' if days else ' since the last check'} (nothing changed in Gmail):")
+    llm = None
+    if classify:
+        from llm.client import from_env
+        from mail.classify import classify as label
+        llm = from_env(cfg.models)
     for m in msgs:
         print(f"  {m.received_at[:16].replace('T', ' ')}  {m.sender_addr[:40]:40}  {m.subject[:90]}")
+        if llm:
+            v = label(m, llm)
+            print("      -> " + (f"{v.category} ({v.by}, {v.confidence:.2f})  company={v.company}  role={v.role}  {v.summary_zh}"
+                                 if v else "model failed: would go to 待确认"))
     return 0
+
+
+def cmd_mail_eval() -> int:
+    from agent.paths import ROOT
+    from llm.client import from_env
+    from mail.classify import classify, load_cases
+
+    cfg = load_config()
+    init_db()
+    llm = from_env(cfg.models)
+    cases = load_cases(ROOT / "tests" / "fixtures" / "mail" / "cases.yaml")
+    right, company_off = 0, []
+    for c, m in cases:
+        v = classify(m, llm)
+        got = v.category if v else "FAILED"
+        ok = got == c["expect"]
+        right += ok
+        if v and c.get("company") and (v.company or "").lower() != c["company"].lower():
+            company_off.append(f"{c['id']}: got {v.company!r}, expected {c['company']!r}")
+        extra = f"company={v.company}  deadline={v.deadline}" if v else ""
+        print(f"  {'ok  ' if ok else 'MISS'} {c['id']:24} expected {c['expect']:22} got {got:22} {extra}")
+    print(f"Category: {right}/{len(cases)} right.  Company names off: {len(company_off)}")
+    for w in company_off:
+        print("  " + w)
+    return 0 if right == len(cases) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -271,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("gmail-auth", help="connect Gmail in the browser (read + labels only)")
     mp = sub.add_parser("mail-preview", help="list candidate job emails without changing anything")
     mp.add_argument("--days", type=int, default=None, help="look back N days instead of since the last check")
+    mp.add_argument("--classify", action="store_true", help="also label each email with the model (still changes nothing)")
+    sub.add_parser("mail-eval", help="run the made-up test emails through the live classifier")
     args = ap.parse_args(argv)
     if args.cmd == "collect":
         return cmd_collect(args.sources)
@@ -279,7 +316,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "run":
         return cmd_run(args.port)
     if args.cmd == "mail-preview":
-        return cmd_mail_preview(args.days)
+        return cmd_mail_preview(args.days, args.classify)
+    if args.cmd == "mail-eval":
+        return cmd_mail_eval()
     if args.cmd == "gmail-auth":
         return cmd_gmail_auth()
     return {"check-config": cmd_check_config, "init-db": cmd_init_db, "enrich": cmd_enrich, "score": cmd_score}[args.cmd]()

@@ -200,7 +200,7 @@ tasks:
 
 **documents**：`id`、`application_id`、`kind`（cover_letter / resume / screenshot / confirmation）、`path`、`version`、`created_at`。
 
-**emails**：`gmail_id`、`thread_id`、`received_at`、`sender`、`subject`、`category`（rejection / assessment / interview / request_info / received / linkedin_accept / suspicious / other）、`company`、`role`、`application_id`、`confidence`、`user_override`。
+**emails**：`gmail_id`、`thread_id`、`received_at`、`sender`、`subject`、`category`（received / rejection / assessment / interview / request_info / offer / suspicious / other / linkedin_accept / linkedin_export_ready；offer 对应第 6 节“邮件识别”的 offer 状态，LinkedIn 两类按固定格式用规则识别、不发给模型）、`company`、`role`、`application_id`、`confidence`、`user_override`。
 
 **contacts**：`linkedin_url`（唯一）、`first_name`、`last_name`、`company`、`position`、`connected_on`、`group`（classmate / uiuc_alumni / uchicago_staff / industry …）、`prev_company`、`imported_at`。
 **outreach**：`id`、`linkedin_url`、`name`、`company`、`title`、`reason`、`status`（want / invited / connected / talked / referred）、`note_draft`、`followup_draft`、`updated_at`。

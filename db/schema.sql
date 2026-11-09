@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS emails (
   received_at    TEXT,
   sender         TEXT,
   subject        TEXT,
-  category       TEXT,                        -- rejection | assessment | interview | request_info | received | linkedin_accept | linkedin_export_ready | suspicious | other
+  category       TEXT,                        -- received | rejection | assessment | interview | request_info | offer | suspicious | other | linkedin_accept | linkedin_export_ready
   company        TEXT,
   role           TEXT,
   application_id TEXT REFERENCES applications(id),
