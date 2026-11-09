@@ -68,7 +68,7 @@ def _gmail():
 
 def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], datetime] | None = None,
                gmail_factory: Callable[[], object] | None = None, manual_options: dict | None = None,
-               resume_options: dict | None = None) -> FastAPI:
+               resume_options: dict | None = None, scheduler: bool = False) -> FastAPI:
     tz = ZoneInfo(cfg.schedule.timezone)
     now = now or (lambda: datetime.now(tz))
     app = FastAPI(title="job-agent", docs_url=None, redoc_url=None)
@@ -91,6 +91,11 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
     @app.get("/")
     def index() -> FileResponse:
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/ping")
+    def ping() -> dict:
+        """For the desktop app (D57): is this job-agent, and are the scheduled tasks running with it?"""
+        return {"app": "job-agent", "scheduler": scheduler}
 
     @app.get("/api/status")
     def status() -> dict:

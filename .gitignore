@@ -22,3 +22,6 @@ Thumbs.db
 
 # local preview config (machine-specific paths)
 .claude/launch.json
+
+# the desktop app is built from desktop/icon.svg by `agent make-app` (D57)
+desktop/*.app/

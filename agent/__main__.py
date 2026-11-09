@@ -16,6 +16,7 @@
     uv run python -m agent kb-list        # print the knowledge base
     uv run python -m agent cover-letter <job id | company words>   # write a cover letter into applications/<job>/
     uv run python -m agent resume-check   # compare changed resumes with the fact sheet now (D49; edits nothing)
+    uv run python -m agent make-app       # build the "Job Agent" desktop app and put its shortcut on the Desktop (D57, Mac)
     uv run python -m agent prepare [<job id | company words>] [--show]   # prepare one job, or the whole queue now (never submits)
     uv run python -m agent form-fill <job id | company words> [--show] [--keep]   # fill a real form up to (never past) submit; screenshot
     uv run python -m agent form-read <job id | company words | url> [--show] [--json] [--answers]   # list a form's questions (and the answers it would give); fills nothing
@@ -194,7 +195,7 @@ def cmd_run(port: int) -> int:
         log.info("next %s at %s", job_id, when.strftime("%Y-%m-%d %H:%M %Z"))
     try:
         # only this computer for now; Tailscale access comes in phase 7
-        uvicorn.run(create_app(cfg), host="127.0.0.1", port=port, log_level="warning")
+        uvicorn.run(create_app(cfg, scheduler=True), host="127.0.0.1", port=port, log_level="warning")
     finally:
         log.info("stopping")
         agent.scheduler.shutdown(wait=False)
@@ -401,6 +402,50 @@ def cmd_form_read(query: str, show: bool, as_json: bool, answers: bool = False) 
         print(f"  note: {n}")
     if blocked:
         print(f"  blocked requests: {blocked}")
+    return 0
+
+
+def cmd_app_check() -> int:
+    """Can this process write what the agent writes? Run by the desktop app (JOB_AGENT_MODE=app-check)
+    to check its macOS permissions; every test file / row is removed again."""
+    from agent.paths import DATA_DIR, ROOT
+    from db.database import connect
+    results = {}
+    try:
+        c = connect()
+        c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_check', 'x')")
+        c.execute("DELETE FROM settings WHERE key = 'app_check'")
+        c.commit()
+        c.close()
+        results["database"] = "ok"
+    except Exception as e:
+        results["database"] = f"FAILED {type(e).__name__}: {e}"
+    for name, path in (("log", DATA_DIR / "logs" / "agent.log"), ("applications", ROOT / "applications" / ".app_check")):
+        try:
+            if name == "log":
+                with path.open("a", encoding="utf-8"):
+                    pass
+            else:
+                path.write_text("x")
+                path.unlink()
+            results[name] = "ok"
+        except Exception as e:
+            results[name] = f"FAILED {type(e).__name__}: {e}"
+    print("app-check:", results, flush=True)
+    return 0 if all(v == "ok" for v in results.values()) else 1
+
+
+def cmd_make_app(alias: bool) -> int:
+    from agent.desktop import make_app
+    try:
+        app, link = make_app(alias=alias)
+    except (RuntimeError, FileExistsError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(f"Built {app}")
+    if link:
+        print(f"Shortcut on the Desktop: {link}")
+    print("Double-click it: it starts the agent if needed and opens the dashboard in its own window.")
     return 0
 
 
@@ -710,6 +755,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("resume-check", help="compare changed resumes with the fact sheet now (edits nothing)")
     cl = sub.add_parser("cover-letter", help="write a cover letter for one job into applications/")
     cl.add_argument("query", help="a job id (or its start), or words from the company and title")
+    ac = sub.add_parser("app-check", help="check this process can write the database, logs and applications/ (desktop app)")
+    ac.add_argument("--port", type=int, default=8000, help=argparse.SUPPRESS)
+    ma = sub.add_parser("make-app", help="build the Job Agent desktop app and put a shortcut on the Desktop (Mac)")
+    ma.add_argument("--no-shortcut", dest="alias", action="store_false", help="build the app only, no Desktop shortcut")
     pp = sub.add_parser("prepare", help="prepare one job's application, or the whole queue, now (never submits)")
     pp.add_argument("query", nargs="?", help="a job id (or its start), or words from the company and title; none = the queue")
     pp.add_argument("--show", action="store_true", default=None, help="watch the filling in a window")
@@ -743,6 +792,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_resume_check()
     if args.cmd == "cover-letter":
         return cmd_cover_letter(args.query)
+    if args.cmd == "app-check":
+        return cmd_app_check()
+    if args.cmd == "make-app":
+        return cmd_make_app(args.alias)
     if args.cmd == "prepare":
         return cmd_prepare(args.query, args.show)
     if args.cmd == "form-fill":

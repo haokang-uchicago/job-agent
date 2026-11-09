@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Job Agent icon (option C, chosen 2026-11-09): a blue J on a white rounded square, with a dot like a new message.
+       macOS layout: the square is 824 px inside the 1024 canvas, the rest is room for the shadow. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e8edf5"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity=".28"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" stroke="#d0d7e2" stroke-width="6" filter="url(#shadow)"/>
+  <path d="M584 279 V602 a125 125 0 0 1 -251 0" fill="none" stroke="#0f62fe" stroke-width="98" stroke-linecap="round"/>
+  <circle cx="718" cy="306" r="63" fill="#0f62fe"/>
+</svg>
