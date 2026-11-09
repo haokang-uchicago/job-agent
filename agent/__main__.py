@@ -11,6 +11,7 @@
     uv run python -m agent mail-preview [--days N] [--classify]   # list (and label) candidate emails; changes nothing
     uv run python -m agent mail-eval      # run the made-up test emails through the live classifier
     uv run python -m agent mail-check     # check new mail once now (updates applications and organises Gmail; never school mail)
+    uv run python -m agent mail-trial [--days 30]   # classify recent mail, write a report of what would happen; changes nothing
 """
 from __future__ import annotations
 
@@ -41,6 +42,13 @@ def cmd_check_config() -> int:
     s = cfg.schedule
     print(f"Schedule ({s.timezone}): collect {s.collect}, email {s.email_check}, summary {s.daily_summary}")
     print(f"DRY_RUN: {'ON' if env.dry_run else 'OFF'}   DeepSeek key: {'set' if env.deepseek_api_key else 'missing'}")
+    from agent.facts import FactsError, load_facts
+    try:
+        f = load_facts()
+        print(f"Facts (profile/facts.yaml): {len(f.items())} items, {len(f.index())} facts, last checked {f.updated}")
+    except FactsError as e:
+        print(f"Facts: {e}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -266,6 +274,36 @@ def cmd_mail_preview(days: int | None, classify: bool = False) -> int:
     return 0
 
 
+def cmd_mail_trial(days: int) -> int:
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from agent.paths import DATA_DIR
+    from db.database import connect
+    from llm.client import from_env
+    from mail.fetch import fetch_since
+    from mail.gmail import Gmail, GmailAuthError, token_provider
+    from mail.trial import render, run_trial, write_report
+
+    cfg, env = load_config(), load_env()
+    tz = ZoneInfo(cfg.schedule.timezone)
+    now = datetime.now(tz)
+    init_db()
+    try:
+        msgs = fetch_since(Gmail(token_provider(env.gmail_token_file)), now - timedelta(days=days), tz)
+    except GmailAuthError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    conn = connect()
+    try:
+        rows = run_trial(conn, msgs, from_env(cfg.models))
+    finally:
+        conn.close()
+    path = write_report(render(rows, days, now), DATA_DIR / "reports", now)
+    print(f"{len(rows)} email(s) classified; nothing changed in Gmail or the database. Report: {path}")
+    return 0
+
+
 def cmd_mail_check() -> int:
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -334,6 +372,8 @@ def main(argv: list[str] | None = None) -> int:
     mp.add_argument("--classify", action="store_true", help="also label each email with the model (still changes nothing)")
     sub.add_parser("mail-eval", help="run the made-up test emails through the live classifier")
     sub.add_parser("mail-check", help="check new mail once now: update applications, label job mail, archive rejections")
+    mt = sub.add_parser("mail-trial", help="classify recent mail and write a report of what would happen (changes nothing)")
+    mt.add_argument("--days", type=int, default=30)
     args = ap.parse_args(argv)
     if args.cmd == "collect":
         return cmd_collect(args.sources)
@@ -345,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_mail_preview(args.days, args.classify)
     if args.cmd == "mail-eval":
         return cmd_mail_eval()
+    if args.cmd == "mail-trial":
+        return cmd_mail_trial(args.days)
     if args.cmd == "mail-check":
         return cmd_mail_check()
     if args.cmd == "gmail-auth":

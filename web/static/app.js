@@ -53,7 +53,7 @@ const STR = {
     unit: {hour: '小时', week: '周', month: '月', year: '年'},
     resumeLine: (label, n, total, skills) => `${label} 简历。JD 提到 ${n}/${total} 项核心技能${n ? '：' + skills.join('、') : ''}。`,
     jdMore: '展开完整 JD', jdLess: '收起 JD', noJd: '没有抓到 JD 文字，请打开岗位页查看。',
-    appsSub: n => n ? `${n} 份进行中。点开卡片看邮件记录、改状态；邮件改的状态判断错了可以撤回` : '还没有申请。在岗位详情里点“我已申请”，或者收到“已收到申请”的邮件后，会出现在这里。',
+    appsSub: (n, total) => total ? `${n} 份进行中。点开卡片看邮件记录、改状态；邮件改的状态判断错了可以撤回` : '还没有申请。在岗位详情里点“我已申请”，或者收到“已收到申请”的邮件后，会出现在这里。',
     pendingTitle: '待确认', pendingHint: '邮件对不上申请记录，或者分不清是哪一条',
     col: {todo: '待申请', submitted: '已申请', assessment: '笔试', interview: '面试', offer: 'Offer'},
     colTodoEmpty: '自动申请上线后（阶段 4），填好等你检查的申请会在这里', none: '暂无',
@@ -118,7 +118,7 @@ const STR = {
     unit: {hour: 'hour', week: 'week', month: 'month', year: 'year'},
     resumeLine: (label, n, total, skills) => `${label} resume. The JD mentions ${n}/${total} core skills${n ? ': ' + skills.join(', ') : ''}.`,
     jdMore: 'Show full JD', jdLess: 'Collapse JD', noJd: 'No JD text was captured; open the job page to read it.',
-    appsSub: n => n ? `${n} in progress. Open a card for its emails and status; a status set by email can be undone` : 'No applications yet. Click "I applied" on a job, or they appear when an "application received" email arrives.',
+    appsSub: (n, total) => total ? `${n} in progress. Open a card for its emails and status; a status set by email can be undone` : 'No applications yet. Click "I applied" on a job, or they appear when an "application received" email arrives.',
     pendingTitle: 'To sort', pendingHint: 'Emails that match no application, or more than one',
     col: {todo: 'To apply', submitted: 'Applied', assessment: 'Assessment', interview: 'Interview', offer: 'Offer'},
     colTodoEmpty: 'Once auto-apply is live (phase 4), prepared applications waiting for your review appear here', none: 'None',
@@ -383,7 +383,7 @@ function renderApps() {
   if (!appsData) return;
   const s = S();
   const act = appsData.active;
-  $('appsSub').textContent = s.appsSub(act.length);
+  $('appsSub').textContent = s.appsSub(act.length, act.length + appsData.closed.length);
   const pend = (pendingData && pendingData.emails) || [];
   $('pendingBlock').hidden = !pend.length;
   $('pendingCount').textContent = pend.length || '';
