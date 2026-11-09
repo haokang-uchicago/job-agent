@@ -46,8 +46,16 @@ PHD_STUDENT = re.compile(r"(?:enrolled in|pursuing) (?:a |an )?ph\.?d|ph\.?d\.? 
 NOT_PHD_ONLY = re.compile(r"master|\bm\.?s\.?\b|bachelor|\bb\.?s\.?\b|undergrad|graduate students?", re.I)
 
 PER_YEAR = {"hour": 2080, "week": 52, "month": 12, "year": 1}
-SKIP_TEXT = {"citizenship_required": "只招美国公民或需要安全许可，不自动准备",
-             "no_sponsorship": "全职岗位写明不提供担保，不自动准备"}
+
+def T(zh: str, en: str) -> dict[str, str]:
+    """One reason in both dashboard languages (D41)."""
+    return {"zh": zh, "en": en}
+
+
+SKIP_TEXT = {"citizenship_required": T("只招美国公民或需要安全许可，不自动准备",
+                                       "U.S. citizens or security clearance only: not prepared automatically"),
+             "no_sponsorship": T("全职岗位写明不提供担保，不自动准备",
+                                 "Full-time role says no visa sponsorship: not prepared automatically")}
 
 
 # ---------------------------------------------------------------- components
@@ -61,20 +69,20 @@ def _city_rx(city: str) -> re.Pattern:
     return re.compile(rf"\b{re.escape(c)}\b|\b(?:{names})\b{tail}", re.I)
 
 
-def location_tier(location: str | None, cfg: AppConfig) -> tuple[str, str]:
+def location_tier(location: str | None, cfg: AppConfig) -> tuple[str, dict]:
     """('preferred' | 'remote' | 'other', reason)."""
     loc = cfg.preferences.location
     parts = [p.strip() for p in (location or "").split(";") if p.strip()]
     for city in loc.preferred_cities:
         rx = _city_rx(city)
         if any(rx.search(p) for p in parts):
-            return "preferred", f"{city} 地区（首选）"
+            return "preferred", T(f"{city} 地区（首选）", f"{city} area (first choice)")
     if loc.remote_ok and any(REMOTE.search(p) for p in parts):
-        return "remote", "可远程"
-    return "other", "其他地点" if parts else "未写地点"
+        return "remote", T("可远程", "Remote")
+    return "other", T("其他地点", "Other location") if parts else T("未写地点", "No location given")
 
 
-def location_score(location: str | None, cfg: AppConfig) -> tuple[float, str]:
+def location_score(location: str | None, cfg: AppConfig) -> tuple[float, dict]:
     tier, reason = location_tier(location, cfg)
     return getattr(cfg.preferences.location.tiers, tier), reason
 
@@ -95,7 +103,7 @@ def years_required(text: str) -> int | None:
     return min(ys) if ys else None
 
 
-def fit_score(direction, text: str, title: str = "") -> tuple[float, list[str], list[str], list[str]]:
+def fit_score(direction, text: str, title: str = "") -> tuple[float, list[str], list[dict], list[dict]]:
     """Return (fit, matched skills, pros, cons)."""
     fit, pros, cons = direction.base_score, [], []
     matched: list[str] = []
@@ -107,43 +115,43 @@ def fit_score(direction, text: str, title: str = "") -> tuple[float, list[str], 
             share = 0.5                                         # no JD: neither reward nor punish
         fit = fit * 0.8 + 20 * share
         if matched:
-            pros.append(f"JD 提到 {len(matched)}/{len(direction.key_skills)} 项 {direction.display} 核心技能："
-                        + "、".join(matched[:5]))
+            n = f"{len(matched)}/{len(direction.key_skills)}"
+            pros.append(T(f"JD 提到 {n} 项 {direction.display} 核心技能：" + "、".join(matched[:5]),
+                          f"JD mentions {n} {direction.display} core skills: " + ", ".join(matched[:5])))
     if direction.title_core and not re.search(r"\b(?:" + "|".join(direction.title_core) + ")", title, re.I):
         fit -= 10
-        cons.append("职位名称和数据关系不大")
+        cons.append(T("职位名称和数据关系不大", "Job title has little to do with data"))
     y = years_required(text)
     if y:                                                       # D22: experience required -> lower, not excluded
         fit -= {1: 5, 2: 10, 3: 20, 4: 25}.get(y, 30)
-        cons.append(f"要求 {y} 年以上工作经验")
+        cons.append(T(f"要求 {y} 年以上工作经验", f"Asks for {y}+ years of experience"))
     if PHD_STUDENT.search(text) and not NOT_PHD_ONLY.search(text):
         fit -= 15
-        cons.append("JD 写的是招博士生")
+        cons.append(T("JD 写的是招博士生", "JD is written for PhD students"))
     return max(0.0, min(100.0, fit)), matched, pros, cons
 
 
-def sponsorship_score(flag: str | None, job_type: str, h1b: dict | None, skip_no: bool) -> tuple[float, str | None, str, bool]:
+def sponsorship_score(flag: str | None, job_type: str, h1b: dict | None, skip_no: bool) -> tuple[float, str | None, dict, bool]:
     """Return (score, skip, reason, reason_is_good)."""
     if flag == "citizenship_required":
-        return 0, "citizenship_required", "只招美国公民或需要安全许可", False
+        return 0, "citizenship_required", T("只招美国公民或需要安全许可", "U.S. citizens or security clearance only"), False
     if flag == "explicitly_no":
         if job_type == "intern":                                # D24: CPT still works for internships
-            return 40, None, "JD 写明不担保（实习可用 CPT，但转正没有 H-1B）", False
-        return 0, ("no_sponsorship" if skip_no else None), "JD 写明不提供担保", False
+            return 40, None, T("JD 写明不担保（实习可用 CPT，但转正没有 H-1B）",
+                               "JD says no sponsorship (CPT works for the internship, but no H-1B for a return offer)"), False
+        return 0, ("no_sponsorship" if skip_no else None), T("JD 写明不提供担保", "JD says no visa sponsorship"), False
     if flag == "offers":
-        return 100, None, "JD 写明提供签证担保", True
+        return 100, None, T("JD 写明提供签证担保", "JD says it sponsors visas"), True
     if not h1b:
-        return 50, None, "JD 没写担保；H-1B 记录还没查到", False
+        return 50, None, T("JD 没写担保；H-1B 记录还没查到", "JD says nothing about sponsorship; H-1B records not looked up yet"), False
     f, t = h1b.get("filings", 0), h1b.get("total", 0)
-    if f >= 20:
-        return 90, None, f"近两年给类似职位办过 {f} 份 H-1B", True
-    if f >= 3:
-        return 80, None, f"近两年给类似职位办过 {f} 份 H-1B", True
     if f >= 1:
-        return 70, None, f"近两年给类似职位办过 {f} 份 H-1B", True
+        good = T(f"近两年给类似职位办过 {f} 份 H-1B", f"Filed {f} H-1Bs for similar roles in the last two years")
+        return (90 if f >= 20 else 80 if f >= 3 else 70), None, good, True
     if t:
-        return 60, None, f"办过 H-1B（{t} 份），但没有类似职位", False
-    return 35, None, "近两年没查到 H-1B 记录（公司法定名称可能不同）", False
+        return 60, None, T(f"办过 H-1B（{t} 份），但没有类似职位", f"Filed H-1Bs ({t}), but none for similar roles"), False
+    return 35, None, T("近两年没查到 H-1B 记录（公司法定名称可能不同）",
+                       "No H-1B records found for the last two years (the legal name may differ)"), False
 
 
 def yearly_pay(lo: float | None, hi: float | None, unit: str | None) -> float | None:
@@ -206,10 +214,10 @@ def score_jobs(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> dict:
         peer = pays.get(r["job_type"], [])
         pay = round(100 * bisect.bisect_left(peer, yp) / len(peer)) if yp is not None and peer else 50
         if yp is not None and pay >= 75:
-            pros.append("薪资在同类岗位里排前 25%")
+            pros.append(T("薪资在同类岗位里排前 25%", "Pay is in the top 25% of similar jobs"))
         fresh, days = freshness_score(r["posted_at"] or r["first_seen"], now)
         if days is not None and days > 45:
-            cons.append(f"{days} 天前发布，可能已经招到人")
+            cons.append(T(f"{days} 天前发布，可能已经招到人", f"Posted {days} days ago, may already be filled"))
 
         comps = {"fit": fit, "sponsorship": sp, "network": None, "location": loc, "pay": pay, "freshness": fresh}
         used = {k: v for k, v in comps.items() if v is not None and getattr(w, k) > 0}

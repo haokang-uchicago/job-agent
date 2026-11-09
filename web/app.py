@@ -29,18 +29,14 @@ LIST_COLS = """id, company, title, location, direction, job_type, posted_at, fir
 
 
 def sponsor_label(flag: str | None, h1b: dict | None) -> str:
-    """Short label for the list column."""
-    if flag == "offers":
-        return "明确提供"
-    if flag == "citizenship_required":
-        return "只招公民"
-    if flag == "explicitly_no":
-        return "写明不担保"
+    """Code for the list column's short label; the page shows it in the chosen language (D41)."""
+    if flag in ("offers", "citizenship_required", "explicitly_no"):
+        return flag
     if not h1b:
-        return "未知"
+        return "unknown"
     if h1b.get("filings"):
-        return "有记录"
-    return "其他职位有记录" if h1b.get("total") else "无记录"
+        return "h1b_similar"
+    return "h1b_other_roles" if h1b.get("total") else "h1b_none"
 
 
 def _row(r: sqlite3.Row, baseline: datetime | None, cfg: AppConfig) -> dict:
@@ -62,6 +58,14 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
     tz = ZoneInfo(cfg.schedule.timezone)
     now = now or (lambda: datetime.now(tz))
     app = FastAPI(title="job-agent", docs_url=None, redoc_url=None)
+
+    @app.middleware("http")
+    async def revalidate(request, call_next):
+        # the browser may keep files but must check for a newer version (ETag) before using them,
+        # so an updated page never runs with an old stylesheet or script
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
     def db() -> sqlite3.Connection:
         return connect(db_path)

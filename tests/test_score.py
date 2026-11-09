@@ -16,6 +16,10 @@ NOW = datetime(2026, 11, 8, 7, 0, tzinfo=ZoneInfo("America/Chicago"))
 CFG = load_config()
 
 
+def zh(reasons):
+    return [r["zh"] for r in reasons]
+
+
 # ------------------------------------------------------------ classification fixes (step 6)
 
 @pytest.mark.parametrize("title,direction", [
@@ -75,12 +79,12 @@ def test_fit():
     assert skills == ["SQL", "Python", "Spark", "Airflow"] and fit == pytest.approx(86 * 0.8 + 20 * 4 / 8)
     assert s.fit_score(de, "")[0] == pytest.approx(86 * 0.8 + 10)                  # no JD: neutral
     fit3, *_, cons3 = s.fit_score(de, jd + " Requires 3+ years of experience in data engineering.")
-    assert fit3 == pytest.approx(fit - 20) and cons3 == ["要求 3 年以上工作经验"]       # D22
+    assert fit3 == pytest.approx(fit - 20) and zh(cons3) == ["要求 3 年以上工作经验"]       # D22
     da = CFG.directions.get("DA")
     assert s.fit_score(da, "", "Data Analyst Intern")[0] - s.fit_score(da, "", "Fuel Supply Analyst Intern")[0] == 10
     phd = "Open to students currently enrolled in a PhD program. " * 10
-    assert "JD 写的是招博士生" in s.fit_score(de, phd)[3]
-    assert "JD 写的是招博士生" not in s.fit_score(de, phd + " Master's students welcome.")[3]
+    assert "JD 写的是招博士生" in zh(s.fit_score(de, phd)[3])
+    assert "JD 写的是招博士生" not in zh(s.fit_score(de, phd + " Master's students welcome.")[3])
 
 
 @pytest.mark.parametrize("flag,jt,h1b,expected", [
@@ -139,7 +143,8 @@ def test_score_jobs(conn):
     assert rows["Old Co"]["direction"] is None and rows["Old Co"]["score"] is None
     t = json.loads(rows["Tempus"]["score_reasons"])
     assert t["skip"] is None and t["components"]["location"] == 100 and t["components"]["network"] is None
-    assert "近两年给类似职位办过 30 份 H-1B" in t["pros"] and "Chicago 地区（首选）" in t["pros"]
+    assert "近两年给类似职位办过 30 份 H-1B" in zh(t["pros"]) and "Chicago 地区（首选）" in zh(t["pros"])
+    assert "Chicago area (first choice)" in [x["en"] for x in t["pros"]]
     # network has no data yet: the total is the weighted mean of the other five components
     w = CFG.preferences.scoring.weights
     c = t["components"]

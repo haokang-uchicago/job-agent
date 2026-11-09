@@ -267,3 +267,8 @@ dialog .d-head h3{font-size:20px;font-weight:400}
 .d-body ul.cons li{color:var(--text-2)}
 .flag{display:inline-block;margin-left:6px}
 .d-foot a.btn{text-decoration:none}
+.lang{display:flex;align-items:center;border-left:1px solid var(--shell-border);padding:0 16px}
+.lang button{border:1px solid var(--shell-border);background:none;color:var(--shell-text);font-size:12px;height:28px;padding:0 10px}
+.lang button+button{border-left:0}
+.lang button:hover{background:var(--shell-hover);color:var(--shell-text-on)}
+.lang button[aria-pressed="true"]{background:var(--shell-sel);color:var(--shell-text-on);border-color:var(--shell-text)}

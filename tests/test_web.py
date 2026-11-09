@@ -43,8 +43,20 @@ def client(tmp_path):
 
 
 def test_index_and_static(client):
-    assert "求职" in client.get("/").text
-    assert client.get("/static/app.js").status_code == 200
+    page = client.get("/").text
+    assert "求职" in page and 'data-lang="en"' in page
+    js = client.get("/static/app.js")
+    assert js.status_code == 200 and js.headers["cache-control"] == "no-cache"
+
+
+def test_every_string_key_exists_in_both_languages(client):
+    import re
+    js = client.get("/static/app.js").text
+    zh, en = (set(re.findall(r"(?:^ +|, |\{)(\w+): ", block, re.M))
+              for block in re.search(r"zh: \{(.*?)\n  \},\n  en: \{(.*?)\n  \},", js, re.S).groups())
+    assert zh == en
+    html = client.get("/").text
+    assert set(re.findall(r'data-i18n(?:-ph|-aria)?="(\w+)"', html)) <= zh
 
 
 def test_status(client):
@@ -64,7 +76,7 @@ def test_jobs_sorted_by_score_with_list_fields(client):
     assert [j["score"] for j in jobs] == sorted((j["score"] for j in jobs), reverse=True)
     by = {j["company"]: j for j in jobs}
     assert by["Tempus"]["loc_tier"] == "preferred" and by["Acme"]["loc_tier"] == "remote" and by["Gov Co"]["loc_tier"] == "other"
-    assert by["Tempus"]["sponsor"] == "有记录" and by["Gov Co"]["sponsor"] == "只招公民" and by["Gov Co"]["skip"]
+    assert by["Tempus"]["sponsor"] == "h1b_similar" and by["Gov Co"]["sponsor"] == "citizenship_required" and by["Gov Co"]["skip"]
     assert by["Acme"]["new"] and not by["Tempus"]["new"]
 
 
@@ -74,6 +86,7 @@ def test_job_detail(client):
     assert d["url"].startswith("https://") and d["pay"] == {"min": 40, "max": 48, "unit": "hour"}
     assert d["h1b"]["filings"] == 23 and d["resume"] == {"label": "DS", "skills_total": 6}
     assert set(d["reasons"]["skills"]) >= {"Python", "SQL", "experimentation"}
+    assert all(set(x) == {"zh", "en"} and x["en"] for x in d["reasons"]["pros"] + d["reasons"]["cons"])
     assert client.get("/api/jobs/nope").status_code == 404
 
 
@@ -90,8 +103,9 @@ def test_api_is_read_only(client):
 
 
 @pytest.mark.parametrize("flag,h1b,label", [
-    ("offers", None, "明确提供"), ("explicitly_no", None, "写明不担保"), ("none_stated", None, "未知"),
-    ("none_stated", {"total": 5, "filings": 0}, "其他职位有记录"), ("none_stated", {"total": 0, "filings": 0}, "无记录"),
+    ("offers", None, "offers"), ("explicitly_no", None, "explicitly_no"), ("none_stated", None, "unknown"),
+    ("none_stated", {"total": 5, "filings": 3}, "h1b_similar"),
+    ("none_stated", {"total": 5, "filings": 0}, "h1b_other_roles"), ("none_stated", {"total": 0, "filings": 0}, "h1b_none"),
 ])
 def test_sponsor_label(flag, h1b, label):
     assert sponsor_label(flag, h1b) == label

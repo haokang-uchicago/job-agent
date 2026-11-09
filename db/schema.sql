@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   sponsorship_flag TEXT,                      -- offers | none_stated | explicitly_no | citizenship_required (D23)
   h1b_summary      TEXT,                      -- JSON
   score            REAL,
-  score_reasons    TEXT,                      -- JSON {pros, cons, skills, skip, components} (collect/score.py)
+  score_reasons    TEXT,                      -- JSON {pros, cons, skills, skip, components}; pros/cons items are {zh, en} (collect/score.py)
   dismissed        INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_first_seen ON jobs(first_seen);

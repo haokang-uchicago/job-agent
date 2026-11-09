@@ -3,18 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>求职助手</title>
+<title data-i18n="docTitle">求职助手</title>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 
 <header>
-  <div class="brand">求职<b>助手</b></div>
-  <nav aria-label="页面">
-    <button data-page="today" aria-current="page">今天</button>
-    <button data-page="jobs">岗位</button>
+  <div class="brand"><span data-i18n="brand1">求职</span><b data-i18n="brand2">助手</b></div>
+  <nav data-i18n-aria="navAria" aria-label="页面">
+    <button data-page="today" aria-current="page" data-i18n="navToday">今天</button>
+    <button data-page="jobs" data-i18n="navJobs">岗位</button>
   </nav>
-  <span class="meta"><span class="dot"></span><span id="status">读取中…</span></span><span class="sample" id="dry"></span>
+  <span class="sample" id="dry"></span><span class="meta"><span class="dot"></span><span id="status">读取中…</span></span>
+  <div class="lang" role="group" aria-label="语言 / Language"><button data-lang="zh" lang="zh-CN">中文</button><button data-lang="en" lang="en">EN</button></div>
 </header>
 
 <main>
@@ -23,12 +24,12 @@
   <p class="sub" id="todaySub"></p>
 
   <div class="block">
-    <div class="block-head"><h3>需要你处理</h3></div>
-    <div class="list todo"><div class="empty-row">现在没有需要你处理的事。自动申请上线后，等你检查的申请会出现在这里。</div></div>
+    <div class="block-head"><h3 data-i18n="todoTitle">需要你处理</h3></div>
+    <div class="list todo"><div class="empty-row" data-i18n="todoEmpty">现在没有需要你处理的事。自动申请上线后，等你检查的申请会出现在这里。</div></div>
   </div>
 
   <div class="block">
-    <div class="block-head"><h3>今天新出现的岗位</h3><button class="link" data-goto="jobs" id="seeAll">查看全部岗位</button></div>
+    <div class="block-head"><h3 data-i18n="newTitle">今天新出现的岗位</h3><button class="link" data-goto="jobs" id="seeAll" data-i18n="seeAll">查看全部岗位</button></div>
     <div class="list jobs" id="newList"></div>
   </div>
 
@@ -36,13 +37,13 @@
 </section>
 
 <section class="page" id="jobs">
-  <h2>岗位</h2>
+  <h2 data-i18n="navJobs">岗位</h2>
   <p class="sub" id="jobsSub"></p>
   <div class="filters">
-    <div class="seg" role="group" aria-label="方向" id="dirSeg"></div>
-    <select aria-label="类型" id="typeSel"><option value="">实习 + 全职</option><option value="intern">实习</option><option value="new_grad">全职</option></select>
-    <select aria-label="地点" id="locSel"><option value="">所有地点</option></select>
-    <input type="text" placeholder="搜索公司或职位" aria-label="搜索" id="q">
+    <div class="seg" role="group" aria-label="方向" data-i18n-aria="fDir" id="dirSeg"></div>
+    <select aria-label="类型" data-i18n-aria="fType" id="typeSel"><option value="" data-i18n="typeAll">实习 + 全职</option><option value="intern" data-i18n="intern">实习</option><option value="new_grad" data-i18n="fullTime">全职</option></select>
+    <select aria-label="地点" data-i18n-aria="fLoc" id="locSel"></select>
+    <input type="text" placeholder="搜索公司或职位" aria-label="搜索" data-i18n-ph="search" data-i18n-aria="search" id="q">
   </div>
   <div class="list jobs" id="jobList"></div>
   <div class="more"><button class="btn" id="moreBtn" hidden>显示更多</button></div>
@@ -51,15 +52,15 @@
 
 <div id="drawerWrap">
   <div class="scrim" data-close></div>
-  <aside class="drawer" aria-label="岗位详情">
+  <aside class="drawer" aria-label="岗位详情" data-i18n-aria="detailAria">
     <div class="d-head">
       <div><div class="co" id="dCo"></div><div id="dTitle"></div><div class="small" id="dMeta"></div></div>
-      <button class="x" data-close aria-label="关闭">✕</button>
+      <button class="x" data-close aria-label="关闭" data-i18n-aria="close">✕</button>
     </div>
     <div class="dv on">
       <div class="d-body" id="dBody"></div>
       <div class="d-foot">
-        <a class="btn primary grow" id="dLink" target="_blank" rel="noopener">打开岗位页</a>
+        <a class="btn primary grow" id="dLink" target="_blank" rel="noopener" data-i18n="openPage">打开岗位页</a>
       </div>
     </div>
   </aside>
