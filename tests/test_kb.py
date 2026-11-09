@@ -1,0 +1,93 @@
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+import yaml
+
+from db.database import connect, init_db
+from kb.seed import Seed, import_seed, load_seed
+from kb.store import all_entries, find_exact, looks_sensitive, normalize, upsert
+
+NOW = datetime(2026, 11, 9, 10, 0, tzinfo=ZoneInfo("America/Chicago"))
+
+
+@pytest.fixture
+def conn(tmp_path):
+    p = tmp_path / "agent.db"
+    init_db(p)
+    with closing(connect(p)) as c:
+        yield c
+
+
+def test_normalize():
+    assert normalize("  First Name * (required)") == "first name"
+    assert normalize("LinkedIn, GitHub or website?") == "linkedin github or website"
+
+
+@pytest.mark.parametrize("q,sensitive", [
+    ("Will you now or in the future require visa sponsorship?", True), ("Are you legally authorized to work in the US?", True),
+    ("Desired salary", True), ("Veteran status", True), ("Gender", True), ("Race / ethnicity", True),
+    ("I acknowledge the privacy notice", True), ("Do you have a criminal conviction?", True),
+    ("First name", False), ("Expected graduation date", False), ("Which cohort?", False), ("Traceability experience", False),
+])
+def test_looks_sensitive(q, sensitive):
+    assert looks_sensitive(q) is sensitive
+
+
+def test_upsert_updates_same_wording_and_marks_sensitive(conn):
+    a = upsert(conn, "fixed", "First name", "Hao", NOW)
+    assert upsert(conn, "fixed", "first name *", "Hao", NOW) == a                  # same question, no duplicate
+    s = upsert(conn, "standard", "Will you require visa sponsorship?", "Yes", NOW)
+    assert [e.sensitive for e in all_entries(conn)] == [False, True] and s != a
+    with pytest.raises(ValueError):
+        upsert(conn, "company", "Q", "A", NOW)                                        # company entry needs a company
+    with pytest.raises(ValueError):
+        upsert(conn, "fixed", "Q", "  ", NOW)
+
+
+def test_company_answer_wins_for_that_company(conn):
+    upsert(conn, "standard", "First location preference", "Chicago", NOW)
+    upsert(conn, "company", "First location preference", "San Francisco", NOW, company="Stripe")
+    assert find_exact(conn, "First location preference *", company="Stripe, Inc.").answer == "San Francisco"
+    assert find_exact(conn, "First location preference", company="Acme").answer == "Chicago"
+    assert find_exact(conn, "First location preference").answer == "Chicago"
+    assert find_exact(conn, "Something else") is None
+
+
+def seed(entries):
+    return Seed.model_validate({"entries": entries})
+
+
+def test_sensitive_needs_confirmation_and_ask_is_never_imported(conn):
+    out = import_seed(conn, seed([
+        {"q": "First name", "a": "Hao", "cat": "fixed"},
+        {"q": "Will you require visa sponsorship?", "a": "Yes", "cat": "standard"},               # recognised, unconfirmed
+        {"q": "Gender", "a": "Decline", "cat": "standard", "sensitive": True, "confirmed": True},
+        {"q": "Desired salary", "a": "ASK", "cat": "standard", "sensitive": True, "confirmed": True},
+        {"q": "Street address", "a": "", "cat": "fixed"},
+    ]), NOW)
+    assert out == {"imported": 2, "sensitive": 1, "skipped_unconfirmed": ["Will you require visa sponsorship?"],
+                   "skipped_no_answer": ["Desired salary", "Street address"]}
+    assert {e.question for e in all_entries(conn)} == {"First name", "Gender"}
+
+
+def test_check_mode_writes_nothing(conn):
+    out = import_seed(conn, seed([{"q": "First name", "a": "Hao", "cat": "fixed"}]), NOW, commit=False)
+    assert out["imported"] == 1 and all_entries(conn) == []
+
+
+def test_seed_format_errors():
+    with pytest.raises(ValueError):
+        seed([{"q": "Q", "a": "A", "cat": "company"}])                                  # no company
+    with pytest.raises(ValueError):
+        seed([{"q": "Q", "a": "A", "cat": "fixed", "note": "x"}])                       # unknown field
+
+
+def test_real_seed_file_parses_if_present():
+    p = Path(__file__).parent.parent / "profile" / "kb_seed.yaml"
+    if not p.exists():
+        pytest.skip("no profile/kb_seed.yaml on this machine")
+    s = load_seed(p)
+    assert all(not e.is_sensitive or e.cat != "fixed" or e.q == "Street address / ZIP code" for e in s.entries)

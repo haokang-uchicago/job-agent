@@ -423,7 +423,7 @@ Tailscale：用户的 Windows（运行 agent）、Mac、手机加入同一网络
 ## 12. 待定事项
 
 - 个人信息文件夹的结构和账号注册细节（阶段 6 前和用户讨论）。
-- 申请表里 cover letter 为选填时是否也附上。
+- ~~申请表里 cover letter 为选填时是否也附上。~~ 已定：附上（旧版你确认过，2026-11-09 随知识库导入，见知识库“Cover letter (optional upload)”）。
 - 已申请多少天无回复算“需要跟进”。
 - 是否导入旧系统数据：round-01 岗位、Stripe 申请记录、第一批已发的 6 个 LinkedIn 邀请、answers.md、63 个联系人。
 - ~~三份新简历完成前，用哪份做测试。~~ 已定：旧版 Classic（D47）。

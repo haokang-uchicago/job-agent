@@ -12,6 +12,8 @@
     uv run python -m agent mail-eval      # run the made-up test emails through the live classifier
     uv run python -m agent mail-check     # check new mail once now (updates applications and organises Gmail; never school mail)
     uv run python -m agent mail-trial [--days 30]   # classify recent mail, write a report of what would happen; changes nothing
+    uv run python -m agent kb-import [--check]      # import profile/kb_seed.yaml into the knowledge base (--check: report only)
+    uv run python -m agent kb-list        # print the knowledge base
 """
 from __future__ import annotations
 
@@ -274,6 +276,53 @@ def cmd_mail_preview(days: int | None, classify: bool = False) -> int:
     return 0
 
 
+def cmd_kb_import(check: bool) -> int:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from agent.paths import PROFILE_DIR
+    from db.database import connect
+    from kb.seed import import_seed, load_seed
+
+    path = PROFILE_DIR / "kb_seed.yaml"
+    if not path.exists():
+        print(f"missing {path}", file=sys.stderr)
+        return 1
+    seed = load_seed(path)
+    init_db()
+    conn = connect()
+    try:
+        out = import_seed(conn, seed, datetime.now(ZoneInfo(load_config().schedule.timezone)), commit=not check)
+    finally:
+        conn.close()
+    verb = "Would import" if check else "Imported"
+    print(f"{verb} {out['imported']} answer(s) ({out['sensitive']} sensitive, confirmed by you).")
+    for k, label in (("skipped_unconfirmed", "Sensitive, not confirmed yet (set confirmed: true after checking)"),
+                     ("skipped_no_answer", "No answer yet (ASK): asked when an application meets it")):
+        if out[k]:
+            print(f"{label}: {len(out[k])}")
+            for q in out[k]:
+                print(f"  - {q}")
+    return 0
+
+
+def cmd_kb_list() -> int:
+    from db.database import connect
+    from kb.store import all_entries
+
+    init_db()
+    conn = connect()
+    try:
+        rows = all_entries(conn)
+    finally:
+        conn.close()
+    for e in rows:
+        where = f"{e.category}:{e.company}" if e.company else e.category
+        print(f"  [{where}{', sensitive' if e.sensitive else ''}] {e.question} -> {e.answer}")
+    print(f"{len(rows)} answer(s)")
+    return 0
+
+
 def cmd_mail_trial(days: int) -> int:
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
@@ -372,6 +421,9 @@ def main(argv: list[str] | None = None) -> int:
     mp.add_argument("--classify", action="store_true", help="also label each email with the model (still changes nothing)")
     sub.add_parser("mail-eval", help="run the made-up test emails through the live classifier")
     sub.add_parser("mail-check", help="check new mail once now: update applications, label job mail, archive rejections")
+    ki = sub.add_parser("kb-import", help="import profile/kb_seed.yaml into the knowledge base")
+    ki.add_argument("--check", action="store_true", help="only report what would be imported")
+    sub.add_parser("kb-list", help="print the knowledge base")
     mt = sub.add_parser("mail-trial", help="classify recent mail and write a report of what would happen (changes nothing)")
     mt.add_argument("--days", type=int, default=30)
     args = ap.parse_args(argv)
@@ -385,6 +437,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_mail_preview(args.days, args.classify)
     if args.cmd == "mail-eval":
         return cmd_mail_eval()
+    if args.cmd == "kb-import":
+        return cmd_kb_import(args.check)
+    if args.cmd == "kb-list":
+        return cmd_kb_list()
     if args.cmd == "mail-trial":
         return cmd_mail_trial(args.days)
     if args.cmd == "mail-check":
