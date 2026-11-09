@@ -16,6 +16,7 @@
     uv run python -m agent kb-list        # print the knowledge base
     uv run python -m agent cover-letter <job id | company words>   # write a cover letter into applications/<job>/
     uv run python -m agent resume-check   # compare changed resumes with the fact sheet now (D49; edits nothing)
+    uv run python -m agent prepare [<job id | company words>] [--show]   # prepare one job, or the whole queue now (never submits)
     uv run python -m agent form-fill <job id | company words> [--show] [--keep]   # fill a real form up to (never past) submit; screenshot
     uv run python -m agent form-read <job id | company words | url> [--show] [--json] [--answers]   # list a form's questions (and the answers it would give); fills nothing
 """
@@ -403,6 +404,56 @@ def cmd_form_read(query: str, show: bool, as_json: bool, answers: bool = False) 
     return 0
 
 
+def cmd_prepare(query: str | None, show: bool | None) -> int:
+    """What the scheduler does every 10 minutes (D4, D56), now: one job, or the whole queue."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from agent.facts import load_facts
+    from apply.adapters import adapter_for
+    from apply.browser import browser
+    from apply.prepare import eligible_jobs, prepare, run_queue, start_application
+    from db.database import connect
+    from llm.client import from_env
+
+    cfg = load_config()
+    init_db()
+    tz = ZoneInfo(cfg.schedule.timezone)
+    now = lambda: datetime.now(tz)                    # noqa: E731
+    conn = connect()
+    try:
+        llm, facts = from_env(cfg.models), load_facts()
+        if query:
+            row = _find_job(conn, query)
+            if row is None:
+                print(f"no open job matches {query!r}", file=sys.stderr)
+                return 1
+            if adapter_for(row["url"]) is None:
+                print(f"no adapter for {row['url']} (phase 4: Greenhouse, Lever, Ashby)", file=sys.stderr)
+                return 1
+            print(f"Preparing {row['company']} - {row['title']} (it will not submit) ...", flush=True)
+            app_id = start_application(conn, row, now())
+            vis = cfg.preferences.application.fill_visible if show is None else show
+            with browser(visible=vis) as ctx:
+                results = [{**prepare(conn, app_id, ctx, llm, facts, cfg, now()), "application_id": app_id}]
+        else:
+            print(f"{len(eligible_jobs(conn, cfg, now()))} new job(s) to prepare, plus any application whose questions were answered ...",
+                  flush=True)
+            results = run_queue(conn, cfg, now, llm, facts, visible=show)
+    finally:
+        conn.close()
+    for r in results:
+        print(f"  {r['application_id'][:8]} {r['status']}" + (f" ({r.get('review_level')})" if r.get("review_level") else "")
+              + (f": {r['reason']}" if r.get("reason") else ""))
+        if r.get("answered") is not None:
+            print(f"      {r['answered']} answered, {r['ask']} for you, {r['blank']} left blank" +
+                  (f"; the page filled by itself: {r['page_filled']}" if r.get("page_filled") else "") +
+                  (f"; {r['letter']}" if r.get("letter") else ""))
+    if not results:
+        print("Nothing to prepare.")
+    return 0
+
+
 def cmd_form_fill(query: str, show: bool, keep: bool) -> int:
     """Phase 4 step ④ check by hand: open, read, answer, fill, read back, screenshot. Never submits
     (the guarded browser stops it); nothing is saved to the database yet (step ⑤)."""
@@ -659,6 +710,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("resume-check", help="compare changed resumes with the fact sheet now (edits nothing)")
     cl = sub.add_parser("cover-letter", help="write a cover letter for one job into applications/")
     cl.add_argument("query", help="a job id (or its start), or words from the company and title")
+    pp = sub.add_parser("prepare", help="prepare one job's application, or the whole queue, now (never submits)")
+    pp.add_argument("query", nargs="?", help="a job id (or its start), or words from the company and title; none = the queue")
+    pp.add_argument("--show", action="store_true", default=None, help="watch the filling in a window")
+    pp.add_argument("--background", dest="show", action="store_false", help="fill in the background")
     ff = sub.add_parser("form-fill", help="fill a real form up to, never past, submit; read it back; screenshot")
     ff.add_argument("query", help="a job id (or its start), or words from the company and title")
     ff.add_argument("--show", action="store_true", help="open a window you can watch (default: in the background)")
@@ -688,6 +743,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_resume_check()
     if args.cmd == "cover-letter":
         return cmd_cover_letter(args.query)
+    if args.cmd == "prepare":
+        return cmd_prepare(args.query, args.show)
     if args.cmd == "form-fill":
         return cmd_form_fill(args.query, args.show, args.keep)
     if args.cmd == "form-read":

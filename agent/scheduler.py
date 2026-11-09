@@ -160,6 +160,37 @@ class _LazyLLM:
 
 
 RESUME_CHECK = timedelta(minutes=5)
+PREPARE_CHECK = timedelta(minutes=10)
+
+
+def prepare_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
+    """D4 / D56: prepare every eligible new job (and every application whose questions were answered),
+    best score first. Runs every few minutes, so new jobs from a collection are picked up right after it."""
+    from agent.facts import FactsError, load_facts
+    from apply.prepare import run_queue
+
+    try:
+        facts = load_facts()
+    except FactsError as e:
+        log.warning("prepare skipped: %s", e)
+        return
+    tz = ZoneInfo(cfg.schedule.timezone)
+    conn = connect(db_path)
+
+    def paused() -> bool:
+        c = connect(db_path)
+        try:
+            return is_paused(c)
+        finally:
+            c.close()
+    try:
+        if paused():
+            return
+        done = run_queue(conn, cfg, lambda: datetime.now(tz), _LazyLLM(cfg, db_path), facts, stop=paused)
+        if done:
+            log.info("prepare done: %s", ", ".join(f"{r['application_id'][:8]} {r['status']}" for r in done))
+    finally:
+        conn.close()
 
 
 class Agent:
@@ -173,6 +204,7 @@ class Agent:
         self.watch_resumes = tasks is None             # tests pass their own tasks and no watcher
         self.now = now or (lambda: datetime.now(self.tz))
         self._locks = {name: threading.Lock() for name in self.tasks}
+        self._prepare_lock = threading.Lock()
         self.scheduler = BackgroundScheduler(timezone=self.tz)
 
     def run_task(self, name: str) -> str:
@@ -207,6 +239,16 @@ class Agent:
         except Exception:
             log.exception("resume check failed")
 
+    def _prepare(self) -> None:
+        if not self._prepare_lock.acquire(blocking=False):
+            return                                   # still preparing from the last check
+        try:
+            prepare_task(self.cfg, self.db_path)
+        except Exception:
+            log.exception("prepare failed")
+        finally:
+            self._prepare_lock.release()
+
     def due_now(self) -> list[str]:
         """Tasks whose latest scheduled time was missed (catch_up_on_start)."""
         now = self.now()
@@ -230,6 +272,8 @@ class Agent:
             from apscheduler.triggers.interval import IntervalTrigger
             self.scheduler.add_job(self._watch, IntervalTrigger(seconds=int(RESUME_CHECK.total_seconds()), timezone=self.tz),
                                    id="resume-watch", max_instances=1, coalesce=True, next_run_time=self.now())
+            self.scheduler.add_job(self._prepare, IntervalTrigger(seconds=int(PREPARE_CHECK.total_seconds()), timezone=self.tz),
+                                   id="prepare-queue", max_instances=1, coalesce=True, next_run_time=self.now() + timedelta(minutes=1))
         missed = self.due_now() if self.cfg.schedule.catch_up_on_start else []
         for name in missed:
             log.info("%s missed its last scheduled time: running it now", name)

@@ -1,0 +1,274 @@
+"""Prepare applications on their own (DESIGN §6, §7.2, D4, D56). Phase 4 step ⑤.
+
+Which jobs: open, not dismissed, first seen after the baseline (new), with a direction and a score,
+no application yet, a form an adapter can fill (phase 4: Greenhouse, Lever, Ashby), not
+"citizenship required", and for full-time roles not "explicitly no sponsorship" (D8, D24:
+internships stay, CPT). Best score first; `application.auto_prepare_min_score` and
+`daily_prepare_limit` in preferences.yaml are off unless the user sets them.
+
+One application, in order:
+  preparing -> cover letter (if not written yet) -> resume and letter copied for upload -> open the
+  form -> read -> answers -> fill, read back, screenshot -> save answers, questions, documents ->
+  needs_answer   a question only the user can answer (kb_pending; the app resumes once answered)
+  needs_takeover the form could not be opened or filled (the reason is saved; the manual view stays)
+  ready          everything filled: review level and content fingerprint saved, waiting for approval
+Nothing here submits: the browser cannot, and submission is apply/submit.py's alone (phase 5).
+Every step is written to action_log.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import sqlite3
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from agent.config import AppConfig
+from agent.paths import ROOT
+from apply.folders import APPS_DIR, copy_resume, folder_for_job, upload_copies
+from collect.store import get_baseline
+from kb.store import find_exact, normalize
+
+log = logging.getLogger("job-agent.prepare")
+
+
+def _log(conn, now: datetime, action: str, app_id: str | None, detail: dict) -> None:
+    conn.execute("INSERT INTO action_log (ts, actor, action, application_id, detail) VALUES (?, 'agent', ?, ?, ?)",
+                 (now.isoformat(timespec="seconds"), action, app_id, json.dumps(detail, ensure_ascii=False)))
+
+
+# ---------------------------------------------------------------- which jobs
+
+def eligible_jobs(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> list[sqlite3.Row]:
+    from apply.adapters import adapter_for
+    base = get_baseline(conn)
+    if base is None:                                  # no baseline yet: nothing counts as new
+        return []
+    prefs = cfg.preferences.application
+    rows = conn.execute(
+        """SELECT j.* FROM jobs j LEFT JOIN applications a ON a.job_id = j.id
+           WHERE j.is_open = 1 AND j.dismissed = 0 AND a.id IS NULL AND j.direction IS NOT NULL AND j.score IS NOT NULL
+             AND j.first_seen > ? ORDER BY j.score DESC, j.first_seen DESC""", (base.isoformat(timespec="seconds"),)).fetchall()
+    out = []
+    for r in rows:
+        if r["sponsorship_flag"] == "citizenship_required":
+            continue
+        if r["sponsorship_flag"] == "explicitly_no" and r["job_type"] != "intern" and cfg.preferences.work_authorization.skip_explicit_no_sponsorship:
+            continue
+        if prefs.auto_prepare_min_score is not None and r["score"] < prefs.auto_prepare_min_score:
+            continue
+        if adapter_for(r["url"]) is None:
+            continue
+        out.append(r)
+    if prefs.daily_prepare_limit is not None:
+        today = now.date().isoformat()
+        done = conn.execute("SELECT COUNT(*) FROM action_log WHERE action = 'prepare_started' AND substr(ts, 1, 10) = ?",
+                            (today,)).fetchone()[0]
+        out = out[: max(0, prefs.daily_prepare_limit - done)]
+    return out
+
+
+def start_application(conn: sqlite3.Connection, job: sqlite3.Row, now: datetime) -> str:
+    """The application row for a job the agent prepares (status preparing)."""
+    existing = conn.execute("SELECT id FROM applications WHERE job_id = ?", (job["id"],)).fetchone()
+    if existing:
+        return existing["id"]
+    app_id = uuid.uuid4().hex
+    ts = now.isoformat(timespec="seconds")
+    conn.execute("""INSERT INTO applications (id, job_id, status, resume_variant, last_event, last_event_at, last_event_source)
+                    VALUES (?, ?, 'preparing', ?, 'preparing', ?, 'agent')""", (app_id, job["id"], job["direction"], ts))
+    _log(conn, now, "prepare_started", app_id, {"job_id": job["id"], "company": job["company"], "title": job["title"]})
+    conn.commit()
+    return app_id
+
+
+# ---------------------------------------------------------------- one application
+
+def file_hash(p: Path | None) -> str | None:
+    return hashlib.sha256(p.read_bytes()).hexdigest() if p and Path(p).exists() else None
+
+
+def content_hash(form_url: str, plan, files: dict[str, Path]) -> str:
+    """Everything that would be sent: the form's address, every answer, every attached file (§9.1 check 2)."""
+    answers = sorted((a.key, a.label, a.values if a.values else a.value) for a in plan.answers if a.status == "ok")
+    body = {"url": form_url, "answers": answers, "files": {k: file_hash(v) for k, v in sorted(files.items())}}
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _set_status(conn, app_id: str, now: datetime, status: str, **cols) -> None:
+    ts = now.isoformat(timespec="seconds")
+    sets = ", ".join(f"{k} = ?" for k in cols)
+    conn.execute(f"UPDATE applications SET status = ?, last_event = ?, last_event_at = ?, last_event_source = 'agent'"
+                 f"{', ' + sets if sets else ''} WHERE id = ?", (status, status, ts, *cols.values(), app_id))
+
+
+def _documents(conn, app_id: str, now: datetime, items: list[tuple[str, Path]]) -> None:
+    conn.execute("DELETE FROM documents WHERE application_id = ? AND kind IN ('cover_letter', 'resume', 'screenshot')", (app_id,))
+    for kind, path in items:
+        p = Path(path)
+        rel = str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p)
+        conn.execute("INSERT INTO documents (application_id, kind, path, created_at) VALUES (?, ?, ?, ?)",
+                     (app_id, kind, rel, now.isoformat(timespec="seconds")))
+
+
+def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, facts, cfg: AppConfig, now: datetime,
+            apps_root: Path = APPS_DIR, write_letter=None) -> dict:
+    """Prepare one application in an open guarded browser context. Returns a summary; the status is saved."""
+    from apply.adapters import FormNotFound, adapter_for
+    from apply.answers import option_chooser, plan_answers, save_plan
+    from apply.browser import SafePage
+    from apply.fill import fill_form
+
+    app = conn.execute("SELECT * FROM applications WHERE id = ?", (app_id,)).fetchone()
+    job = conn.execute("SELECT * FROM jobs WHERE id = ?", (app["job_id"],)).fetchone()
+    jobd = {k: job[k] for k in ("company", "title", "job_type", "jd_text")}
+    _set_status(conn, app_id, now, "preparing")
+    conn.commit()
+
+    def takeover(reason: str, extra: dict | None = None) -> dict:
+        _set_status(conn, app_id, now, "needs_takeover", takeover_reason=reason, prepared_at=now.isoformat(timespec="seconds"))
+        _log(conn, now, "prepare_needs_takeover", app_id, {"reason": reason, **(extra or {})})
+        conn.commit()
+        return {"status": "needs_takeover", "reason": reason}
+
+    folder = folder_for_job(conn, job["id"], now, apps_root)
+    conn.commit()
+    d = cfg.directions.get(job["direction"]) if job["direction"] else None
+    resume = ROOT / d.resume if d and d.resume and (ROOT / d.resume).exists() else None
+    if resume is None:
+        return takeover(f"no resume set for the direction {job['direction']!r}")
+    copy_resume(folder, resume)
+    letter_note = None
+    if not (folder / "cover_letter.pdf").exists():
+        try:
+            if write_letter is not None:
+                write_letter(conn, job["id"], folder)
+            else:
+                from docs_gen.cover_letter import write_cover_letter
+                write_cover_letter(conn, llm, facts, job["id"], now, resume=resume, apps_root=apps_root)
+            _log(conn, now, "cover_letter", app_id, {"job_id": job["id"], "by": "prepare"})
+        except Exception as e:                        # the form may not need one; if it does, the fill says so
+            letter_note = f"cover letter not written: {type(e).__name__}: {e}"[:300]
+    conn.commit()                                     # model calls log their usage on their own connection: never
+    name = find_exact(conn, "Full name")              # hold a write open while the model is asked
+    files = upload_copies(folder, name.answer if name else None,
+                          {"resume": folder / "resume.pdf", "cover_letter": folder / "cover_letter.pdf"})
+
+    adapter = adapter_for(job["url"])
+    page = ctx.new_page()
+    try:
+        sp = SafePage(page, job["url"], shots_dir=folder / "screenshots")
+        try:
+            data = adapter.open(sp, job["url"], company=job["company"])
+            form = adapter.read(sp, data)
+        except FormNotFound as e:
+            return takeover(f"the form could not be opened: {e}")
+        plan = plan_answers(form, conn, llm, jobd, facts)
+        form, plan, rep = fill_form(sp, form, plan, files, reread=lambda: adapter.read(sp, data),
+                                    planner=lambda f: plan_answers(f, conn, llm, jobd, facts), chooser=option_chooser(llm))
+    except Exception as e:                            # a page that broke under us: the user takes over
+        return takeover(f"filling stopped: {type(e).__name__}: {str(e)[:200]}")
+    finally:
+        page.close()
+
+    pending = save_plan(conn, app_id, form, plan, now)
+    docs = [("resume", files["resume"])] + ([("cover_letter", files["cover_letter"])] if "cover_letter" in files else []) \
+        + [("screenshot", Path(s)) for s in rep.screenshots]
+    _documents(conn, app_id, now, docs)
+    asked = {a.label for a in plan.answers if a.status == "ask"}
+    stuck = [x for x in rep.missing_required if x not in asked]
+    summary = {"form": form.url, "questions": len(form.fields), "answered": sum(a.status == "ok" for a in plan.answers),
+               "ask": len(asked), "blank": sum(a.status == "blank" for a in plan.answers), "stuck": stuck,
+               "page_filled": rep.page_filled, "new_fields": rep.new_fields, "blocked_submits": rep.blocked_submit_log,
+               "pending": pending, "letter": letter_note}
+    ts = now.isoformat(timespec="seconds")
+    if pending:
+        _set_status(conn, app_id, now, "needs_answer", prepared_at=ts, takeover_reason=None)
+        status = "needs_answer"
+    elif stuck:
+        conn.commit()
+        return {**takeover("required questions could not be filled: " + "; ".join(stuck)[:400], summary), **summary}
+    else:
+        level = plan.review_level(cfg.preferences.application.cover_letter_needs_look)
+        if rep.page_filled or letter_note:
+            level = "look"
+        _set_status(conn, app_id, now, "ready", review_level=level, content_hash=content_hash(form.url, plan, files),
+                    prepared_at=ts, takeover_reason=None)
+        status = "ready"
+        summary["review_level"] = level
+    _log(conn, now, "prepared", app_id, {"status": status, **summary})
+    conn.commit()
+    return {"status": status, **summary}
+
+
+# ---------------------------------------------------------------- answers coming back
+
+def answered(conn: sqlite3.Connection, pending_id: int, kb_id: int, now: datetime, scope: str = "all") -> list[str]:
+    """After the user answers an open question: the same open question elsewhere is answered too
+    (for "only this company": that company's applications only), and every application left with
+    no open question goes back to preparing. Returns those application ids. The caller commits."""
+    from mail.match import same_company
+    p = conn.execute("""SELECT p.*, j.company FROM kb_pending p LEFT JOIN applications a ON a.id = p.application_id
+                        LEFT JOIN jobs j ON j.id = a.job_id WHERE p.id = ?""", (pending_id,)).fetchone()
+    if p is None:
+        return []
+    key = normalize(p["question_text"])
+    ts = now.isoformat(timespec="seconds")
+    touched = {p["application_id"]} if p["application_id"] else set()
+    for o in conn.execute("""SELECT p.id, p.question_text, p.application_id, j.company FROM kb_pending p
+                             LEFT JOIN applications a ON a.id = p.application_id LEFT JOIN jobs j ON j.id = a.job_id
+                             WHERE p.answered_at IS NULL AND p.id != ?""", (pending_id,)).fetchall():
+        if normalize(o["question_text"]) != key:
+            continue
+        if scope == "company" and not (o["company"] and p["company"] and same_company(o["company"], p["company"])):
+            continue
+        conn.execute("UPDATE kb_pending SET answered_at = ?, kb_id = ? WHERE id = ?", (ts, kb_id, o["id"]))
+        if o["application_id"]:
+            touched.add(o["application_id"])
+    back = []
+    for app_id in touched:
+        status = conn.execute("SELECT status FROM applications WHERE id = ?", (app_id,)).fetchone()
+        left = conn.execute("SELECT COUNT(*) FROM kb_pending WHERE application_id = ? AND answered_at IS NULL", (app_id,)).fetchone()[0]
+        if status and status["status"] == "needs_answer" and left == 0:
+            _set_status(conn, app_id, now, "preparing")
+            _log(conn, now, "prepare_resumed", app_id, {"after": "the user answered every open question"})
+            back.append(app_id)
+    return back
+
+
+# ---------------------------------------------------------------- the queue
+
+def run_queue(conn: sqlite3.Connection, cfg: AppConfig, now, llm, facts, visible: bool | None = None,
+              open_browser=None, stop=None, max_failures: int = 3) -> list[dict]:
+    """Applications back in `preparing` first (answered, or interrupted), then eligible new jobs, best
+    score first, one after another in one browser. Stops early when the agent is paused (`stop()`),
+    or after `max_failures` takeovers in a row (circuit breaker, §9.3 — not a quantity limit, D4)."""
+    resumed = [r["id"] for r in conn.execute("SELECT id FROM applications WHERE status = 'preparing' ORDER BY last_event_at")]
+    new_jobs = eligible_jobs(conn, cfg, now())
+    if not resumed and not new_jobs:
+        return []
+    if open_browser is None:
+        from apply.browser import browser
+        open_browser = browser
+    vis = cfg.preferences.application.fill_visible if visible is None else visible
+    results, failures = [], 0
+    with open_browser(visible=vis) as ctx:
+        todo = [("resume", a) for a in resumed] + [("new", j) for j in new_jobs]
+        for kind, item in todo:
+            if stop is not None and stop():
+                log.info("prepare queue: paused, %d left", len(todo) - len(results))
+                break
+            app_id = item if kind == "resume" else start_application(conn, item, now())
+            r = prepare(conn, app_id, ctx, llm, facts, cfg, now())
+            r["application_id"] = app_id
+            results.append(r)
+            log.info("prepared %s: %s", app_id[:8], r["status"])
+            failures = failures + 1 if r["status"] == "needs_takeover" else 0
+            if failures >= max_failures:
+                _log(conn, now(), "prepare_paused", None, {"reason": f"{failures} applications in a row could not be prepared"})
+                conn.commit()
+                log.warning("prepare queue stopped: %d takeovers in a row", failures)
+                break
+    return results

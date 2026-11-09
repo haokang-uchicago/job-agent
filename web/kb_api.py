@@ -107,9 +107,12 @@ def make_router(db_path: Path, now: Callable[[], datetime]) -> APIRouter:
             conn.execute("UPDATE kb_pending SET answered_at = ?, kb_id = ? WHERE id = ?", (n.isoformat(timespec="seconds"), kb_id, pending_id))
             _log(conn, n, "kb_answer", {"pending_id": pending_id, "kb_id": kb_id, "question": p["question_text"],
                                         "scope": scope, "company": company}, p["application_id"])
+            # the same question waiting elsewhere is answered too; applications with nothing left to ask
+            # go back to preparing (the prepare queue picks them up)
+            from apply.prepare import answered
+            resumed = answered(conn, pending_id, kb_id, n, scope)
             conn.commit()
-            # phase 4: an application waiting on this question (needs_answer) goes back to preparing here
-            return {"kb_id": kb_id, "application_id": p["application_id"]}
+            return {"kb_id": kb_id, "application_id": p["application_id"], "resumed": resumed}
         finally:
             conn.close()
 

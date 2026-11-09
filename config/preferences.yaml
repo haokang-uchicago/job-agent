@@ -47,5 +47,9 @@ scoring:
   weights: {fit: 28, sponsorship: 18, network: 16, location: 14, pay: 9, freshness: 8}
 
 application:
-  attach_optional_cover_letter: null   # 待定（DESIGN 第 12 节）
+  attach_optional_cover_letter: true   # 2026-11-09 已定：选填也附上
   follow_up_after_days: null           # 待定
+  auto_prepare_min_score: null         # D56：不设门槛，所有符合条件的新岗位按分数从高到低准备；填数字（如 60）则只准备该分以上的
+  daily_prepare_limit: null            # D56：每天自动准备的份数上限，默认不设；填数字（如 30）则每天只准备分数最高的这么多份
+  fill_visible: true                   # D52：自动填表时打开窗口给你看；false 为后台
+  cover_letter_needs_look: true        # cover letter 是模型写的，默认算“需要看一眼”；false 则不因它触发

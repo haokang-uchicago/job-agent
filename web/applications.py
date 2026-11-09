@@ -208,8 +208,14 @@ def make_router(db_path: Path, now: Callable[[], datetime], gmail_factory: Calla
             existed = conn.execute("SELECT id FROM applications WHERE job_id = ?", (job_id,)).fetchone()
             ts = n.isoformat(timespec="seconds")
             app_id = application_for_job(conn, job_id, ts, ts, source="user", actor="user")
-            if not existed:
-                _log(conn, n, "applied", app_id, {"job_id": job_id})
+            prepared = existed and conn.execute("SELECT status FROM applications WHERE id = ?", (app_id,)).fetchone()["status"] \
+                in ("preparing", "needs_answer", "needs_takeover", "ready")
+            if prepared:                              # the agent was preparing it; the user submitted it themself
+                conn.execute("UPDATE applications SET status = 'submitted', submitted_at = ?, last_event = 'applied', "
+                             "last_event_at = ?, last_event_source = 'user' WHERE id = ?", (ts, ts, app_id))
+                conn.execute("UPDATE kb_pending SET answered_at = ? WHERE application_id = ? AND answered_at IS NULL", (ts, app_id))
+            if not existed or prepared:
+                _log(conn, n, "applied", app_id, {"job_id": job_id, **({"was": "prepared by the agent"} if prepared else {})})
                 _link_folder(conn, job_id, app_id)
             conn.commit()
             return {"application_id": app_id, "created": not existed}
