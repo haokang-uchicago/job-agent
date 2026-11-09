@@ -128,6 +128,40 @@ def email_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
         conn.close()
 
 
+def resume_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
+    """D49: notice changed resumes and save the differences for the dashboard. Edits nothing."""
+    from agent.facts import FactsError, load_facts
+    from agent.resume_watch import check_resumes
+
+    try:
+        facts = load_facts()
+    except FactsError as e:
+        log.warning("resume check skipped: %s", e)
+        return
+    conn = connect(db_path)
+    try:
+        changed = check_resumes(conn, facts, _LazyLLM(cfg, db_path), datetime.now(ZoneInfo(cfg.schedule.timezone)))
+        if changed:
+            log.info("resume changed, differences waiting on the dashboard: %s", ", ".join(changed))
+    finally:
+        conn.close()
+
+
+class _LazyLLM:
+    """Only creates the model client if a resume actually changed (most checks never call it)."""
+    def __init__(self, cfg: AppConfig, db_path: Path):
+        self.cfg, self.db_path, self._llm = cfg, db_path, None
+
+    def ask(self, *a, **kw):
+        if self._llm is None:
+            from llm.client import from_env
+            self._llm = from_env(self.cfg.models, self.db_path)
+        return self._llm.ask(*a, **kw)
+
+
+RESUME_CHECK = timedelta(minutes=5)
+
+
 class Agent:
     def __init__(self, cfg: AppConfig, tasks: dict[str, Callable[[], None]] | None = None,
                  db_path: Path = DB_PATH, now: Callable[[], datetime] | None = None):
@@ -136,6 +170,7 @@ class Agent:
         self.db_path = db_path
         self.tasks = tasks if tasks is not None else {"collect": lambda: collect_task(cfg, db_path),
                                                       "email": lambda: email_task(cfg, db_path)}
+        self.watch_resumes = tasks is None             # tests pass their own tasks and no watcher
         self.now = now or (lambda: datetime.now(self.tz))
         self._locks = {name: threading.Lock() for name in self.tasks}
         self.scheduler = BackgroundScheduler(timezone=self.tz)
@@ -166,6 +201,12 @@ class Agent:
         finally:
             lock.release()
 
+    def _watch(self) -> None:
+        try:
+            resume_task(self.cfg, self.db_path)
+        except Exception:
+            log.exception("resume check failed")
+
     def due_now(self) -> list[str]:
         """Tasks whose latest scheduled time was missed (catch_up_on_start)."""
         now = self.now()
@@ -185,6 +226,10 @@ class Agent:
                 h, m = map(int, t.split(":"))
                 self.scheduler.add_job(self.run_task, CronTrigger(hour=h, minute=m, timezone=self.tz), args=[name],
                                        id=f"{name}@{t}", max_instances=1, coalesce=True, misfire_grace_time=3600)
+        if self.watch_resumes:
+            from apscheduler.triggers.interval import IntervalTrigger
+            self.scheduler.add_job(self._watch, IntervalTrigger(seconds=int(RESUME_CHECK.total_seconds()), timezone=self.tz),
+                                   id="resume-watch", max_instances=1, coalesce=True, next_run_time=self.now())
         missed = self.due_now() if self.cfg.schedule.catch_up_on_start else []
         for name in missed:
             log.info("%s missed its last scheduled time: running it now", name)

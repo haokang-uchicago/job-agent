@@ -84,6 +84,18 @@ const STR = {
     answersT: '常用答案', answersHint: '来自知识库，点“复制”后到申请页粘贴。', ansSearch: '搜索知识库里的其他答案',
     grp: {contact: '联系方式', education: '学历', authorization: '工作授权', eeo: 'EEO（自愿填写）', other: '其他'},
     copy: '复制', copied: '已复制', ansNone: '知识库里没有符合的答案。',
+    rvAria: '简历的变化', rvDone: '全部处理完', kResume: '简历更新',
+    rvRow: (l, n) => `${l} 简历换了：${n} 处和事实总表不一样`,
+    rvRowSub: (d, f) => `${d} 发现 profile/resumes/${f} 有变化。确认之前，cover letter 照常用事实总表里现在的内容`,
+    goConfirm: '去确认', rvTitle: l => `${l} 简历的变化`, rvMeta: (f, n) => `profile/resumes/${f} · 和事实总表对比 · 还有 ${n} 处`,
+    rvIntro: '只有你点“加进事实总表”或“改成新的”，事实总表才会改。改之前会先备份。',
+    rvKind: {new: '新内容', changed: '说法变了', missing: '简历里没写'},
+    rvNewWhere: '事实总表里没有。加到哪里：', rvNewItem: '新建一个项目…', rvNewName: '项目名称', rvNewStart: '开始年月 YYYY-MM',
+    rvAdd: '加进事实总表', rvIgnore: '忽略', rvReplace: '改成新的', rvKeep: '保留原来的', rvKeepFact: '保留', rvDelete: '从事实总表删除',
+    rvDeleteItem: n => `删除整个“${n}”`, rvWholeItem: n => `“${n}”整个都不在这份简历里`,
+    rvChangedWhere: id => `对应 ${id}`, rvMissingWhere: '事实总表里有、这份简历没写。不同方向的简历本来会挑着写，一般选保留；以后不想再用这条经历就删除（会先备份）。',
+    rvStatus: {added: '已加进事实总表', replaced: '已改成新的', kept: '保留', ignored: '已忽略', deleted: '已从事实总表删除'},
+    rvMissingFold: n => `${n} 条事实总表里有、这份简历没写：保留还是删除？`,
     navKb: '知识库', kbSub: n => `${n} 条答案，申请表遇到相同的问题会直接用。敏感问题只用你确认过的答案`,
     kbAskTitle: '等你回答', kbAskHint: '自动申请遇到没答案的问题时，也会出现在这里', kbSaved: '已记录的答案',
     kbSearch: '搜索问题或答案', kbNoAsk: '现在没有等你回答的问题。',
@@ -170,6 +182,18 @@ const STR = {
     answersT: 'Common answers', answersHint: 'From your answers; copy and paste them into the form.', ansSearch: 'Search your other answers',
     grp: {contact: 'Contact', education: 'Education', authorization: 'Work authorization', eeo: 'EEO (voluntary)', other: 'Other'},
     copy: 'Copy', copied: 'Copied', ansNone: 'No saved answer matches.',
+    rvAria: 'Resume changes', rvDone: 'Done with the rest', kResume: 'Resume',
+    rvRow: (l, n) => `Your ${l} resume changed: ${n} difference${n === 1 ? '' : 's'} from the fact sheet`,
+    rvRowSub: (d, f) => `Noticed ${d} that profile/resumes/${f} changed. Until you confirm, cover letters use the fact sheet as it is`,
+    goConfirm: 'Review', rvTitle: l => `${l} resume changes`, rvMeta: (f, n) => `profile/resumes/${f} · compared with the fact sheet · ${n} left`,
+    rvIntro: 'The fact sheet only changes when you click "Add to fact sheet" or "Use the new one". It is backed up first.',
+    rvKind: {new: 'New', changed: 'Changed', missing: 'Not on this resume'},
+    rvNewWhere: 'Not in the fact sheet. Add it to:', rvNewItem: 'A new project…', rvNewName: 'Project name', rvNewStart: 'Start YYYY-MM',
+    rvAdd: 'Add to fact sheet', rvIgnore: 'Ignore', rvReplace: 'Use the new one', rvKeep: 'Keep the old one', rvKeepFact: 'Keep', rvDelete: 'Delete from fact sheet',
+    rvDeleteItem: n => `Delete all of "${n}"`, rvWholeItem: n => `None of "${n}" is on this resume`,
+    rvChangedWhere: id => `Fact ${id}`, rvMissingWhere: 'In the fact sheet but not on this resume. Resumes for different roles leave things out, so usually keep it; delete it if you never want to use it again (backed up first).',
+    rvStatus: {added: 'Added to the fact sheet', replaced: 'Updated', kept: 'Kept', ignored: 'Ignored', deleted: 'Deleted from the fact sheet'},
+    rvMissingFold: n => `${n} fact${n === 1 ? ' is' : 's are'} in the fact sheet but not on this resume: keep or delete?`,
     navKb: 'Answers', kbSub: n => `${n} answers, used whenever a form asks the same question. Sensitive questions only use answers you confirmed`,
     kbAskTitle: 'Waiting for you', kbAskHint: 'Questions an application meets with no answer also appear here', kbSaved: 'Saved answers',
     kbSearch: 'Search questions or answers', kbNoAsk: 'Nothing is waiting for an answer.',
@@ -189,7 +213,8 @@ const S = () => STR[lang];
 const tr = r => (r && typeof r === 'object' ? (r[lang] ?? r.zh) : r);   // a {zh, en} text, or an old plain string
 
 let status = {directions: [], preferred_cities: []};
-let todayData = null, mailTodo = null, appsData = null, pendingData = null, kbData = null;
+let todayData = null, mailTodo = null, appsData = null, pendingData = null, kbData = null, rvData = null;
+let rvOpen = null;
 const kbFilt = {kind: 'all', q: ''};
 let kbEditing = null;
 let allJobs = [];
@@ -283,6 +308,11 @@ function todoRows() {
     const when = s.receivedOn(md(it.at)) + (it.deadline ? s.sep : '');
     rows.push(`<div class="row">${tag}<div><span class="co">${esc(it.company || '')}</span> ${esc(it.title || '')}`
       + `<div class="small">${esc(tr(it.summary))} ${esc(when)}${it.deadline ? `<b>${esc(s.due(md(it.deadline)))}</b>` : ''}</div></div>${gmailBtn(it.gmail)}</div>`);
+  }
+  for (const rv of (rvData && rvData.reviews) || []) {
+    if (!rv.open) continue;
+    rows.push(`<div class="row"><span class="tag t-cyan">${esc(s.kResume)}</span><div>${esc(s.rvRow(rv.label, rv.open))}`
+      + `<div class="small">${esc(s.rvRowSub(md(rv.found_at), rv.file))}</div></div><button class="btn primary" data-rv="${esc(rv.file)}">${esc(s.goConfirm)}</button></div>`);
   }
   const p = mailTodo.pending;
   if (p.count) rows.push(`<div class="row"><span class="tag ${KIND_TAG.pending}">${esc(s.kind.pending)}</span><div>${esc(s.pendingRow(p.count))}`
@@ -680,6 +710,81 @@ document.getElementById('kb').addEventListener('click', async e => {
   } catch (err) { flash(s.failed(err.message)); }
 });
 
+// ---------------------------------------------------------------- 换简历提醒 (D49)
+function rvItemHtml(it) {
+  const s = S(), cls = it.kind === 'missing' ? 'diff missing' : 'diff';
+  const tag = `<span class="tag ${it.kind === 'new' ? 't-green' : it.kind === 'changed' ? 't-warm' : 't-gray'} sm">${esc(s.rvKind[it.kind])}</span>`;
+  const closed = it.status !== 'open';
+  let body = '', btns = '';
+  if (it.kind === 'new') {
+    body = `<p class="t">${esc(it.text)}</p>`;
+    const opts = rvData.fact_items.map(x => `<option value="${esc(x.id)}"${x.id === it.suggested_item ? ' selected' : ''}>${esc(x.name)}${x.title ? ' · ' + esc(x.title) : ''}</option>`).join('');
+    btns = `<select data-rv-target><option value=""${it.suggested_item ? '' : ' selected'}>${esc(s.rvNewItem)}</option>${opts}</select>`
+      + `<input data-rv-name placeholder="${esc(s.rvNewName)}" value="${esc(it.suggested_name || '')}"${it.suggested_item ? ' hidden' : ''}>`
+      + `<input data-rv-start placeholder="${esc(s.rvNewStart)}"${it.suggested_item ? ' hidden' : ''}>`
+      + `<button class="btn primary" data-rv-act="add">${esc(s.rvAdd)}</button><button class="btn" data-rv-act="ignore">${esc(s.rvIgnore)}</button>`;
+    body += `<p class="where">${esc(s.rvNewWhere)}</p>`;
+  } else if (it.kind === 'changed') {
+    body = `<p class="t old">${esc(it.old_text || '')}</p><p class="t">${esc(it.text)}</p><p class="where">${esc(s.rvChangedWhere(it.fact_id))}</p>`;
+    btns = `<button class="btn primary" data-rv-act="replace">${esc(s.rvReplace)}</button><button class="btn" data-rv-act="keep">${esc(s.rvKeep)}</button>`;
+  } else {
+    body = `<p class="t">${esc(it.old_text || '')}</p><p class="where">${esc(s.rvMissingWhere)}</p>`;
+    btns = `<button class="btn primary" data-rv-act="keep">${esc(s.rvKeepFact)}</button><button class="btn" data-rv-act="delete">${esc(s.rvDelete)}</button>`;
+  }
+  if (closed) btns = `<span class="okc small">${esc(s.rvStatus[it.status] || it.status)}</span>`;
+  return `<div class="${cls}${closed ? ' closed' : ''}" data-rv-n="${it.n}"><p class="k">${tag}</p>${body}<div class="btns">${btns}</div></div>`;
+}
+function renderReview() {
+  const s = S();
+  const rv = rvData && rvData.reviews.find(x => x.file === rvOpen);
+  if (!rv) { $('rvWrap').classList.remove('open'); return; }
+  const open = rv.items.filter(i => i.status === 'open').length;
+  $('rvTitle').textContent = s.rvTitle(rv.label);
+  $('rvMeta').textContent = s.rvMeta(rv.file, open);
+  const main = rv.items.filter(i => i.kind !== 'missing'), missing = rv.items.filter(i => i.kind === 'missing');
+  // missing facts grouped by their job / project; when all of an item's facts are missing it can go in one step
+  const groups = {};
+  missing.forEach(i => { const id = (i.fact_id || '').split('.')[0]; (groups[id] = groups[id] || []).push(i); });
+  const missHtml = Object.entries(groups).map(([id, its]) => {
+    const info = rvData.fact_items.find(x => x.id === id) || {name: id, facts: 0};
+    const whole = info.facts > 0 && its.length >= info.facts && its.some(i => i.status === 'open');
+    const head = whole ? `<div class="diff missing" data-rv-n="${its[0].n}"><p class="t"><b>${esc(s.rvWholeItem(info.name))}</b></p>`
+      + `<div class="btns"><button class="btn" data-rv-act="delete_item">${esc(s.rvDeleteItem(info.name))}</button></div></div>` : `<p class="grp">${esc(info.name)}</p>`;
+    return head + its.map(rvItemHtml).join('');
+  }).join('');
+  const openMissing = missing.filter(i => i.status === 'open').length;
+  $('rvBody').innerHTML = `<p class="small" style="margin:0 0 16px">${esc(s.rvIntro)}</p>` + main.map(rvItemHtml).join('')
+    + (missing.length ? `<details class="closed"${openMissing && !main.some(i => i.status === 'open') ? ' open' : ''}><summary>${esc(s.rvMissingFold(missing.length))}</summary><div style="padding:8px">${missHtml}</div></details>` : '');
+}
+async function reloadReviews() { rvData = await api('/api/resume-reviews'); if (rvOpen) renderReview(); }
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-rv]');
+  if (b) { rvOpen = b.dataset.rv; renderReview(); $('rvWrap').classList.add('open'); }
+});
+$('rvBody').addEventListener('change', e => {
+  if (!e.target.matches('[data-rv-target]')) return;
+  const box = e.target.closest('.diff');
+  box.querySelectorAll('[data-rv-name],[data-rv-start]').forEach(i => { i.hidden = !!e.target.value; });
+});
+$('rvBody').addEventListener('click', async e => {
+  const b = e.target.closest('[data-rv-act]');
+  if (!b) return;
+  const box = b.closest('[data-rv-n]'), body = {action: b.dataset.rvAct};
+  if (body.action === 'add') {
+    body.item_id = box.querySelector('[data-rv-target]').value || null;
+    if (!body.item_id) { body.new_name = box.querySelector('[data-rv-name]').value; body.new_start = box.querySelector('[data-rv-start]').value; }
+  }
+  try {
+    await post(`/api/resume-reviews/${encodeURIComponent(rvOpen)}/items/${box.dataset.rvN}`, body);
+    await reloadReviews();
+    renderToday();
+  } catch (err) { flash(S().failed(err.message)); }
+});
+$('rvDone').addEventListener('click', async () => {
+  try { await post(`/api/resume-reviews/${encodeURIComponent(rvOpen)}/done`); await reloadReviews(); renderToday(); $('rvWrap').classList.remove('open'); }
+  catch (err) { flash(S().failed(err.message)); }
+});
+
 // ---------------------------------------------------------------- panels
 document.addEventListener('click', e => {
   const row = e.target.closest('.row.click[data-id]');
@@ -704,12 +809,14 @@ function renderAll(force) {
   if (force || (kbEditing === null && !busy('kb'))) renderKb();
   if (wrap.classList.contains('open')) renderDetail();
   if (awrap.classList.contains('open')) renderAppDetail();
+  if ($('rvWrap').classList.contains('open') && (force || !busy('rvBody'))) renderReview();
 }
 async function refresh(force) {
   try {
     status = await api('/api/status');
-    [todayData, allJobs, mailTodo, appsData, pendingData, kbData] = await Promise.all([
-      api('/api/today'), api('/api/jobs').then(r => r.jobs), api('/api/mail-todo'), api('/api/apps'), api('/api/pending'), api('/api/kb')]);
+    [todayData, allJobs, mailTodo, appsData, pendingData, kbData, rvData] = await Promise.all([
+      api('/api/today'), api('/api/jobs').then(r => r.jobs), api('/api/mail-todo'), api('/api/apps'), api('/api/pending'), api('/api/kb'),
+      api('/api/resume-reviews')]);
     allJobs.sort((a, b) => b.score - a.score || (b.new - a.new));     // new jobs first among equal scores
     lastError = null;
   } catch (err) {

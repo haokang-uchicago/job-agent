@@ -12,6 +12,7 @@
 - `kb_api.py`（阶段 3，D50）：`GET /api/kb`；`POST /api/kb/{id}`（改答案）、`/api/kb/{id}/delete`、`/api/kb/pending/{id}/answer`（以后都用 / 只用于这家公司）、`/api/kb/pending/{id}/later`。都写 `action_log`。
 - 页面每 2 分钟刷新时，不会重画用户正在输入或选择的区域；用户点按钮或切换语言时总是重画。
 - `manual_api.py`（阶段 3，D53）：`GET /api/jobs/{id}/manual`、`GET /api/jobs/{id}/file/{resume.pdf|cover_letter.pdf|cover_letter.docx}`（只认这三个文件名）、`POST /api/jobs/{id}/cover-letter`（约 30 秒，同一岗位同时只写一封）、`POST /api/jobs/{id}/open-folder`。
+- `resume_api.py`（D49）：`GET /api/resume-reviews`；`POST /api/resume-reviews/{file}/items/{n}`（新内容：add / ignore；说法变了：replace / keep；简历里没写：keep / delete / delete_item）、`/done`（剩下的都保留）。今天页出现“简历更新”，右侧面板逐条处理。
 - 岗位详情底部：“手动申请”“打开岗位页”；手动申请视图底部“我已提交，标记为已申请”。自动申请、不感兴趣、人脉在后面阶段加。
 
 ## 职责

@@ -15,6 +15,7 @@
     uv run python -m agent kb-import [--check]      # import profile/kb_seed.yaml into the knowledge base (--check: report only)
     uv run python -m agent kb-list        # print the knowledge base
     uv run python -m agent cover-letter <job id | company words>   # write a cover letter into applications/<job>/
+    uv run python -m agent resume-check   # compare changed resumes with the fact sheet now (D49; edits nothing)
 """
 from __future__ import annotations
 
@@ -277,6 +278,30 @@ def cmd_mail_preview(days: int | None, classify: bool = False) -> int:
     return 0
 
 
+def cmd_resume_check() -> int:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from agent.facts import load_facts
+    from agent.resume_watch import check_resumes, reviews
+    from db.database import connect
+    from llm.client import from_env
+
+    cfg = load_config()
+    init_db()
+    conn = connect()
+    try:
+        changed = check_resumes(conn, load_facts(), from_env(cfg.models), datetime.now(ZoneInfo(cfg.schedule.timezone)))
+        open_reviews = reviews(conn)
+    finally:
+        conn.close()
+    print(f"Changed resumes compared now: {', '.join(changed) or 'none'}")
+    for rv in open_reviews:
+        n = sum(i["status"] == "open" for i in rv["items"])
+        print(f"  {rv['file']}: {n} difference(s) waiting on the dashboard (Today)")
+    return 0
+
+
 def cmd_cover_letter(query: str) -> int:
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -461,6 +486,7 @@ def main(argv: list[str] | None = None) -> int:
     mp.add_argument("--classify", action="store_true", help="also label each email with the model (still changes nothing)")
     sub.add_parser("mail-eval", help="run the made-up test emails through the live classifier")
     sub.add_parser("mail-check", help="check new mail once now: update applications, label job mail, archive rejections")
+    sub.add_parser("resume-check", help="compare changed resumes with the fact sheet now (edits nothing)")
     cl = sub.add_parser("cover-letter", help="write a cover letter for one job into applications/")
     cl.add_argument("query", help="a job id (or its start), or words from the company and title")
     ki = sub.add_parser("kb-import", help="import profile/kb_seed.yaml into the knowledge base")
@@ -479,6 +505,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_mail_preview(args.days, args.classify)
     if args.cmd == "mail-eval":
         return cmd_mail_eval()
+    if args.cmd == "resume-check":
+        return cmd_resume_check()
     if args.cmd == "cover-letter":
         return cmd_cover_letter(args.query)
     if args.cmd == "kb-import":

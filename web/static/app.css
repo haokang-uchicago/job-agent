@@ -318,3 +318,13 @@ a.btn{text-decoration:none}
 .okc{color:var(--ok)} .errc{color:var(--err)}
 .kbs{height:36px;width:100%;margin-top:8px}
 .d-body .back{margin-bottom:6px}
+
+/* ---------- 换简历提醒 (D49) ---------- */
+.diff{background:var(--bg);padding:16px;margin-bottom:8px;border-left:3px solid var(--interactive)}
+@media (prefers-color-scheme: dark){.diff{background:var(--layer-sel)}}
+.diff.missing{border-left-color:var(--border-strong)}
+.diff .k{margin:0 0 8px} .diff .t{margin:0 0 6px} .diff .old{color:var(--text-2);text-decoration:line-through}
+.diff .where{font-size:12px;color:var(--text-2);margin:0 0 10px}
+.diff .btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.diff select,.diff input{height:40px} .diff input{min-width:140px}
+.diff.closed{opacity:.6}

@@ -27,6 +27,7 @@ from collect.store import get_baseline
 from web.applications import make_router
 from web.kb_api import make_router as make_kb_router
 from web.manual_api import make_router as make_manual_router
+from web.resume_api import make_router as make_resume_router
 from db.database import connect
 
 STATIC = Path(__file__).parent / "static"
@@ -66,13 +67,15 @@ def _gmail():
 
 
 def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], datetime] | None = None,
-               gmail_factory: Callable[[], object] | None = None, manual_options: dict | None = None) -> FastAPI:
+               gmail_factory: Callable[[], object] | None = None, manual_options: dict | None = None,
+               resume_options: dict | None = None) -> FastAPI:
     tz = ZoneInfo(cfg.schedule.timezone)
     now = now or (lambda: datetime.now(tz))
     app = FastAPI(title="job-agent", docs_url=None, redoc_url=None)
     app.include_router(make_router(db_path, now, gmail_factory or _gmail))
     app.include_router(make_kb_router(db_path, now))
     app.include_router(make_manual_router(cfg, db_path, now, **(manual_options or {})))
+    app.include_router(make_resume_router(cfg, db_path, now, **(resume_options or {})))
 
     @app.middleware("http")
     async def revalidate(request, call_next):
