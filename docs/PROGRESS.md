@@ -31,7 +31,7 @@
 | 步骤 | 状态 | 说明 |
 |---|---|---|
 | ① 模型客户端 | 完成 | `llm/client.py`：只收发文字、JSON 输出加 schema 校验、失败重试一次、DATA 区防提示注入、每次调用记 `llm_usage`；不带任何工具调用。用户已建 `.env` 填好 DeepSeek key，Google Cloud 项目 `job-agent` 已开 Gmail API、建桌面客户端（Testing 状态，D44），授权文件在 `personal/gmail_credentials.json`。实测一次真实调用正常。255 个测试通过 |
-| ② Gmail 授权和读取 | 未开始 | |
+| ② Gmail 授权和读取 | 完成 | `mail/gmail.py`（只读 + 改标签两种权限，回调用 127.0.0.1）、`mail/fetch.py`（搜索粗筛、从首次授权开始增量读取、正文转纯文字限 4000 字）；新命令 `gmail-auth`、`mail-preview`。2026-11-08 23:15 授权成功，从此刻开始读邮件。最近 30 天粗筛出 16 封，排除 Canvas 课程通知后 10 封（5 封 LinkedIn 邀请接受，其余是学院邮件列表等），没有误收大量无关邮件。264 个测试通过 |
 | ③ 邮件分类 | 未开始 | |
 | ④ 对号入座和动作 | 未开始 | |
 | ⑤ 定时（09:00、15:00） | 未开始 | |
@@ -51,4 +51,6 @@ uv run python -m agent enrich          # 只补全还没检查过的岗位 + H-1
 uv run python -m agent score           # 用当前配置给所有在招岗位重新打分
 uv run python -m agent run             # 一直运行：按时间表自动跑任务 + 网页 http://127.0.0.1:8000（Ctrl+C 停止）
 uv run python -m agent web             # 只开网页，不跑定时任务
+uv run python -m agent gmail-auth      # 连接 Gmail（只读 + 改标签）；7 天过期后重跑（D44）
+uv run python -m agent mail-preview --days 30   # 只列出会被处理的候选邮件，不改任何东西
 ```

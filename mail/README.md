@@ -2,6 +2,13 @@
 
 所属阶段：2。详细设计见 docs/DESIGN.md。
 
+## 现状（阶段 2 第②步）
+
+- `gmail.py`：OAuth 只申请 `gmail.readonly` + `gmail.modify`（代码里写死，授权结果里出现别的权限直接拒绝）；回调地址用 `127.0.0.1`（`localhost` 在 Mac 上可能先走 IPv6 连不上）；token 存 `personal/gmail_token.json`（权限 600）；Testing 状态 7 天失效时抛 `GmailAuthError`（D44）。`Gmail` 客户端只有读取方法，打标签在第④步加；没有发送、删除。
+- `fetch.py`：Gmail 搜索粗筛（招聘系统/笔试平台发件域、标题关键词、LinkedIn 邀请接受和数据导出；排除 LinkedIn 职位提醒和 Canvas 课程通知）；从首次授权时间开始读（D43），之后从上次检查开始时间减 1 小时，已处理的跳过；正文转纯文字、最多 4000 字，链接不打开。
+- 命令：`agent gmail-auth`（浏览器授权，过期后重跑）、`agent mail-preview [--days N]`（只列候选邮件，不改任何东西）。
+- 2026-11-08 授权成功；最近 30 天粗筛出 10 封（主要是 LinkedIn 邀请接受和学院邮件列表，用户还没开始申请）。
+
 ## 职责
 
 - OAuth 只申请 `gmail.readonly` + `gmail.modify`，绝不申请 `gmail.send`。

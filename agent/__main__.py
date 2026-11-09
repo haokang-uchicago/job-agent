@@ -7,6 +7,8 @@
     uv run python -m agent score          # re-score all open jobs with the current config
     uv run python -m agent run            # keep running: scheduled tasks + dashboard at http://127.0.0.1:8000
     uv run python -m agent web            # only the dashboard (no scheduled tasks)
+    uv run python -m agent gmail-auth     # connect Gmail (read + labels only); again when it expires (D44)
+    uv run python -m agent mail-preview [--days N]   # list candidate job emails; changes nothing
 """
 from __future__ import annotations
 
@@ -194,6 +196,65 @@ def cmd_web(port: int) -> int:
     return 0
 
 
+def cmd_gmail_auth() -> int:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from db.database import connect
+    from mail.fetch import set_start
+    from mail.gmail import GmailAuthError, authorize, record_auth_state
+
+    cfg, env = load_config(), load_env()
+    init_db()
+    sys.stdout.reconfigure(line_buffering=True)      # show the consent link at once, even when output is piped
+    try:
+        granted = authorize(env.gmail_credentials_file, env.gmail_token_file)
+    except GmailAuthError as e:
+        print(f"Gmail not connected: {e}", file=sys.stderr)
+        return 1
+    now = datetime.now(ZoneInfo(cfg.schedule.timezone))
+    conn = connect()
+    try:
+        set_start(conn, now)
+        record_auth_state(conn, "ok", now)
+        start = conn.execute("SELECT value FROM settings WHERE key = 'gmail_start_at'").fetchone()["value"]
+    finally:
+        conn.close()
+    print("Gmail connected with: " + ", ".join(s.rsplit("/", 1)[-1] for s in granted))
+    print(f"Mail is read from {start[:16].replace('T', ' ')} on (D43).")
+    return 0
+
+
+def cmd_mail_preview(days: int | None) -> int:
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from db.database import connect
+    from mail.fetch import fetch_new, fetch_since
+    from mail.gmail import Gmail, GmailAuthError, token_provider
+
+    cfg, env = load_config(), load_env()
+    tz = ZoneInfo(cfg.schedule.timezone)
+    init_db()
+    try:
+        gmail = Gmail(token_provider(env.gmail_token_file))
+        if days:
+            msgs = fetch_since(gmail, datetime.now(tz) - timedelta(days=days), tz)
+        else:
+            conn = connect()
+            try:
+                msgs = fetch_new(conn, gmail, tz)
+            finally:
+                conn.close()
+    except GmailAuthError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print(f"{len(msgs)} candidate email(s){f' in the last {days} days' if days else ' since the last check'} (nothing changed in Gmail):")
+    for m in msgs:
+        print(f"  {m.received_at[:16].replace('T', ' ')}  {m.sender_addr[:40]:40}  {m.subject[:90]}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m agent")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -207,6 +268,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--port", type=int, default=8000)
     w = sub.add_parser("web", help="only the dashboard, no scheduled tasks")
     w.add_argument("--port", type=int, default=8000)
+    sub.add_parser("gmail-auth", help="connect Gmail in the browser (read + labels only)")
+    mp = sub.add_parser("mail-preview", help="list candidate job emails without changing anything")
+    mp.add_argument("--days", type=int, default=None, help="look back N days instead of since the last check")
     args = ap.parse_args(argv)
     if args.cmd == "collect":
         return cmd_collect(args.sources)
@@ -214,6 +278,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_web(args.port)
     if args.cmd == "run":
         return cmd_run(args.port)
+    if args.cmd == "mail-preview":
+        return cmd_mail_preview(args.days)
+    if args.cmd == "gmail-auth":
+        return cmd_gmail_auth()
     return {"check-config": cmd_check_config, "init-db": cmd_init_db, "enrich": cmd_enrich, "score": cmd_score}[args.cmd]()
 
 
