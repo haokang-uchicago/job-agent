@@ -110,7 +110,10 @@ CREATE TABLE IF NOT EXISTS emails (
   application_id TEXT REFERENCES applications(id),
   confidence     REAL,
   user_override  TEXT,
-  processed_at   TEXT
+  processed_at   TEXT,
+  summary        TEXT,                        -- JSON {zh, en}: one sentence for the dashboard
+  deadline       TEXT,                        -- YYYY-MM-DD the email says to act by (assessment, request_info ...)
+  classified_by  TEXT                         -- rule | model | user
 );
 
 CREATE TABLE IF NOT EXISTS contacts (

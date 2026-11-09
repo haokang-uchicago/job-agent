@@ -1,8 +1,9 @@
 """Gmail access: OAuth (read + labels only) and a small REST client.
 
-CLAUDE.md hard rule 4: only `gmail.readonly` and `gmail.modify` are ever requested. Never
-`gmail.send`, never full `https://mail.google.com/` access. The client has no method to send,
-delete or trash mail, and nothing here opens links found in emails.
+CLAUDE.md hard rule 4 and D45: only `gmail.readonly` is requested. The agent never changes
+anything in Gmail (no labels, archive, read marks, delete, send); results show on the dashboard
+with a link to the message. The client has read methods only, and nothing here opens links
+found in emails.
 
 The OAuth app stays in Testing status (D44), so the refresh token dies after 7 days. When that
 happens `access_token()` raises GmailAuthError; the mail task records it in settings and the user
@@ -18,15 +19,18 @@ from typing import Callable
 
 import httpx
 
-SCOPES = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"]
+SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+# granted by the first authorization (2026-11-08) before D45; tolerated on an existing token, never used or requested
+_LEGACY_OK = ["https://www.googleapis.com/auth/gmail.modify"]
 API = "https://gmail.googleapis.com/gmail/v1/users/me"
 TIMEOUT = httpx.Timeout(30.0, connect=15.0)
 
 
-def _check_scopes(scopes) -> None:
-    bad = [s for s in scopes if s not in SCOPES]
+def _check_scopes(scopes, allow_legacy: bool = False) -> None:
+    ok = SCOPES + (_LEGACY_OK if allow_legacy else [])
+    bad = [s for s in scopes if s not in ok]
     if bad:                                          # e.g. gmail.send or mail.google.com
-        raise RuntimeError(f"refusing Gmail scopes outside read + labels: {bad}")
+        raise RuntimeError(f"refusing Gmail scopes beyond read-only: {bad}")
 
 
 _check_scopes(SCOPES)
@@ -54,7 +58,7 @@ def authorize(credentials_file: Path, token_file: Path) -> list[str]:
     _check_scopes(granted)
     missing = [s for s in SCOPES if s not in granted]
     if missing:
-        raise GmailAuthError(f"these permissions were not granted (tick both boxes on the consent page): {missing}")
+        raise GmailAuthError(f"this permission was not granted (tick the box on the consent page): {missing}")
     _save(creds, token_file)
     return granted
 
@@ -76,8 +80,9 @@ def token_provider(token_file: Path) -> Callable[[], str]:
 
     if not token_file.exists():
         raise GmailAuthError("Gmail is not authorized yet: run `uv run python -m agent gmail-auth`")
+    raw = json.loads(token_file.read_text(encoding="utf-8"))
+    _check_scopes(raw.get("scopes") or [], allow_legacy=True)
     creds = Credentials.from_authorized_user_file(str(token_file), SCOPES)
-    _check_scopes(creds.scopes or [])
 
     def get() -> str:
         if not creds.valid:
@@ -102,7 +107,7 @@ def record_auth_state(conn: sqlite3.Connection, state: str, now: datetime) -> No
 # ---------------------------------------------------------------- REST client
 
 class Gmail:
-    """Read messages and (step ④) change labels. Nothing else."""
+    """Read messages. Nothing else (D45)."""
 
     def __init__(self, token: Callable[[], str], http: httpx.Client | None = None):
         self._token = token
@@ -131,3 +136,7 @@ class Gmail:
 
     def get(self, message_id: str) -> dict:
         return self._get(f"/messages/{message_id}", {"format": "full"})
+
+    def address(self) -> str:
+        """The account's email address (used only to build links that open the right Gmail account)."""
+        return self._get("/profile")["emailAddress"]

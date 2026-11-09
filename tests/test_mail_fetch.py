@@ -59,13 +59,17 @@ def conn(tmp_path):
 # ------------------------------------------------------------ hard rule 4
 
 def test_only_read_and_label_scopes():
-    assert SCOPES == ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"]
+    assert SCOPES == ["https://www.googleapis.com/auth/gmail.readonly"]                    # D45: read-only
+    with pytest.raises(RuntimeError):
+        g._check_scopes(["https://www.googleapis.com/auth/gmail.modify"])                 # never requested again
+    g._check_scopes(["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"],
+                    allow_legacy=True)                                                    # the 2026-11-08 token still loads
     with pytest.raises(RuntimeError):
         g._check_scopes(["https://www.googleapis.com/auth/gmail.send"])
     with pytest.raises(RuntimeError):
         g._check_scopes(["https://mail.google.com/"])
     src = Path(g.__file__).read_text()
-    assert not re.search(r"/(send|trash)\b|\.delete\(|batchDelete", src)     # the client cannot send or delete
+    assert not re.search(r"/(send|trash|modify)\b|\.(post|put|patch|delete)\(|batch", src)   # the client only reads
     assert not hasattr(Gmail, "send") and not hasattr(Gmail, "delete")
 
 

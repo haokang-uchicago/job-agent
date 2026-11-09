@@ -183,7 +183,7 @@ def score_jobs(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> dict:
     skip_no = cfg.preferences.work_authorization.skip_explicit_no_sponsorship
     rows = conn.execute("""SELECT id, company, title, location, job_type, posted_at, first_seen, jd_text,
                                   pay_min, pay_max, pay_unit, sponsorship_flag, h1b_summary
-                           FROM jobs WHERE is_open = 1""").fetchall()
+                           FROM jobs WHERE is_open = 1 AND source != 'manual'""").fetchall()   # manual: added from email (D42)
 
     pays: dict[str, list[float]] = {}
     for r in rows:

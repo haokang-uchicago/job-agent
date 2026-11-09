@@ -47,3 +47,22 @@ def test_one_application_per_job(tmp_path):
         conn.execute("INSERT INTO applications (id, job_id, status) VALUES ('a1', 'j1', 'preparing')")
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("INSERT INTO applications (id, job_id, status) VALUES ('a2', 'j1', 'preparing')")
+
+
+def test_init_db_adds_new_columns_to_an_existing_database(tmp_path):
+    import sqlite3
+    from db.database import ADDED_COLUMNS, connect, init_db
+
+    p = tmp_path / "old.db"
+    old = sqlite3.connect(p)
+    old.execute("CREATE TABLE emails (gmail_id TEXT PRIMARY KEY, subject TEXT)")
+    old.execute("INSERT INTO emails VALUES ('a', 'kept')")
+    old.commit()
+    old.close()
+    init_db(p)
+    init_db(p)                                                     # twice: still fine
+    conn = connect(p)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}
+    assert {n for n, _ in ADDED_COLUMNS["emails"]} <= cols
+    assert conn.execute("SELECT subject FROM emails").fetchone()[0] == "kept"
+    conn.close()
