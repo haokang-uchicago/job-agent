@@ -1,0 +1,14 @@
+<!doctype html><html><body>
+<h1>Test application</h1>
+<form id="f" action="/test/submit" method="post">
+  <label for="name">Full name</label><input id="name" name="name">
+  <div role="combobox" aria-autocomplete="list" id="combo" tabindex="0">pick</div>
+  <button type="button" id="next">Next</button>
+  <button type="submit" id="go">Submit application</button>
+</form>
+<a id="apply" href="#">Apply now</a>
+<p id="out"></p>
+<script>
+  document.getElementById('next').addEventListener('click', () => { document.getElementById('out').textContent = 'next clicked'; });
+</script>
+</body></html>

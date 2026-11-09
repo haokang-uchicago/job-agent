@@ -6,6 +6,8 @@
 
 - `folders.py`（阶段 3，D51）：每个岗位一个文件夹 `applications/日期_公司_岗位/`，里面的 `.job_id` 标明属于哪个岗位；`job.md`（链接、地点、薪资、JD 全文）、简历副本。D40 测试放 `applications/_tests/`。
 
+- `browser.py`（阶段 4 第①步）：用电脑上已装的 Chrome（Playwright channel = chrome，不下载浏览器），配置目录 `data/browser-profile/`，和你平时的 Chrome 分开。默认可见（D52），顶部提示“请不要点这个窗口”；也可以后台。四道“不提交”锁：① 页面里拦截所有表单提交（submit 事件、form.submit()、requestSubmit()）；② `SafePage.click` 不点看起来是提交的按钮；③ `SafePage.press` 只在下拉组件里按回车；④ 拦截像是提交申请的后台请求（Greenhouse job_app、Lever /apply、Ashby submit 等）。只能去岗位自己的网址和已知招聘系统的域名。截图按顺序编号。只有 `submit.py`（阶段 5，五道检查通过后）能打开这些锁。
+
 ## 职责
 
 - `prepare.py`：对一个新岗位依次选简历 → 写 cover letter → 打开申请页 → 读表单 → 匹配答案 → 填写并截图 → 分级 → `ready`。
