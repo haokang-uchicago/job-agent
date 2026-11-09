@@ -16,6 +16,7 @@
     uv run python -m agent kb-list        # print the knowledge base
     uv run python -m agent cover-letter <job id | company words>   # write a cover letter into applications/<job>/
     uv run python -m agent resume-check   # compare changed resumes with the fact sheet now (D49; edits nothing)
+    uv run python -m agent form-read <job id | company words | url> [--show] [--json]   # open the form and list its questions; fills nothing
 """
 from __future__ import annotations
 
@@ -340,6 +341,64 @@ def cmd_cover_letter(query: str) -> int:
     return 0
 
 
+def _find_job(conn, query: str):
+    row = conn.execute("SELECT id, company, title, url, direction, score FROM jobs WHERE id = ? OR id LIKE ?",
+                       (query, query + "%")).fetchone()
+    if row is None:                              # company / title words: the best-scored open match
+        words = query.lower().split()
+        rows = [r for r in conn.execute("SELECT id, company, title, url, direction, score FROM jobs WHERE is_open = 1 "
+                                        "AND score IS NOT NULL ORDER BY score DESC")
+                if all(w in (r["company"] + " " + r["title"]).lower() for w in words)]
+        row = rows[0] if rows else None
+    return row
+
+
+def cmd_form_read(query: str, show: bool, as_json: bool) -> int:
+    from apply.adapters import FormNotFound, read_form
+    from apply.browser import SafePage, browser
+    from db.database import connect
+
+    if query.startswith("https://"):
+        url, name, company = query, query, None
+    else:
+        init_db()
+        conn = connect()
+        try:
+            row = _find_job(conn, query)
+        finally:
+            conn.close()
+        if row is None:
+            print(f"no open job matches {query!r}", file=sys.stderr)
+            return 1
+        url, name, company = row["url"], f"{row['company']} - {row['title']}", row["company"]
+    print(f"Reading the form of {name} ({'window' if show else 'background'}; nothing is filled) ...", flush=True)
+    with browser(visible=show) as ctx:
+        sp = SafePage(ctx.new_page(), url)
+        try:
+            form = read_form(sp, url, company=company)
+        except FormNotFound as e:
+            print(f"Could not read the form: {e}", file=sys.stderr)
+            return 1
+        blocked = list(ctx.request_guard.blocked)
+    if as_json:
+        print(form.model_dump_json(indent=1))
+        return 0
+    print(f"{form.ats} form at {form.url}")
+    print(f"{len(form.fields)} questions, {len(form.required())} required; captcha: {form.captcha or 'none seen'}")
+    section = object()
+    for f in form.fields:
+        if f.section != section:
+            section = f.section
+            print(f"  -- {section or 'Application'}")
+        opts = (" [" + " / ".join(f.options[:6]) + (" ..." if len(f.options) > 6 else "") + "]") if f.options else ""
+        print(f"  {'*' if f.required else ' '} {f.label[:90]}  ({f.kind}{', type to search' if f.searchable else ''}){opts}")
+    for n in form.notes:
+        print(f"  note: {n}")
+    if blocked:
+        print(f"  blocked requests: {blocked}")
+    return 0
+
+
 def cmd_kb_import(check: bool) -> int:
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -489,6 +548,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("resume-check", help="compare changed resumes with the fact sheet now (edits nothing)")
     cl = sub.add_parser("cover-letter", help="write a cover letter for one job into applications/")
     cl.add_argument("query", help="a job id (or its start), or words from the company and title")
+    fr = sub.add_parser("form-read", help="open a job's application form and list its questions (fills nothing)")
+    fr.add_argument("query", help="a job id (or its start), words from the company and title, or the job's URL")
+    fr.add_argument("--show", action="store_true", help="open a window you can watch (default: in the background)")
+    fr.add_argument("--json", action="store_true", help="print the whole reading as JSON")
     ki = sub.add_parser("kb-import", help="import profile/kb_seed.yaml into the knowledge base")
     ki.add_argument("--check", action="store_true", help="only report what would be imported")
     sub.add_parser("kb-list", help="print the knowledge base")
@@ -509,6 +572,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_resume_check()
     if args.cmd == "cover-letter":
         return cmd_cover_letter(args.query)
+    if args.cmd == "form-read":
+        return cmd_form_read(args.query, args.show, args.json)
     if args.cmd == "kb-import":
         return cmd_kb_import(args.check)
     if args.cmd == "kb-list":

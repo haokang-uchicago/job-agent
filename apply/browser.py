@@ -30,6 +30,10 @@ PROFILE_DIR = DATA_DIR / "browser-profile"
 ATS_DOMAINS = ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "myworkdaysite.com", "workday.com",
                "smartrecruiters.com", "icims.com", "jobvite.com", "applytojob.com")
 SUBMIT_REQUEST = re.compile(r"submit|/applications?\b|/apply\b|job_app|applyto|ApiSubmit", re.I)
+# GraphQL (Ashby): one URL for everything, so judge by the operation name; reading the job or the
+# organisation is fine, anything that submits or creates an application is not.
+GRAPHQL_OP = re.compile(r"[?&]op=([A-Za-z0-9_]+)|\"operationName\"\s*:\s*\"([A-Za-z0-9_]+)\"")
+SUBMIT_OP = re.compile(r"submit|apply|createApplication|sendApplication", re.I)
 SUBMIT_WORDS = re.compile(r"\b(submit|send application|apply now|complete application|finish|confirm application)\b", re.I)
 
 GUARD_JS = r"""
@@ -71,6 +75,15 @@ class SubmitBlocked(Exception):
     """Something tried to submit an application outside apply/submit.py."""
 
 
+def looks_like_submission(url: str, body: str) -> bool:
+    if SUBMIT_REQUEST.search(url.split("?", 1)[0]):  # the address itself says submit / apply: always blocked
+        return True
+    ops = [a or b for a, b in GRAPHQL_OP.findall(url + " " + body)]
+    if ops:                                         # GraphQL: the operation names decide
+        return any(SUBMIT_OP.search(op) for op in ops)
+    return bool(SUBMIT_REQUEST.search(url) or SUBMIT_REQUEST.search(body))
+
+
 class RequestGuard:
     """Lock 4: aborts submission-like requests and counts them. `allowed` stays False in phase 4."""
 
@@ -85,7 +98,7 @@ class RequestGuard:
                 body = (request.post_data or "")[:2000]
             except Exception:                        # binary bodies (file uploads)
                 body = ""
-            if not self.allowed and (SUBMIT_REQUEST.search(request.url) or SUBMIT_REQUEST.search(body)):
+            if not self.allowed and looks_like_submission(request.url, body):
                 self.blocked.append(f"{request.method} {request.url[:200]}")
                 return route.abort()
         return route.continue_()

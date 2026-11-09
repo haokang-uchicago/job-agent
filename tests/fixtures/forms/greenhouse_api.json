@@ -1,0 +1,770 @@
+{
+ "absolute_url": "https://boards.greenhouse.io/point72/jobs/8885299002?gh_jid=8885299002",
+ "data_compliance": [
+  {
+   "type": "gdpr",
+   "requires_consent": false,
+   "requires_processing_consent": false,
+   "requires_retention_consent": false,
+   "retention_period": null,
+   "demographic_data_consent_applies": false
+  }
+ ],
+ "education": "education_required",
+ "internal_job_id": 6558420002,
+ "location": {
+  "name": "New York, NY"
+ },
+ "metadata": [
+  {
+   "id": 4076300002,
+   "name": "Time Type",
+   "value": "Full Time",
+   "value_type": "single_select"
+  }
+ ],
+ "id": 8885299002,
+ "updated_at": "2026-11-05T14:17:39-05:00",
+ "requisition_id": "2283",
+ "title": "2027 Summer Internship - MS/PhD Data Scientist, Proprietary Research",
+ "company_name": "Point72 ",
+ "first_published": "2026-10-14T10:13:20-04:00",
+ "language": "en",
+ "application_deadline": null,
+ "content": "(removed)",
+ "departments": [
+  {
+   "id": 4051269002,
+   "name": "Market Intelligence ",
+   "child_ids": [
+    4062739002,
+    4092524002,
+    4051303002,
+    4055691002,
+    4051277002,
+    4051273002,
+    4062740002,
+    4062741002,
+    4050927002,
+    4051278002,
+    4062732002,
+    4051275002,
+    4051080002,
+    4051274002,
+    4051279002,
+    4062733002,
+    4051276002,
+    4062738002,
+    4078791002,
+    4092525002,
+    4092526002,
+    4092527002,
+    4055695002,
+    4055694002,
+    4055693002,
+    4055692002
+   ],
+   "parent_id": null
+  }
+ ],
+ "offices": [
+  {
+   "id": 4007773002,
+   "name": "New York, NY",
+   "location": "New York, New York, United States",
+   "child_ids": [],
+   "parent_id": 4041645002
+  }
+ ],
+ "ai_disclaimer": null,
+ "include_ai_disclaimer": null,
+ "ai_opt_out_request_url": null,
+ "compliance": null,
+ "demographic_questions": {
+  "header": "Diversity",
+  "description": "<p>Point72 invites you to provide the following information to assist it in tracking the effectiveness of its diversity initiatives in connection with its recruitment outreach. The provision of this information is voluntary and failure to provide it will not subject you to any adverse treatment. Where provided, the information will be kept confidential and will not form part of your application. No information will be published or used in any way which allows any individual to be identified.</p>",
+  "questions": [
+   {
+    "id": 4001077002,
+    "label": "I identify as",
+    "required": false,
+    "type": "multi_value_single_select",
+    "answer_options": [
+     {
+      "id": 4006033002,
+      "label": "Male",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006034002,
+      "label": " Female",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006035002,
+      "label": "Non-binary",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006036002,
+      "label": "Decline to self-identify",
+      "free_form": false,
+      "decline_to_answer": false
+     }
+    ]
+   },
+   {
+    "id": 4001078002,
+    "label": "Are you Hispanic/Latinx? ",
+    "required": false,
+    "type": "multi_value_single_select",
+    "answer_options": [
+     {
+      "id": 4006037002,
+      "label": "Yes",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006038002,
+      "label": "No",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006039002,
+      "label": "Decline to self-identify",
+      "free_form": false,
+      "decline_to_answer": false
+     }
+    ]
+   },
+   {
+    "id": 4001079002,
+    "label": "Ethnicity/Race",
+    "required": false,
+    "type": "multi_value_single_select",
+    "answer_options": [
+     {
+      "id": 4006040002,
+      "label": "African American or Black (Not Hispanic or Latinx)",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006041002,
+      "label": " Asian (Not Hispanic or Latinx)",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006042002,
+      "label": " Hispanic or Latinx ",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006043002,
+      "label": "Multiracial",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006044002,
+      "label": "Native American Indian or Alaska Native (Not Hispanic or Latinx)",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006045002,
+      "label": "Other Pacific Islander (Not Hispanic or Latinx) ",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006046002,
+      "label": "White or Caucasian",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 4006047002,
+      "label": "I choose not to provide this information",
+      "free_form": true,
+      "decline_to_answer": false
+     }
+    ]
+   }
+  ]
+ },
+ "questions": [
+  {
+   "description": null,
+   "label": "First Name",
+   "required": true,
+   "fields": [
+    {
+     "name": "first_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Last Name",
+   "required": true,
+   "fields": [
+    {
+     "name": "last_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Email",
+   "required": true,
+   "fields": [
+    {
+     "name": "email",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Phone",
+   "required": true,
+   "fields": [
+    {
+     "name": "phone",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Resume/CV",
+   "required": true,
+   "fields": [
+    {
+     "name": "resume",
+     "type": "input_file",
+     "values": []
+    },
+    {
+     "name": "resume_text",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Cover Letter",
+   "required": false,
+   "fields": [
+    {
+     "name": "cover_letter",
+     "type": "input_file",
+     "values": []
+    },
+    {
+     "name": "cover_letter_text",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Are you legally authorized to work in the United States?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_38775375002",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": "<p><!--StartFragment-->Please answer based on your&nbsp;<strong>current</strong> status.<!--EndFragment--></p>",
+   "label": "Do you currently require employer sponsorship for United States work authorization? (F-1 CPT/OPT, J-1, TN, H1-B, O-1, etc)",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_38775376002",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": "<p>Please answer based on your&nbsp;<strong>current</strong> status.</p>",
+   "label": "At any point in the future, will you require employer sponsorship for United States work authorization? (F-1 CPT/OPT, J-1, TN, H1-B, O-1, etc)  ",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_38775377002",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "LinkedIn Profile",
+   "required": false,
+   "fields": [
+    {
+     "name": "question_38775378002",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Website",
+   "required": false,
+   "fields": [
+    {
+     "name": "question_38775379002",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "How did you learn about this position?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_38775380002",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Campus Information Session",
+       "value": 256105389002
+      },
+      {
+       "label": "Campus Job Posting/Board",
+       "value": 256105390002
+      },
+      {
+       "label": "Case or Stock Pitch Competition",
+       "value": 256105391002
+      },
+      {
+       "label": "Student Organization",
+       "value": 256105392002
+      },
+      {
+       "label": "Career Fair",
+       "value": 256105393002
+      },
+      {
+       "label": "Career Office",
+       "value": 256105394002
+      },
+      {
+       "label": "Conference/Industry Seminar",
+       "value": 256105395002
+      },
+      {
+       "label": "Publication/Media Coverage",
+       "value": 256105396002
+      },
+      {
+       "label": "Smart Women Securities",
+       "value": 256105397002
+      },
+      {
+       "label": "100 Women in Hedge Funds",
+       "value": 256105398002
+      },
+      {
+       "label": "Point72 Website",
+       "value": 256105399002
+      },
+      {
+       "label": "Non-campus Job Board",
+       "value": 256105400002
+      },
+      {
+       "label": "Bloomberg",
+       "value": 256105401002
+      },
+      {
+       "label": "OneWire",
+       "value": 256105402002
+      },
+      {
+       "label": "GlassDoor",
+       "value": 256105403002
+      },
+      {
+       "label": "LinkedIn",
+       "value": 256105404002
+      },
+      {
+       "label": "Facebook",
+       "value": 256105405002
+      },
+      {
+       "label": "Google Plus",
+       "value": 256105406002
+      },
+      {
+       "label": "Tiingo",
+       "value": 256105407002
+      },
+      {
+       "label": "Twitter",
+       "value": 256105408002
+      },
+      {
+       "label": "Instagram",
+       "value": 256105409002
+      },
+      {
+       "label": "Other",
+       "value": 256105410002
+      },
+      {
+       "label": "Modern Guild",
+       "value": 256105411002
+      },
+      {
+       "label": "Prep4Prep",
+       "value": 256105412002
+      },
+      {
+       "label": "Point72 Summit",
+       "value": 256105413002
+      },
+      {
+       "label": "Piazza",
+       "value": 256105414002
+      },
+      {
+       "label": "Coffee Chat",
+       "value": 256105415002
+      },
+      {
+       "label": "Jopwell",
+       "value": 256105416002
+      },
+      {
+       "label": "Handshake",
+       "value": 256105417002
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Have you previously applied to work at Point72?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_38775381002",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Have you served in the military?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_38775382002",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "In which language(s) are you fluent (written) other than English?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_38775383002",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Bengali",
+       "value": 256105418002
+      },
+      {
+       "label": "Cantonese",
+       "value": 256105419002
+      },
+      {
+       "label": "French",
+       "value": 256105420002
+      },
+      {
+       "label": "German",
+       "value": 256105421002
+      },
+      {
+       "label": "Hindustani",
+       "value": 256105422002
+      },
+      {
+       "label": "Italian",
+       "value": 256105423002
+      },
+      {
+       "label": "Japanese",
+       "value": 256105424002
+      },
+      {
+       "label": "Korean",
+       "value": 256105425002
+      },
+      {
+       "label": "Mandarin",
+       "value": 256105426002
+      },
+      {
+       "label": "Polish",
+       "value": 256105427002
+      },
+      {
+       "label": "Portuguese",
+       "value": 256105428002
+      },
+      {
+       "label": "Punjabi",
+       "value": 256105429002
+      },
+      {
+       "label": "Russian",
+       "value": 256105430002
+      },
+      {
+       "label": "Spanish",
+       "value": 256105431002
+      },
+      {
+       "label": "Other",
+       "value": 256105432002
+      },
+      {
+       "label": "None",
+       "value": 256105433002
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Certifications",
+   "required": false,
+   "fields": [
+    {
+     "name": "question_38775384002[]",
+     "type": "multi_value_multi_select",
+     "values": [
+      {
+       "label": "ASA",
+       "value": 256105434002
+      },
+      {
+       "label": "FSA",
+       "value": 256105435002
+      },
+      {
+       "label": "CA",
+       "value": 256105436002
+      },
+      {
+       "label": "CAIA",
+       "value": 256105437002
+      },
+      {
+       "label": "CFA",
+       "value": 256105438002
+      },
+      {
+       "label": "CIA",
+       "value": 256105439002
+      },
+      {
+       "label": "CPA",
+       "value": 256105440002
+      },
+      {
+       "label": "Esq.",
+       "value": 256105441002
+      },
+      {
+       "label": "Other",
+       "value": 256105442002
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": "<p>By selecting &ldquo;Yes&rdquo; below, you consent to Point72 collecting contact information from your candidate application in accordance with our Privacy Policy. As stated in the Privacy Policy, Point72 may use and share this contact information to deliver advertisements or direct messages either directly or indirectly through third party services, including social media. Please review our Privacy Policy <a href=\"https://point72.com/global-privacy-policy/\">here</a> for additional information.</p>\n<p><br>I accept:</p>",
+   "label": "Privacy ",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_38775385002",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "In which language(s) are you fluent (spoken) other than English?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_38775386002",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Bengali",
+       "value": 256105443002
+      },
+      {
+       "label": "Cantonese",
+       "value": 256105444002
+      },
+      {
+       "label": "French",
+       "value": 256105445002
+      },
+      {
+       "label": "German",
+       "value": 256105446002
+      },
+      {
+       "label": "Hindustani",
+       "value": 256105447002
+      },
+      {
+       "label": "Italian",
+       "value": 256105448002
+      },
+      {
+       "label": "Japanese",
+       "value": 256105449002
+      },
+      {
+       "label": "Korean",
+       "value": 256105450002
+      },
+      {
+       "label": "Mandarin",
+       "value": 256105451002
+      },
+      {
+       "label": "Polish",
+       "value": 256105452002
+      },
+      {
+       "label": "Portuguese",
+       "value": 256105453002
+      },
+      {
+       "label": "Punjabi",
+       "value": 256105454002
+      },
+      {
+       "label": "Russian",
+       "value": 256105455002
+      },
+      {
+       "label": "Spanish",
+       "value": 256105456002
+      },
+      {
+       "label": "Other",
+       "value": 256105457002
+      },
+      {
+       "label": "None",
+       "value": 256105458002
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "location_questions": []
+}

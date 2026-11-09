@@ -8,6 +8,8 @@
 
 - `browser.py`（阶段 4 第①步）：用电脑上已装的 Chrome（Playwright channel = chrome，不下载浏览器），配置目录 `data/browser-profile/`，和你平时的 Chrome 分开。默认可见（D52），顶部提示“请不要点这个窗口”；也可以后台。四道“不提交”锁：① 页面里拦截所有表单提交（submit 事件、form.submit()、requestSubmit()）；② `SafePage.click` 不点看起来是提交的按钮；③ `SafePage.press` 只在下拉组件里按回车；④ 拦截像是提交申请的后台请求（Greenhouse job_app、Lever /apply、Ashby submit 等）。只能去岗位自己的网址和已知招聘系统的域名。截图按顺序编号。只有 `submit.py`（阶段 5，五道检查通过后）能打开这些锁。
 
+- `form.py` + `adapters/`（阶段 4 第②步）：把申请表读成统一的字段列表（问题、答案类型、填法、必填、选项、要不要打字搜索、所在部分、页面位置），只从页面结构读。Greenhouse 用公开岗位接口补全选项，公司官网的 gh_jid 岗位先按公司名找 Greenhouse 账号、再找嵌入的表；Lever 用表单自带的问题定义；Ashby 旁听页面自己取的岗位数据。命令 `form-read <岗位>`，什么都不填。
+
 ## 职责
 
 - `prepare.py`：对一个新岗位依次选简历 → 写 cover letter → 打开申请页 → 读表单 → 匹配答案 → 填写并截图 → 分级 → `ready`。
