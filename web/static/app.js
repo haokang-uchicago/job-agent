@@ -75,6 +75,15 @@ const STR = {
     evApplied: '你标记为已申请', evSet: s => `你改为“${s}”`, viaEmail: '邮件',
     gmailUndoFailed: '状态已撤回，但 Gmail 里的标签没能撤回（授权可能过期），请在 Gmail 里手动去掉。',
     failed: m => '操作失败：' + m,
+    manualApply: '手动申请', markSubmitted: '我已提交，标记为已申请', back: '← 返回岗位信息', manualMeta: '手动申请',
+    matTitle: '材料', applyPage: '申请页', applyVia: a => (a ? `${a}，在新标签页打开` : '在新标签页打开'), openApply: '打开申请页',
+    resumeT: '简历', resumeOf: l => `推荐 ${l} 简历`, noResume: '这个方向还没有简历', downloadPdf: '下载 PDF',
+    clNone: '还没有生成', clGen: '生成', clWriting: '正在写，大约 30 秒…', clOk: '✓ 事实核查通过', clLook: '需要看一眼：',
+    clMeta: (w, p, d, v) => ` · ${w} 字 · ${p} 页 · ${d} 生成（第 ${v} 版）`, clRegen: '重新生成',
+    folderT: '申请文件夹', folderNone: '还没有。生成 cover letter 或点“打开文件夹”时会建好', openFolder: '打开文件夹',
+    answersT: '常用答案', answersHint: '来自知识库，点“复制”后到申请页粘贴。', ansSearch: '搜索知识库里的其他答案',
+    grp: {contact: '联系方式', education: '学历', authorization: '工作授权', eeo: 'EEO（自愿填写）', other: '其他'},
+    copy: '复制', copied: '已复制', ansNone: '知识库里没有符合的答案。',
     navKb: '知识库', kbSub: n => `${n} 条答案，申请表遇到相同的问题会直接用。敏感问题只用你确认过的答案`,
     kbAskTitle: '等你回答', kbAskHint: '自动申请遇到没答案的问题时，也会出现在这里', kbSaved: '已记录的答案',
     kbSearch: '搜索问题或答案', kbNoAsk: '现在没有等你回答的问题。',
@@ -152,6 +161,15 @@ const STR = {
     evApplied: 'You marked it as applied', evSet: s => `You set it to "${s}"`, viaEmail: 'email',
     gmailUndoFailed: 'The status is undone, but the Gmail label could not be removed (authorization may have expired). Please remove it in Gmail.',
     failed: m => 'Failed: ' + m,
+    manualApply: 'Apply manually', markSubmitted: 'I submitted it: mark as applied', back: '← Back to the job', manualMeta: 'Manual application',
+    matTitle: 'Materials', applyPage: 'Application page', applyVia: a => (a ? `${a}, opens in a new tab` : 'Opens in a new tab'), openApply: 'Open application page',
+    resumeT: 'Resume', resumeOf: l => `Suggested: ${l} resume`, noResume: 'No resume for this direction yet', downloadPdf: 'Download PDF',
+    clNone: 'Not written yet', clGen: 'Write it', clWriting: 'Writing, about 30 seconds…', clOk: '✓ Fact check passed', clLook: 'Please check: ',
+    clMeta: (w, p, d, v) => ` · ${w} words · ${p} page${p === 1 ? '' : 's'} · written ${d} (version ${v})`, clRegen: 'Write again',
+    folderT: 'Application folder', folderNone: 'Not yet. It is created when you write the cover letter or open the folder', openFolder: 'Open folder',
+    answersT: 'Common answers', answersHint: 'From your answers; copy and paste them into the form.', ansSearch: 'Search your other answers',
+    grp: {contact: 'Contact', education: 'Education', authorization: 'Work authorization', eeo: 'EEO (voluntary)', other: 'Other'},
+    copy: 'Copy', copied: 'Copied', ansNone: 'No saved answer matches.',
     navKb: 'Answers', kbSub: n => `${n} answers, used whenever a form asks the same question. Sensitive questions only use answers you confirmed`,
     kbAskTitle: 'Waiting for you', kbAskHint: 'Questions an application meets with no answer also appear here', kbSaved: 'Saved answers',
     kbSearch: 'Search questions or answers', kbNoAsk: 'Nothing is waiting for an answer.',
@@ -337,12 +355,21 @@ function payText(p) {
   const range = p.min && p.max && p.min !== p.max ? `${f(p.min)}–${f(p.max)}` : f(p.min || p.max);
   return S().payLine(range, S().unit[p.unit] || p.unit);
 }
+let jobView = 'info', manualData = null, manualQ = '';
 function renderDetail() {
   const j = openJobData;
   if (!j) return;
-  const r = j.reasons || {}, s = S();
+  const s = S();
   $('dCo').textContent = j.company;
   $('dTitle').textContent = j.title;
+  $('dFootInfo').hidden = jobView !== 'info';
+  $('dFootManual').hidden = jobView !== 'manual';
+  const btn = $('dApplied');
+  btn.disabled = !!j.application;
+  btn.textContent = j.application ? s.inApps : s.markSubmitted;
+  $('dLink').href = j.url;
+  if (jobView === 'manual') { renderManual(); return; }
+  const r = j.reasons || {};
   $('dMeta').textContent = s.meta(shortLoc(j.location), j.job_type === 'intern' ? s.intern : s.fullTime, daysAgo(j.posted), Math.round(j.score));
   const li = a => a.map(x => `<li>${esc(tr(x))}</li>`).join('');
   let h = '';
@@ -358,17 +385,88 @@ function renderDetail() {
   $('dBody').innerHTML = h;
   const more = $('jdMore');
   if (more) more.addEventListener('click', () => { const full = $('jd').classList.toggle('full'); more.textContent = full ? S().jdLess : S().jdMore; });
-  $('dLink').href = j.url;
-  const btn = $('dApplied');
-  btn.disabled = !!j.application;
-  btn.textContent = j.application ? s.inApps : s.markApplied;
+}
+function ansRow(a) {
+  const tag = a.sensitive ? `<span class="tag t-red sm">${esc(S().kbSensitive)}</span>` : '';
+  return `<div class="row ansrow"><div class="small">${tag}${esc(a.question)}</div><span class="a">${esc(a.answer)}</span>`
+    + `<button class="link" data-copy="${esc(a.answer)}">${esc(S().copy)}</button></div>`;
+}
+function renderManual() {
+  const m = manualData, s = S(), j = openJobData;
+  $('dMeta').textContent = s.manualMeta;
+  if (!m) { $('dBody').innerHTML = `<p class="small">${esc(s.loading)}</p>`; return; }
+  const base = `/api/jobs/${encodeURIComponent(j.id)}/file/`;
+  const cl = m.cover_letter;
+  let clLine, clBtns;
+  if (m.writing) { clLine = esc(s.clWriting); clBtns = ''; }
+  else if (!cl) { clLine = esc(s.clNone); clBtns = `<button class="btn primary" data-clgen>${esc(s.clGen)}</button>`; }
+  else {
+    const status = cl.problems.length ? `<span class="errc">${esc(s.clLook)}${esc(cl.problems.join('; '))}</span>` : `<span class="okc">${esc(s.clOk)}</span>`;
+    clLine = status + esc(s.clMeta(cl.words, cl.pages, md(cl.created), cl.version));
+    clBtns = `<a class="btn" href="${base}cover_letter.pdf" target="_blank" rel="noopener">PDF</a>`
+      + (cl.docx ? `<a class="btn" href="${base}cover_letter.docx">Word</a>` : '') + `<button class="link" data-clgen>${esc(s.clRegen)}</button>`;
+  }
+  const resume = m.resume.available
+    ? `<a class="btn" href="${base}resume.pdf" target="_blank" rel="noopener">${esc(s.downloadPdf)}</a>` : '';
+  let h = `<button class="link back" data-back>${esc(s.back)}</button><h4>${esc(s.matTitle)}</h4><div class="list mat">`
+    + `<div class="row"><div><b>${esc(s.applyPage)}</b><div class="small">${esc(s.applyVia(m.ats))}</div></div><a class="btn primary" href="${esc(m.apply_url)}" target="_blank" rel="noopener">${esc(s.openApply)}</a></div>`
+    + `<div class="row"><div><b>${esc(s.resumeT)}</b><div class="small">${esc(m.resume.label ? s.resumeOf(m.resume.label) : s.noResume)}</div></div>${resume}</div>`
+    + `<div class="row"><div><b>Cover letter</b><div class="small">${clLine}</div></div><div class="btns">${clBtns}</div></div>`
+    + `<div class="row"><div><b>${esc(s.folderT)}</b><div class="small">${esc(m.folder || s.folderNone)}</div></div><button class="btn" data-openfolder>${esc(s.openFolder)}</button></div></div>`;
+  h += `<h4>${esc(s.answersT)}</h4><p class="small" style="margin:0">${esc(s.answersHint)}</p>`
+    + `<input class="kbs" type="text" id="ansQ" placeholder="${esc(s.ansSearch)}" value="${esc(manualQ)}"><div id="ansList"></div>`;
+  $('dBody').innerHTML = h;
+  renderAnswers();
+}
+function renderAnswers() {
+  const box = $('ansList');
+  if (!box || !manualData) return;
+  const s = S(), q = manualQ.trim().toLowerCase(), g = manualData.answers;
+  if (q) {
+    const hits = Object.values(g).flat().filter(a => (a.question + ' ' + a.answer).toLowerCase().includes(q));
+    box.innerHTML = hits.length ? `<div class="list">${hits.map(ansRow).join('')}</div>` : `<p class="small">${esc(s.ansNone)}</p>`;
+    return;
+  }
+  box.innerHTML = ['contact', 'education', 'authorization', 'eeo'].filter(k => g[k].length)
+    .map(k => `<p class="grp">${esc(s.grp[k])}</p><div class="list">${g[k].map(ansRow).join('')}</div>`).join('');
+}
+async function loadManual() {
+  manualData = await api(`/api/jobs/${encodeURIComponent(openJobData.id)}/manual`);
+  if (jobView === 'manual') renderManual();
 }
 async function openJob(id) {
   openJobData = await api('/api/jobs/' + encodeURIComponent(id));
+  jobView = 'info'; manualData = null; manualQ = '';
   renderDetail();
   $('dBody').scrollTop = 0;
   wrap.classList.add('open');
 }
+$('dManual').addEventListener('click', async () => {
+  jobView = 'manual';
+  renderDetail();
+  $('dBody').scrollTop = 0;
+  try { await loadManual(); } catch (err) { flash(S().failed(err.message)); }
+});
+$('dBody').addEventListener('input', e => { if (e.target.id === 'ansQ') { manualQ = e.target.value; renderAnswers(); } });
+$('dBody').addEventListener('click', async e => {
+  const s = S();
+  if (e.target.closest('[data-back]')) { jobView = 'info'; renderDetail(); $('dBody').scrollTop = 0; return; }
+  const c = e.target.closest('[data-copy]');
+  if (c) {
+    try { await navigator.clipboard.writeText(c.dataset.copy); c.textContent = s.copied; setTimeout(() => { c.textContent = S().copy; }, 1500); }
+    catch (err) { flash(s.failed(err.message)); }
+    return;
+  }
+  try {
+    if (e.target.closest('[data-openfolder]')) { await post(`/api/jobs/${encodeURIComponent(openJobData.id)}/open-folder`); await loadManual(); }
+    if (e.target.closest('[data-clgen]')) {
+      const id = openJobData.id;
+      const writing = post(`/api/jobs/${encodeURIComponent(id)}/cover-letter`);
+      manualData.writing = true; renderManual();
+      try { await writing; } finally { if (openJobData && openJobData.id === id) await loadManual(); }
+    }
+  } catch (err) { flash(s.failed(err.message)); }
+});
 $('dApplied').addEventListener('click', async () => {
   if (!openJobData || openJobData.application) return;
   try {

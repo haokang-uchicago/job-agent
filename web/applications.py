@@ -55,6 +55,17 @@ def _undoable(conn, app_id: str, status: str) -> sqlite3.Row | None:
            ORDER BY id DESC LIMIT 1""", (app_id, status)).fetchone()
 
 
+def _link_folder(conn, job_id: str, app_id: str) -> None:
+    """Documents written for this job before it was an application (e.g. its cover letter) now belong to it."""
+    from apply.folders import find_folder
+    folder = find_folder(job_id)
+    if folder is None:
+        return
+    from agent.paths import ROOT
+    rel = str(folder.relative_to(ROOT)) if folder.is_relative_to(ROOT) else str(folder)
+    conn.execute("UPDATE documents SET application_id = ? WHERE application_id IS NULL AND path LIKE ?", (app_id, rel + "%"))
+
+
 def pending_rows(conn) -> list[sqlite3.Row]:
     cats = ",".join(f"'{c}'" for c in APP_EVENTS)
     return conn.execute(
@@ -199,6 +210,7 @@ def make_router(db_path: Path, now: Callable[[], datetime], gmail_factory: Calla
             app_id = application_for_job(conn, job_id, ts, ts, source="user", actor="user")
             if not existed:
                 _log(conn, n, "applied", app_id, {"job_id": job_id})
+                _link_folder(conn, job_id, app_id)
             conn.commit()
             return {"application_id": app_id, "created": not existed}
         finally:

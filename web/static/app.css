@@ -307,3 +307,14 @@ a.btn{text-decoration:none}
 .early{padding:8px 16px 16px}
 .kbfilters{display:flex;gap:16px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
 .kbfilters input{height:40px;min-width:260px}
+
+/* ---------- 手动申请 view (phase 3) ---------- */
+.d-foot[hidden]{display:none}
+.mat .row{grid-template-columns:1fr auto;min-height:64px}
+.mat .btns{display:flex;gap:8px;align-items:center}
+.ansrow{grid-template-columns:1.3fr 1fr 44px;min-height:40px}
+.ansrow .a{font-size:13px;word-break:break-word}
+.grp{margin:16px 0 6px;font-size:12px;color:var(--text-2);font-weight:600}
+.okc{color:var(--ok)} .errc{color:var(--err)}
+.kbs{height:36px;width:100%;margin-top:8px}
+.d-body .back{margin-bottom:6px}
