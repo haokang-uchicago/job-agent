@@ -1,8 +1,9 @@
 """Scheduled tasks inside the program (APScheduler, no cron / launchd / Task Scheduler).
 
-Times come from config/schedule.yaml, in its timezone. Phase 1 has one task, `collect`
-(collect + enrich + H-1B + score); email (phase 2) and the daily summary (phase 7) are added
-to TASK_TIMES when they exist.
+Times come from config/schedule.yaml, in its timezone. Tasks: `collect` (collect + enrich +
+H-1B + score, 07:00) and `email` (read Gmail, classify, update applications, label job mail,
+09:00 and 15:00).
+The daily summary (phase 7) is added to TASK_TIMES when it exists.
 
 - `settings.paused = true` skips every task (the skip is written to `runs`).
 - A task never runs twice at the same time (a second trigger while one runs is skipped).
@@ -33,7 +34,7 @@ from db.database import connect
 log = logging.getLogger("agent")
 
 # task name -> the schedule.yaml field with its times
-TASK_TIMES: dict[str, str] = {"collect": "collect"}
+TASK_TIMES: dict[str, str] = {"collect": "collect", "email": "email_check"}
 STALE_AFTER = timedelta(hours=3)        # an unfinished run older than this was interrupted
 
 
@@ -104,13 +105,37 @@ def collect_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
         conn.close()
 
 
+def email_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
+    """Read new mail, update applications, organise Gmail (never school mail, D45). An expired
+    authorization (D44) fails the run and is recorded in settings.gmail_auth for the dashboard;
+    the read position stays, so nothing is missed."""
+    from agent.env import load_env
+    from llm.client import from_env
+    from mail.check import check_mail
+    from mail.gmail import Gmail, GmailAuthError, record_auth_state, token_provider
+
+    tz = ZoneInfo(cfg.schedule.timezone)
+    conn = connect(db_path)
+    try:
+        try:
+            gmail = Gmail(token_provider(load_env().gmail_token_file))
+        except GmailAuthError:
+            record_auth_state(conn, "missing", datetime.now(tz))
+            raise
+        s = check_mail(conn, gmail, from_env(cfg.models, db_path), tz, lambda: datetime.now(tz))
+        log.info("email done: %s", s)
+    finally:
+        conn.close()
+
+
 class Agent:
     def __init__(self, cfg: AppConfig, tasks: dict[str, Callable[[], None]] | None = None,
                  db_path: Path = DB_PATH, now: Callable[[], datetime] | None = None):
         self.cfg = cfg
         self.tz = ZoneInfo(cfg.schedule.timezone)
         self.db_path = db_path
-        self.tasks = tasks if tasks is not None else {"collect": lambda: collect_task(cfg, db_path)}
+        self.tasks = tasks if tasks is not None else {"collect": lambda: collect_task(cfg, db_path),
+                                                      "email": lambda: email_task(cfg, db_path)}
         self.now = now or (lambda: datetime.now(self.tz))
         self._locks = {name: threading.Lock() for name in self.tasks}
         self.scheduler = BackgroundScheduler(timezone=self.tz)

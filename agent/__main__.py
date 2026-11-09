@@ -10,6 +10,7 @@
     uv run python -m agent gmail-auth     # connect Gmail (read + labels only); again when it expires (D44)
     uv run python -m agent mail-preview [--days N] [--classify]   # list (and label) candidate emails; changes nothing
     uv run python -m agent mail-eval      # run the made-up test emails through the live classifier
+    uv run python -m agent mail-check     # check new mail once now (updates applications and organises Gmail; never school mail)
 """
 from __future__ import annotations
 
@@ -265,6 +266,30 @@ def cmd_mail_preview(days: int | None, classify: bool = False) -> int:
     return 0
 
 
+def cmd_mail_check() -> int:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from db.database import connect
+    from llm.client import from_env
+    from mail.check import check_mail
+    from mail.gmail import Gmail, GmailAuthError, token_provider
+
+    cfg, env = load_config(), load_env()
+    tz = ZoneInfo(cfg.schedule.timezone)
+    init_db()
+    conn = connect()
+    try:
+        s = check_mail(conn, Gmail(token_provider(env.gmail_token_file)), from_env(cfg.models), tz, lambda: datetime.now(tz))
+    except GmailAuthError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print(f"Checked mail: {s}")
+    return 0
+
+
 def cmd_mail_eval() -> int:
     from agent.paths import ROOT
     from llm.client import from_env
@@ -308,6 +333,7 @@ def main(argv: list[str] | None = None) -> int:
     mp.add_argument("--days", type=int, default=None, help="look back N days instead of since the last check")
     mp.add_argument("--classify", action="store_true", help="also label each email with the model (still changes nothing)")
     sub.add_parser("mail-eval", help="run the made-up test emails through the live classifier")
+    sub.add_parser("mail-check", help="check new mail once now: update applications, label job mail, archive rejections")
     args = ap.parse_args(argv)
     if args.cmd == "collect":
         return cmd_collect(args.sources)
@@ -319,6 +345,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_mail_preview(args.days, args.classify)
     if args.cmd == "mail-eval":
         return cmd_mail_eval()
+    if args.cmd == "mail-check":
+        return cmd_mail_check()
     if args.cmd == "gmail-auth":
         return cmd_gmail_auth()
     return {"check-config": cmd_check_config, "init-db": cmd_init_db, "enrich": cmd_enrich, "score": cmd_score}[args.cmd]()

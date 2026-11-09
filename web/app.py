@@ -1,7 +1,9 @@
-"""Local dashboard: FastAPI serving static HTML + a small read-only JSON API (phase 1).
+"""Local dashboard: FastAPI serving static HTML + a small JSON API.
 
-Pages (web/static/): 今天 and 岗位 with the job detail panel. Layout and look follow
-docs/ui/dashboard-carbon.html. Phase 1 is read-only: nothing here changes the database.
+Pages (web/static/): 今天, 岗位 (with the job detail panel) and 我的申请 (web/applications.py).
+Layout and look follow docs/ui/dashboard-carbon.html. Only the user's own actions change the
+database (mark applied, set a status, sort 待确认 mail, undo); each is written to action_log.
+Nothing here submits an application.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from agent.env import load_env
 from agent.paths import DB_PATH
 from collect.score import location_tier
 from collect.store import get_baseline
+from web.applications import make_router
 from db.database import connect
 
 STATIC = Path(__file__).parent / "static"
@@ -54,10 +57,17 @@ def _row(r: sqlite3.Row, baseline: datetime | None, cfg: AppConfig) -> dict:
     }
 
 
-def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], datetime] | None = None) -> FastAPI:
+def _gmail():
+    from mail.gmail import Gmail, token_provider
+    return Gmail(token_provider(load_env().gmail_token_file))
+
+
+def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], datetime] | None = None,
+               gmail_factory: Callable[[], object] | None = None) -> FastAPI:
     tz = ZoneInfo(cfg.schedule.timezone)
     now = now or (lambda: datetime.now(tz))
     app = FastAPI(title="job-agent", docs_url=None, redoc_url=None)
+    app.include_router(make_router(db_path, now, gmail_factory or _gmail))
 
     @app.middleware("http")
     async def revalidate(request, call_next):
@@ -139,6 +149,12 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
             "reasons": json.loads(r["score_reasons"]) if r["score_reasons"] else {},
             "resume": {"label": d.display, "skills_total": len(d.key_skills)} if d else None,
         })
+        conn = db()
+        try:
+            a = conn.execute("SELECT id, status FROM applications WHERE job_id = ?", (job_id,)).fetchone()
+        finally:
+            conn.close()
+        out["application"] = dict(a) if a else None
         return out
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

@@ -2,13 +2,14 @@
 
 所属阶段：1 起逐步增加。详细设计见 docs/DESIGN.md。
 
-## 现状（阶段 1）
+## 现状（阶段 2）
 
 - `app.py`：FastAPI，只读接口 `/api/status`、`/api/today`、`/api/jobs`、`/api/jobs/{id}`；`static/` 里是“今天”“岗位”两页和详情面板（`app.css` 取自 `docs/ui/dashboard-carbon.html` 的样式）。2026-11-08 用户确认界面。
+- `applications.py`（阶段 2，D46，2026-11-09 用户确认效果图）：读接口 `/api/apps`、`/api/apps/{id}`、`/api/pending`、`/api/mail-todo`；用户操作接口 `POST /api/jobs/{id}/applied`（我已申请）、`/api/apps/{id}/status`、`/api/apps/{id}/undo`（撤回邮件改的状态，并撤掉 Gmail 标签/归档）、`/api/emails/{id}/assign`、`/api/emails/{id}/not-job`。每个操作写 `action_log`（actor = user）。这些接口都不提交申请。`create_app(gmail_factory=...)` 让测试换成假的 Gmail。
 - `uv run python -m agent run` 同时启动调度器和网页（http://127.0.0.1:8000）；`agent web` 只开网页。
 - 中英文切换（D41）：右上角“中文 / EN”。界面文字都在 `app.js` 的 `STR.zh` / `STR.en` 里（静态 HTML 用 `data-i18n` 标记），新增文字两边都要写，`tests/test_web.py` 会检查两边的键一致；打分理由由 `collect/score.py` 写成 `{zh, en}`。所选语言存在浏览器 localStorage。
 - 所有响应带 `Cache-Control: no-cache`，更新后浏览器不会用旧的样式和脚本。
-- 详情面板目前只有“打开岗位页”；自动申请、手动申请、不感兴趣、人脉、其他页面和设置在后面阶段加。
+- 岗位详情底部：“打开岗位页”“我已申请”；自动申请、手动申请、不感兴趣、人脉、其他页面和设置在后面阶段加。
 
 ## 职责
 

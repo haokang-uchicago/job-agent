@@ -1,19 +1,32 @@
-// Phase 1 dashboard: 今天 and 岗位, read-only. Data comes from /api/*.
+// Dashboard: 今天, 岗位 and 我的申请. Data comes from /api/*; the only writes are the user's own
+// actions (我已申请, status, 待确认 sorting, undo), each logged on the server.
 // The page language (中文 / EN, D41) is the only thing kept in localStorage.
 const TAG = {DS: 't-purple', DE: 't-teal', AI_E: 't-magenta', PM: 't-cyan', DA: 't-blue', ML: 't-green'};
+const KIND_TAG = {assessment: 't-purple', interview: 't-teal', request_info: 't-warm', offer: 't-green', suspicious: 't-red',
+                  pending: 't-blue', rejection: 't-red', received: 't-gray'};
 const PAGE = 100;
 const EN_DATE = {weekday: 'long', month: 'long', day: 'numeric'};
+const COLUMNS = [['todo', ['preparing', 'needs_answer', 'needs_takeover', 'ready']], ['submitted', ['submitted']],
+                 ['assessment', ['assessment']], ['interview', ['interview']], ['offer', ['offer']]];
 
 // ---------------------------------------------------------------- strings
 const STR = {
   zh: {
-    docTitle: '求职助手', brand1: '求职', brand2: '助手', navAria: '页面', navToday: '今天', navJobs: '岗位',
+    docTitle: '求职助手', brand1: '求职', brand2: '助手', navAria: '页面', navToday: '今天', navJobs: '岗位', navApps: '我的申请',
     loading: '读取中…', collecting: t => `正在采集岗位（${t} 开始）`, updated: (d, t) => `岗位 ${d} ${t} 已更新`,
+    mailChecked: (d, t) => ` · 邮件 ${d} ${t} 已检查`,
     lastFailed: '（上次失败）', neverCollected: '还没有采集过岗位', offline: m => '连不上 agent：' + m,
     dryOn: '演练模式：不会提交', dryOff: '演练模式已关闭',
     todayTitle: (y, m, d, wd) => `${m} 月 ${d} 日，${['', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'][wd]}`,
-    newCount: n => `今天有 ${n} 个新岗位`, noNew: '今天还没有新岗位',
-    todoTitle: '需要你处理', todoEmpty: '现在没有需要你处理的事。自动申请上线后，等你检查的申请会出现在这里。',
+    newCount: n => `今天有 ${n} 个新岗位`, noNew: '今天还没有新岗位', todoCount: n => `${n} 件事需要你处理，`, sep: '，', listSep: '、',
+    authExpired: 'Gmail 授权已过期', authMissing: 'Gmail 还没有连接',
+    authExpiredText: t => `从 ${t} 起没能读邮件。重新授权后会从断开的地方接着读，不会漏。`,
+    authMissingText: '连接后 agent 才能读招聘邮件、更新申请状态。', authRun: '在终端运行',
+    todoTitle: '需要你处理', todoEmpty: '现在没有需要你处理的事。',
+    kind: {assessment: '笔试邀请', interview: '面试邀请', request_info: '补材料', offer: 'Offer', suspicious: '可疑邮件', pending: '待确认'},
+    openGmail: '在 Gmail 里打开', goSort: '去归类',
+    pendingRow: n => `${n} 封求职邮件对不上你的申请记录`, due: d => `${d} 截止`, receivedOn: d => `${d} 收到`,
+    suspiciousNote: '已打上“可疑”标签，留在收件箱',
     newTitle: '今天新出现的岗位', seeAll: '查看全部岗位',
     baselineToday: '今天的第一次采集是基准，之后新出现的岗位会显示在这里。', noNewYet: '今天还没有新出现的岗位。',
     applied: '已申请', waiting: '等待回复', interview: '面试中', rejected: '被拒',
@@ -26,7 +39,8 @@ const STR = {
     noMatch: '没有符合条件的岗位。', more: n => `显示更多（还有 ${n} 个）`,
     sponsor: {offers: '明确提供', citizenship_required: '只招公民', explicitly_no: '写明不担保', unknown: '未知',
               h1b_similar: '有记录', h1b_other_roles: '其他职位有记录', h1b_none: '无记录'},
-    detailAria: '岗位详情', close: '关闭', openPage: '打开岗位页',
+    detailAria: '岗位详情', appAria: '申请详情', close: '关闭', openPage: '打开岗位页', openEmail: '打开那封邮件',
+    markApplied: '我已申请', inApps: '已在“我的申请”里',
     meta: (loc, type, posted, score) => `${loc}，${type}，${posted}发布，分数 ${score}`,
     whyGood: '为什么推荐', watchOut: '需要注意', sponsorship: '担保情况', pay: '薪资', resume: '推荐简历',
     h1bNone: 'H-1B 记录还没查到。',
@@ -39,15 +53,45 @@ const STR = {
     unit: {hour: '小时', week: '周', month: '月', year: '年'},
     resumeLine: (label, n, total, skills) => `${label} 简历。JD 提到 ${n}/${total} 项核心技能${n ? '：' + skills.join('、') : ''}。`,
     jdMore: '展开完整 JD', jdLess: '收起 JD', noJd: '没有抓到 JD 文字，请打开岗位页查看。',
+    appsSub: n => n ? `${n} 份进行中。点开卡片看邮件记录、改状态；邮件改的状态判断错了可以撤回` : '还没有申请。在岗位详情里点“我已申请”，或者收到“已收到申请”的邮件后，会出现在这里。',
+    pendingTitle: '待确认', pendingHint: '邮件对不上申请记录，或者分不清是哪一条',
+    col: {todo: '待申请', submitted: '已申请', assessment: '笔试', interview: '面试', offer: 'Offer'},
+    colTodoEmpty: '自动申请上线后（阶段 4），填好等你检查的申请会在这里', none: '暂无',
+    byEmail: '邮件', byYou: '你标记的', noReply: n => `${n} 天无回复`, appliedOn: d => `${d} 申请`,
+    status: {preparing: '准备中', needs_answer: '等你回答', needs_takeover: '需要接手', ready: '等你检查', submitted: '已申请',
+             assessment: '笔试', interview: '面试', offer: 'Offer', rejected: '被拒', dismissed: '放弃'},
+    closedSum: (n, r, d) => `已结束 ${n} 个（被拒 ${r}，放弃 ${d}）`,
+    closedRejected: (d, mail) => `${d} 被拒` + (mail ? '（邮件）' : ''), closedDismissed: '你放弃的',
+    undoJudgement: '撤回判断', restore: '恢复',
+    assignTo: '归到哪份申请', newApp: '新建一份申请', confirm: '确定', notJob: '不是求职邮件',
+    companyPh: '公司', rolePh: '岗位（可不填）', noCompany: '没认出公司', from: s => `来自 ${s}`,
+    statusLabel: '状态', statusByEmail: (d, s) => `${d} 由邮件改为“${s}”。判断错了可以撤回，或者直接在这里选对的状态。`,
+    events: '记录', noEvents: '还没有邮件记录。', undoChange: '撤回这次改动',
+    labelled: (ls, arch) => `Gmail 已打上“${ls.join('”“')}”标签` + (arch ? '并归档' : ''),
+    cat: {received: '已收到申请', rejection: '拒信', assessment: '笔试邀请', interview: '面试邀请', request_info: '补材料',
+          offer: 'Offer', suspicious: '可疑邮件', other: '其他'},
+    catShort: {received: '已收到', rejection: '拒信', assessment: '笔试', interview: '面试', request_info: '补材料', offer: 'Offer',
+               suspicious: '可疑', other: '其他'}, noRole: '岗位未写明',
+    evApplied: '你标记为已申请', evSet: s => `你改为“${s}”`, viaEmail: '邮件',
+    gmailUndoFailed: '状态已撤回，但 Gmail 里的标签没能撤回（授权可能过期），请在 Gmail 里手动去掉。',
+    failed: m => '操作失败：' + m,
   },
   en: {
-    docTitle: 'Job Agent', brand1: 'Job ', brand2: 'Agent', navAria: 'Pages', navToday: 'Today', navJobs: 'Jobs',
-    loading: 'Loading…', collecting: t => `Collecting jobs (started ${t})`, updated: (d, t) => `Jobs updated ${d} ${t}`,
+    docTitle: 'Job Agent', brand1: 'Job ', brand2: 'Agent', navAria: 'Pages', navToday: 'Today', navJobs: 'Jobs', navApps: 'Applications',
+    loading: 'Loading…', collecting: t => `Collecting jobs (started ${t})`, updated: (d, t) => `Jobs ${d} ${t}`,
+    mailChecked: (d, t) => ` · mail ${d} ${t}`,
     lastFailed: ' (last run failed)', neverCollected: 'No jobs collected yet', offline: m => 'Cannot reach the agent: ' + m,
-    dryOn: 'Dry run: nothing is submitted', dryOff: 'Dry run is off',
+    dryOn: 'Dry run: no submissions', dryOff: 'Dry run is off',
     todayTitle: (y, m, d, wd) => new Date(y, m - 1, d).toLocaleDateString('en-US', EN_DATE),
-    newCount: n => `${n} new job${n === 1 ? '' : 's'} today`, noNew: 'No new jobs today yet',
-    todoTitle: 'Needs you', todoEmpty: 'Nothing needs you right now. Once auto-apply is live, applications waiting for your review show up here.',
+    newCount: n => `${n} new job${n === 1 ? '' : 's'} today`, noNew: 'No new jobs today yet', todoCount: n => `${n} thing${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} you. `, sep: ', ', listSep: ', ',
+    authExpired: 'Gmail authorization expired', authMissing: 'Gmail is not connected yet',
+    authExpiredText: t => `Mail has not been read since ${t}. Authorize again and it continues where it stopped; nothing is missed.`,
+    authMissingText: 'Connect it so the agent can read hiring emails and update your applications.', authRun: 'Run in a terminal:',
+    todoTitle: 'Needs you', todoEmpty: 'Nothing needs you right now.',
+    kind: {assessment: 'Assessment', interview: 'Interview', request_info: 'Request', offer: 'Offer', suspicious: 'Suspicious', pending: 'To sort'},
+    openGmail: 'Open in Gmail', goSort: 'Sort them',
+    pendingRow: n => `${n} job email${n === 1 ? '' : 's'} could not be matched to your applications`, due: d => `due ${d}`, receivedOn: d => `received ${d}`,
+    suspiciousNote: 'Labelled "Suspicious" and left in the inbox',
     newTitle: 'New today', seeAll: 'See all jobs',
     baselineToday: "Today's first collection is the baseline; jobs that appear after it show up here.", noNewYet: 'No new jobs have appeared today yet.',
     applied: 'Applied', waiting: 'Waiting', interview: 'Interviewing', rejected: 'Rejected',
@@ -60,7 +104,8 @@ const STR = {
     noMatch: 'No jobs match.', more: n => `Show more (${n} left)`,
     sponsor: {offers: 'Sponsors', citizenship_required: 'Citizens only', explicitly_no: 'No sponsorship', unknown: 'Unknown',
               h1b_similar: 'Has record', h1b_other_roles: 'Other roles only', h1b_none: 'No record'},
-    detailAria: 'Job details', close: 'Close', openPage: 'Open job page',
+    detailAria: 'Job details', appAria: 'Application details', close: 'Close', openPage: 'Open job page', openEmail: 'Open the email',
+    markApplied: 'I applied', inApps: 'In Applications',
     meta: (loc, type, posted, score) => `${loc} · ${type} · posted ${posted.toLowerCase()} · score ${score}`,
     whyGood: 'Why it fits', watchOut: 'Watch out', sponsorship: 'Sponsorship', pay: 'Pay', resume: 'Suggested resume',
     h1bNone: 'H-1B records not looked up yet.',
@@ -73,14 +118,36 @@ const STR = {
     unit: {hour: 'hour', week: 'week', month: 'month', year: 'year'},
     resumeLine: (label, n, total, skills) => `${label} resume. The JD mentions ${n}/${total} core skills${n ? ': ' + skills.join(', ') : ''}.`,
     jdMore: 'Show full JD', jdLess: 'Collapse JD', noJd: 'No JD text was captured; open the job page to read it.',
+    appsSub: n => n ? `${n} in progress. Open a card for its emails and status; a status set by email can be undone` : 'No applications yet. Click "I applied" on a job, or they appear when an "application received" email arrives.',
+    pendingTitle: 'To sort', pendingHint: 'Emails that match no application, or more than one',
+    col: {todo: 'To apply', submitted: 'Applied', assessment: 'Assessment', interview: 'Interview', offer: 'Offer'},
+    colTodoEmpty: 'Once auto-apply is live (phase 4), prepared applications waiting for your review appear here', none: 'None',
+    byEmail: 'Email', byYou: 'Marked by you', noReply: n => `${n} days, no reply`, appliedOn: d => `applied ${d}`,
+    status: {preparing: 'Preparing', needs_answer: 'Needs an answer', needs_takeover: 'Needs you', ready: 'Ready to review', submitted: 'Applied',
+             assessment: 'Assessment', interview: 'Interview', offer: 'Offer', rejected: 'Rejected', dismissed: 'Withdrawn'},
+    closedSum: (n, r, d) => `Closed: ${n} (rejected ${r}, withdrawn ${d})`,
+    closedRejected: (d, mail) => `rejected ${d}` + (mail ? ' (email)' : ''), closedDismissed: 'withdrawn by you',
+    undoJudgement: 'Undo', restore: 'Restore',
+    assignTo: 'Which application', newApp: 'New application', confirm: 'Confirm', notJob: 'Not a job email',
+    companyPh: 'Company', rolePh: 'Role (optional)', noCompany: 'Company not recognised', from: s => `from ${s}`,
+    statusLabel: 'Status', statusByEmail: (d, s) => `Set to "${s}" by an email on ${d}. If that is wrong, undo it or pick the right status here.`,
+    events: 'History', noEvents: 'No emails yet.', undoChange: 'Undo this change',
+    labelled: (ls, arch) => `Gmail label "${ls.join('", "')}"` + (arch ? ', archived' : ''),
+    cat: {received: 'Application received', rejection: 'Rejection', assessment: 'Assessment', interview: 'Interview invitation',
+          request_info: 'Request for information', offer: 'Offer', suspicious: 'Suspicious', other: 'Other'},
+    catShort: {received: 'Received', rejection: 'Rejection', assessment: 'Assessment', interview: 'Interview', request_info: 'Request',
+               offer: 'Offer', suspicious: 'Suspicious', other: 'Other'}, noRole: 'Role not named',
+    evApplied: 'You marked it as applied', evSet: s => `You set it to "${s}"`, viaEmail: 'email',
+    gmailUndoFailed: 'The status is undone, but the Gmail label could not be removed (authorization may have expired). Please remove it in Gmail.',
+    failed: m => 'Failed: ' + m,
   },
 };
 let lang = localStorage.getItem('lang') === 'en' ? 'en' : 'zh';
 const S = () => STR[lang];
-const tr = r => (r && typeof r === 'object' ? (r[lang] ?? r.zh) : r);   // a {zh, en} reason, or an old plain string
+const tr = r => (r && typeof r === 'object' ? (r[lang] ?? r.zh) : r);   // a {zh, en} text, or an old plain string
 
 let status = {directions: [], preferred_cities: []};
-let todayData = null;
+let todayData = null, mailTodo = null, appsData = null, pendingData = null;
 let allJobs = [];
 let lastError = null;
 let shown = PAGE;
@@ -90,9 +157,18 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const label = short => (status.directions.find(d => d.short === short) || {label: short}).label;
 async function api(path) { const r = await fetch(path); if (!r.ok) throw new Error(path + ' ' + r.status); return r.json(); }
+async function post(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || r.status);
+  return d;
+}
+const md = iso => (iso ? iso.slice(5, 10).replace('-', '/') : '');
+const gmailBtn = url => `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${esc(S().openGmail)}</a>`;
+const gmailLink = url => `<a class="link small" href="${esc(url)}" target="_blank" rel="noopener">${esc(S().openGmail)}</a>`;
 
 function daysAgo(iso) {
-  const d = Math.floor((Date.now() - new Date(iso + 'T12:00:00')) / 864e5);
+  const d = Math.floor((Date.now() - new Date(iso.slice(0, 10) + 'T12:00:00')) / 864e5);
   return d <= 0 ? S().today : d === 1 ? S().yesterday : S().daysAgo(d);
 }
 function shortLoc(loc) {
@@ -110,6 +186,7 @@ function jobRow(j, withButton) {
     + `<span class="tag ${TAG[j.direction] || ''}">${esc(label(j.direction))}</span><span class="small">${esc(shortLoc(j.location))}</span>`
     + `<span class="score">${Math.round(j.score)}</span>${sponsorCell(j)}${last}</div>`;
 }
+function flash(msg) { alert(msg); }
 
 // ---------------------------------------------------------------- language
 function applyStatic() {
@@ -134,31 +211,60 @@ function go(id) {
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => go(b.dataset.page)));
-document.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => go(b.dataset.goto)));
+document.addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) go(g.dataset.goto); });
 
 // ---------------------------------------------------------------- header
 function renderStatus() {
   if (lastError) { $('status').textContent = S().offline(lastError); return; }
-  const lc = status.last_collect;
-  $('status').textContent = status.collect_running_since ? S().collecting(status.collect_running_since.slice(11, 16))
-    : lc ? S().updated(lc.finished_at.slice(5, 10).replace('-', '/'), lc.finished_at.slice(11, 16)) + (lc.ok ? '' : S().lastFailed)
-    : status.dry_run === undefined ? S().loading : S().neverCollected;
+  const lc = status.last_collect, mc = mailTodo && mailTodo.last_check;
+  $('status').textContent = (status.collect_running_since ? S().collecting(status.collect_running_since.slice(11, 16))
+    : lc ? S().updated(md(lc.finished_at), lc.finished_at.slice(11, 16)) + (lc.ok ? '' : S().lastFailed)
+    : status.dry_run === undefined ? S().loading : S().neverCollected)
+    + (mc ? S().mailChecked(md(mc.finished_at), mc.finished_at.slice(11, 16)) + (mc.ok ? '' : S().lastFailed) : '');
   const dry = $('dry');
   dry.textContent = status.dry_run === undefined ? '' : status.dry_run ? S().dryOn : S().dryOff;
   dry.classList.toggle('dry', status.dry_run === false);
 }
 
 // ---------------------------------------------------------------- today
+function todoRows() {
+  if (!mailTodo) return [];
+  const s = S(), rows = [];
+  for (const it of mailTodo.items) {
+    const tag = `<span class="tag ${KIND_TAG[it.kind]}">${esc(s.kind[it.kind])}</span>`;
+    if (it.kind === 'suspicious') {
+      rows.push(`<div class="row">${tag}<div>“${esc(it.subject)}”<div class="small">${esc(tr(it.summary))} ${esc(s.suspiciousNote)}</div></div>${gmailBtn(it.gmail)}</div>`);
+      continue;
+    }
+    const when = s.receivedOn(md(it.at)) + (it.deadline ? s.sep : '');
+    rows.push(`<div class="row">${tag}<div><span class="co">${esc(it.company || '')}</span> ${esc(it.title || '')}`
+      + `<div class="small">${esc(tr(it.summary))} ${esc(when)}${it.deadline ? `<b>${esc(s.due(md(it.deadline)))}</b>` : ''}</div></div>${gmailBtn(it.gmail)}</div>`);
+  }
+  const p = mailTodo.pending;
+  if (p.count) rows.push(`<div class="row"><span class="tag ${KIND_TAG.pending}">${esc(s.kind.pending)}</span><div>${esc(s.pendingRow(p.count))}`
+    + `<div class="small">${esc(p.companies.filter(Boolean).join(s.listSep))}</div></div><button class="btn primary" data-goto="apps">${esc(s.goSort)}</button></div>`);
+  return rows;
+}
 function renderToday() {
   const t = todayData;
   if (!t) return;
+  const s = S();
   const [y, m, d] = t.date.split('-').map(Number);
-  $('todayTitle').textContent = S().todayTitle(y, m, d, t.weekday);
-  $('todaySub').textContent = t.new_count ? S().newCount(t.new_count) : S().noNew;
+  $('todayTitle').textContent = s.todayTitle(y, m, d, t.weekday);
+  const rows = todoRows();
+  $('todaySub').textContent = (rows.length ? s.todoCount(rows.length) : '') + (t.new_count ? s.newCount(t.new_count) : s.noNew);
+  $('todoList').innerHTML = rows.length ? rows.join('') : `<div class="empty-row">${esc(s.todoEmpty)}</div>`;
+  const auth = mailTodo && mailTodo.gmail_auth;
+  const bad = auth && auth.state !== 'ok';
+  $('authBanner').hidden = !bad;
+  if (bad) {
+    $('authTitle').textContent = auth.state === 'expired' ? s.authExpired : s.authMissing;
+    $('authText').textContent = auth.state === 'expired' ? s.authExpiredText(md(auth.at) + ' ' + auth.at.slice(11, 16)) : s.authMissingText;
+  }
   $('newList').innerHTML = t.new_top.length ? t.new_top.map(j => jobRow(j, true)).join('')
-    : `<div class="empty-row">${esc(t.baseline_today ? S().baselineToday : S().noNewYet)}</div>`;
-  const s = t.stats;
-  $('stats').innerHTML = [[s.applied, S().applied], [s.waiting, S().waiting], [s.interview, S().interview], [s.rejected, S().rejected]]
+    : `<div class="empty-row">${esc(t.baseline_today ? s.baselineToday : s.noNewYet)}</div>`;
+  const st = t.stats;
+  $('stats').innerHTML = [[st.applied, s.applied], [st.waiting, s.waiting], [st.interview, s.interview], [st.rejected, s.rejected]]
     .map(([n, l]) => `<div class="tile"><b>${n}</b><span>${esc(l)}</span></div>`).join('');
 }
 
@@ -191,7 +297,7 @@ $('locSel').addEventListener('change', e => { filt.loc = e.target.value; shown =
 $('q').addEventListener('input', e => { filt.q = e.target.value; shown = PAGE; render(); });
 $('moreBtn').addEventListener('click', () => { shown += PAGE; render(); });
 
-// ---------------------------------------------------------------- detail panel
+// ---------------------------------------------------------------- job detail panel
 const wrap = $('drawerWrap');
 let openJobData = null;
 function sponsorText(j) {
@@ -227,6 +333,9 @@ function renderDetail() {
   const more = $('jdMore');
   if (more) more.addEventListener('click', () => { const full = $('jd').classList.toggle('full'); more.textContent = full ? S().jdLess : S().jdMore; });
   $('dLink').href = j.url;
+  const btn = $('dApplied');
+  btn.disabled = !!j.application;
+  btn.textContent = j.application ? s.inApps : s.markApplied;
 }
 async function openJob(id) {
   openJobData = await api('/api/jobs/' + encodeURIComponent(id));
@@ -234,12 +343,155 @@ async function openJob(id) {
   $('dBody').scrollTop = 0;
   wrap.classList.add('open');
 }
+$('dApplied').addEventListener('click', async () => {
+  if (!openJobData || openJobData.application) return;
+  try {
+    await post(`/api/jobs/${encodeURIComponent(openJobData.id)}/applied`);
+    openJobData.application = {status: 'submitted'};
+    renderDetail();
+    refresh();
+  } catch (err) { flash(S().failed(err.message)); }
+});
+
+// ---------------------------------------------------------------- 我的申请
+function cardHtml(a) {
+  const s = S();
+  const lines = [];
+  if (a.status === 'submitted') {
+    lines.push((a.by_email ? `<span class="tag t-blue sm">${esc(s.byEmail)}</span>` : esc(s.byYou) + ' · ') + esc(s.appliedOn(md(a.submitted_at))));
+    const days = Math.floor((Date.now() - new Date(a.last_event_at || a.submitted_at)) / 864e5);
+    if (days >= 14) lines.push(`<span class="when">${esc(s.noReply(days))}</span>`);
+  } else {
+    lines.push((a.by_email ? `<span class="tag t-blue sm">${esc(s.byEmail)}</span>` : '') + esc(tr(a.summary) || s.status[a.status]));
+    if (a.deadline) lines.push(`<span class="when"><b>${esc(s.due(md(a.deadline)))}</b></span>`);
+  }
+  return `<div class="card${a.by_email ? ' mail' : ''}" data-app="${esc(a.id)}"><div class="co">${esc(a.company)}</div>`
+    + `<div class="t">${esc(a.title || s.noRole)}</div><div class="small">${lines.join('')}</div></div>`;
+}
+function pendingHtml(e) {
+  const s = S();
+  const opts = e.choices.map(c => `<option value="${esc(c.id)}">${esc(c.company)} ${esc(c.title || S().noRole)}</option>`).join('');
+  const first = e.same_company === 1 ? '' : `<option value="" selected>${esc(s.assignTo)}…</option>`;
+  const who = e.company ? `<span class="co">${esc(e.company)}</span>` : `<span class="small">${esc(s.noCompany)}</span>`;
+  return `<div class="row" data-mail="${esc(e.gmail_id)}"><span class="tag ${KIND_TAG[e.category] || 't-gray'}">${esc(s.catShort[e.category] || '?')}</span>`
+    + `<div>${who} · ${esc(md(e.at))}<div class="small">${esc(tr(e.summary) || e.subject)} ${esc(s.from(e.sender))}</div>${gmailLink(e.gmail)}</div>`
+    + `<div class="newfields"><select aria-label="${esc(s.assignTo)}">${first}${opts}<option value="new">${esc(s.newApp)}…</option></select>`
+    + `<input class="nf" hidden placeholder="${esc(s.companyPh)}" value="${esc(e.company || '')}"><input class="nf" hidden placeholder="${esc(s.rolePh)}" value="${esc(e.role || '')}"></div>`
+    + `<div class="acts"><button class="btn primary" data-act="assign">${esc(s.confirm)}</button><button class="btn" data-act="notjob">${esc(s.notJob)}</button></div></div>`;
+}
+function renderApps() {
+  if (!appsData) return;
+  const s = S();
+  const act = appsData.active;
+  $('appsSub').textContent = s.appsSub(act.length);
+  const pend = (pendingData && pendingData.emails) || [];
+  $('pendingBlock').hidden = !pend.length;
+  $('pendingCount').textContent = pend.length || '';
+  $('pendingList').innerHTML = pend.map(pendingHtml).join('');
+  $('board').innerHTML = COLUMNS.map(([key, sts]) => {
+    const cards = act.filter(a => sts.includes(a.status));
+    const empty = key === 'todo' ? s.colTodoEmpty : s.none;
+    return `<div class="col"><h3>${esc(s.col[key])} <span class="small">${cards.length}</span></h3>`
+      + (cards.length ? cards.map(cardHtml).join('') : `<div class="empty">${esc(empty)}</div>`) + '</div>';
+  }).join('');
+  const closed = appsData.closed;
+  $('closedBox').hidden = !closed.length;
+  const rej = closed.filter(a => a.status === 'rejected').length;
+  $('closedSum').textContent = s.closedSum(closed.length, rej, closed.length - rej);
+  $('closedList').innerHTML = closed.map(a => {
+    const what = a.status === 'rejected' ? s.closedRejected(md(a.last_event_at), a.by_email) : s.closedDismissed;
+    const btn = a.undo ? `<button class="link" data-undo="${esc(a.id)}">${esc(s.undoJudgement)}</button>`
+      : a.status === 'dismissed' ? `<button class="link" data-restore="${esc(a.id)}">${esc(s.restore)}</button>` : '<span></span>';
+    return `<div class="row"><span><span class="co">${esc(a.company)}</span> ${esc(a.title || s.noRole)}</span><span class="small">${esc(what)}</span>`
+      + `${a.gmail ? gmailLink(a.gmail) : '<span></span>'}${btn}</div>`;
+  }).join('');
+}
+$('pendingList').addEventListener('change', e => {
+  if (e.target.tagName !== 'SELECT') return;
+  e.target.closest('.row').querySelectorAll('.nf').forEach(i => { i.hidden = e.target.value !== 'new'; });
+});
+$('pendingList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const row = b.closest('[data-mail]'), id = encodeURIComponent(row.dataset.mail);
+  try {
+    if (b.dataset.act === 'notjob') await post(`/api/emails/${id}/not-job`);
+    else {
+      const v = row.querySelector('select').value;
+      if (!v) return;
+      const [company, role] = [...row.querySelectorAll('.nf')].map(i => i.value);
+      await post(`/api/emails/${id}/assign`, v === 'new' ? {company, role} : {application_id: v});
+    }
+    refresh();
+  } catch (err) { flash(S().failed(err.message)); }
+});
+async function undoApp(id) {
+  const r = await post(`/api/apps/${encodeURIComponent(id)}/undo`);
+  if (r.gmail_error) flash(S().gmailUndoFailed);
+}
+document.addEventListener('click', async e => {
+  const u = e.target.closest('[data-undo]'), rs = e.target.closest('[data-restore]');
+  try {
+    if (u) {
+      await undoApp(u.dataset.undo);
+      await refresh();
+      if (awrap.classList.contains('open') && openApp) await openAppPanel(openApp.id);
+    }
+    if (rs) { await post(`/api/apps/${encodeURIComponent(rs.dataset.restore)}/status`, {status: 'submitted'}); refresh(); }
+  } catch (err) { flash(S().failed(err.message)); }
+});
+
+// ---------------------------------------------------------------- application detail panel
+const awrap = $('appWrap');
+let openApp = null;
+function renderAppDetail() {
+  const a = openApp;
+  if (!a) return;
+  const s = S();
+  $('aCo').textContent = a.company;
+  $('aTitle').textContent = a.title || s.noRole;
+  $('aMeta').textContent = [shortLoc(a.location), a.job_type === 'intern' ? s.intern : a.job_type ? s.fullTime : '', s.appliedOn(md(a.submitted_at))]
+    .filter(Boolean).join(' · ');
+  const userSts = ['submitted', 'assessment', 'interview', 'offer', 'rejected', 'dismissed'];
+  const opts = (userSts.includes(a.status) ? '' : `<option value="" selected disabled>${esc(s.status[a.status] || a.status)}</option>`)
+    + userSts.map(v => `<option value="${v}"${v === a.status ? ' selected' : ''}>${esc(s.status[v])}</option>`).join('');
+  let h = `<h4>${esc(s.statusLabel)}</h4><select id="aStatus">${opts}</select>`;
+  if (a.can_undo) h += `<p class="small" style="margin:6px 0 0">${esc(s.statusByEmail(md(a.last_event_at), s.status[a.status]))}</p>`;
+  h += `<h4>${esc(s.events)}</h4>`;
+  if (!a.events.length) h += `<p class="small" style="margin:0">${esc(s.noEvents)}</p>`;
+  else h += '<ul class="timeline">' + a.events.map(ev => {
+    if (ev.kind === 'user') return `<li><b>${esc(md(ev.at))} ${esc(ev.action === 'applied' ? s.evApplied : s.evSet(s.status[ev.to] || ev.to))}</b></li>`;
+    const meta = [s.viaEmail, ev.labels.length ? s.labelled(ev.labels, ev.archived) : ''].filter(Boolean).join(s.sep);
+    return `<li class="mail"><b>${esc(md(ev.at))} ${esc(s.cat[ev.category] || '')}</b> <span class="small">· ${esc(meta)}</span>`
+      + `<div class="small">${esc(tr(ev.summary))}${ev.deadline ? ' ' + esc(s.due(md(ev.deadline))) : ''}</div>`
+      + `<div class="acts">${gmailLink(ev.gmail)}${ev.undo ? `<button class="link small" data-undo="${esc(a.id)}">${esc(s.undoChange)}</button>` : ''}</div></li>`;
+  }).join('') + '</ul>';
+  $('aBody').innerHTML = h;
+  $('aStatus').addEventListener('change', async e => {
+    try { await post(`/api/apps/${encodeURIComponent(a.id)}/status`, {status: e.target.value}); await openAppPanel(a.id); refresh(); }
+    catch (err) { flash(S().failed(err.message)); }
+  });
+  const link = $('aLink');
+  link.hidden = !a.url;
+  link.href = a.url || '#';
+  link.textContent = a.manual ? s.openEmail : s.openPage;
+}
+async function openAppPanel(id) {
+  openApp = await api('/api/apps/' + encodeURIComponent(id));
+  renderAppDetail();
+  awrap.classList.add('open');
+}
+
+// ---------------------------------------------------------------- panels
 document.addEventListener('click', e => {
   const row = e.target.closest('.row.click[data-id]');
   if (row) openJob(row.dataset.id);
+  const card = e.target.closest('.card[data-app]');
+  if (card) openAppPanel(card.dataset.app);
 });
-document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', () => wrap.classList.remove('open')));
-document.addEventListener('keydown', e => { if (e.key === 'Escape') wrap.classList.remove('open'); });
+const closeAll = () => document.querySelectorAll('.dw').forEach(w => w.classList.remove('open'));
+document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', closeAll));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
 
 // ---------------------------------------------------------------- load + refresh every 2 minutes
 function renderAll() {
@@ -247,12 +499,15 @@ function renderAll() {
   renderToday();
   buildFilters();
   render();
+  renderApps();
   if (wrap.classList.contains('open')) renderDetail();
+  if (awrap.classList.contains('open')) renderAppDetail();
 }
 async function refresh() {
   try {
     status = await api('/api/status');
-    [todayData, allJobs] = await Promise.all([api('/api/today'), api('/api/jobs').then(r => r.jobs)]);
+    [todayData, allJobs, mailTodo, appsData, pendingData] = await Promise.all([
+      api('/api/today'), api('/api/jobs').then(r => r.jobs), api('/api/mail-todo'), api('/api/apps'), api('/api/pending')]);
     allJobs.sort((a, b) => b.score - a.score || (b.new - a.new));     // new jobs first among equal scores
     lastError = null;
   } catch (err) {

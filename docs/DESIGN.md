@@ -65,6 +65,8 @@
 | D42 | 用户自己投的申请也进“我的申请”，两种方式：收到“已收到你的申请”这类确认邮件时自动建一条“已申请”记录（能对上岗位库就关联，对不上就建一条手动岗位）；岗位详情里有“我已申请”按钮，给没收到确认邮件的情况用。之后的拒信、笔试、面试邮件更新这条记录 | 2026-11-08 用户确认。自动申请到阶段 4–5 才有，在那之前邮件需要有记录可以对号入座 |
 | D43 | 邮件不回看：正式运行从用户授权 Gmail 的那一刻开始，只处理之后收到的邮件。阶段 2 验收时另做一次“试分类”：最近 30 天的邮件只分类、在页面上给用户看，不打标签、不归档、不建记录、不改任何东西 | 2026-11-08 用户确认。用户还没开始申请，没有需要补的旧申请；试分类用来检查职位提醒、广告等会不会被误判 |
 | D44 | Gmail 授权先用 Google Auth Platform 的 Testing 状态（用户本人是唯一测试用户），不发布正式版。Testing 状态下授权每 7 天失效：agent 发现失效时在 dashboard 顶部提示“Gmail 授权已过期”，用户运行一条命令在浏览器里重新同意；失效期间的邮件不丢，恢复后从上次读到的位置接着读 | 2026-11-08 用户确认。发布正式版要求应用主页和隐私政策链接放在自己拥有的域名下，个人项目不值得；迁移到 Windows 长期运行时如嫌每周重新授权麻烦再议 |
+| D45 | Gmail 归类：每类求职邮件打一个 `job-agent/` 下的标签（已投递、拒信、笔试、面试、补材料、Offer、可疑），只有拒信归档（移出收件箱，不删除）。**学校发来的邮件（发件人 uchicago.edu 及其子域名）永远不改动**，无论分成哪一类；公司发到用户 UChicago 地址再转发来的邮件照常处理。只有把握大的结果才改 Gmail：置信度 ≥ 0.7 打标签，拒信 ≥ 0.85 才归档，更低的只在 dashboard 上显示。“其他”和 LinkedIn 邮件不改。不删除、不移到垃圾箱、不标已读。每个改动写 `action_log`，可撤回；dashboard 上每封邮件都有“在 Gmail 里打开”链接 | 2026-11-09 用户确认。中途曾决定 Gmail 完全不动（只读），用户考虑后改回整理邮箱，只排除学校邮件；那一版第④步已用 git 撤销（c072776）后重做 |
+| D46 | “我的申请”和邮件事项的界面：今天页“需要你处理”列出近 7 天（或还没到截止日）的笔试、面试、补材料、Offer 邮件和近 7 天的可疑邮件，每条一个“在 Gmail 里打开”按钮，另有一条“N 封邮件待确认 → 去归类”；Gmail 授权过期或没连接时顶部提示。我的申请页：最上面“待确认”（选归到哪份申请或新建，或标为不是求职邮件），下面五列看板（待申请、已申请、笔试、面试、Offer），被拒和放弃收进底部折叠区。状态在申请详情里用下拉框改（不做拖动，避免误操作）；邮件改的状态可“撤回这次改动”，同时撤掉那封邮件的 Gmail 标签和归档，邮件回到待确认。岗位详情底部加“我已申请” | 2026-11-09 用户确认效果图 |
 | D24 | D8 只适用于全职岗位；实习即使写明不提供担保也保留 | 2026-11-07 确认。F-1 实习可以用 CPT |
 | D25 | 岗位 id = 规范化链接（去掉跟踪参数等）的 md5，不含来源；再按“公司 + 职位 + 类型”合并跨来源重复 | 2026-11-07 确认。避免同一岗位从不同来源抓到时被当成两个、被准备两次 |
 | D26 | “今天新出现”按 `first_seen` 的日期（`schedule.yaml` 的时区）计算；第一次采集只作为基准，不算新岗位；每个岗位最多自动准备一次 | 2026-11-07 确认 |
@@ -200,7 +202,7 @@ tasks:
 
 **documents**：`id`、`application_id`、`kind`（cover_letter / resume / screenshot / confirmation）、`path`、`version`、`created_at`。
 
-**emails**：`gmail_id`、`thread_id`、`received_at`、`sender`、`subject`、`category`（received / rejection / assessment / interview / request_info / offer / suspicious / other / linkedin_accept / linkedin_export_ready；offer 对应第 6 节“邮件识别”的 offer 状态，LinkedIn 两类按固定格式用规则识别、不发给模型）、`company`、`role`、`application_id`、`confidence`、`user_override`。
+**emails**：`gmail_id`、`thread_id`、`received_at`、`sender`、`subject`、`category`（received / rejection / assessment / interview / request_info / offer / suspicious / other / linkedin_accept / linkedin_export_ready；offer 对应第 6 节“邮件识别”的 offer 状态，LinkedIn 两类按固定格式用规则识别、不发给模型）、`company`、`role`、`application_id`、`confidence`、`user_override`、`processed_at`、`summary`（JSON {zh, en}，一句话说明）、`deadline`（邮件里写的截止日期）、`classified_by`（rule / model / user）。后三列 2026-11-09 经用户同意新增，`db/database.py` 的 `ADDED_COLUMNS` 给已有数据库补列。
 
 **contacts**：`linkedin_url`（唯一）、`first_name`、`last_name`、`company`、`position`、`connected_on`、`group`（classmate / uiuc_alumni / uchicago_staff / industry …）、`prev_company`、`imported_at`。
 **outreach**：`id`、`linkedin_url`、`name`、`company`、`title`、`reason`、`status`（want / invited / connected / talked / referred）、`note_draft`、`followup_draft`、`updated_at`。
@@ -272,10 +274,10 @@ ATS 适配器：`greenhouse`、`lever`、`ashby`（阶段 4），`workday`（阶
 
 ### 7.3 邮件
 
-- Gmail API，权限 `gmail.readonly` + `gmail.modify`。
+- Gmail API，权限 `gmail.readonly` + `gmail.modify`（只用来打标签和归档，D45）。
 - 先用 Gmail 搜索规则粗筛（招聘系统发件域、关键词），只把候选邮件交给模型，减少发给模型的内容。
 - 模型分类并抽取公司、岗位；在已申请的记录里模糊匹配，匹配不上进“待确认”让用户手动归类。
-- 动作：更新申请状态；拒信打标签并归档（不删除）；笔试、面试、补材料邀请通知用户；识别 LinkedIn“邀请已接受”邮件并更新 outreach；识别 LinkedIn“数据导出已准备好”邮件并提醒用户下载；可疑邮件（要求付费、索要银行信息等）单独标记提醒。
+- 动作：更新申请状态；按类别打 `job-agent/…` 标签，拒信归档（不删除），学校发来的邮件永远不动（D45）；dashboard 上每封邮件都带“在 Gmail 里打开”链接；笔试、面试、补材料邀请通知用户；识别 LinkedIn“邀请已接受”邮件并更新 outreach；识别 LinkedIn“数据导出已准备好”邮件并提醒用户下载；可疑邮件（要求付费、索要银行信息等）单独标记提醒。
 - 回复招聘方最多生成草稿，不发送。
 
 ### 7.4 人脉
@@ -302,7 +304,7 @@ ATS 适配器：`greenhouse`、`lever`、`ashby`（阶段 4），`workday`（阶
 
 本地 FastAPI 服务，静态前端，页面每 1–2 分钟拉一次新数据。布局已确认，见 `docs/ui/dashboard-carbon.html`：
 
-- **今天**（首页）：需要你处理（待确认的申请汇总成一条、需要接手、笔试/面试邀请、需要跟进）；今天新出现的高分岗位；一行数字概况。
+- **今天**（首页）：需要你处理（待确认的申请汇总成一条、需要接手、笔试/面试邀请、需要跟进）；今天新出现的高分岗位；一行数字概况。（阶段 2 已做邮件部分，见 D46）
 - **岗位**：方向 / 类型 / 地点三个筛选 + 搜索；每行固定 7 项信息。点开是右侧详情面板：为什么推荐、担保情况、薪资、推荐简历、人脉、JD；底部“自动申请”（第一）、“手动申请”（第二）、“不感兴趣”。
 - **自动申请视图**（详情面板内）：五步进度，新问题可直接回答。
 - **手动申请视图**：申请页链接、推荐简历下载、cover letter 生成、常用答案一键复制、“我已提交”。

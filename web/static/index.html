@@ -13,6 +13,7 @@
   <nav data-i18n-aria="navAria" aria-label="页面">
     <button data-page="today" aria-current="page" data-i18n="navToday">今天</button>
     <button data-page="jobs" data-i18n="navJobs">岗位</button>
+    <button data-page="apps" data-i18n="navApps">我的申请</button>
   </nav>
   <span class="sample" id="dry"></span><span class="meta"><span class="dot"></span><span id="status">读取中…</span></span>
   <div class="lang" role="group" aria-label="语言 / Language"><button data-lang="zh" lang="zh-CN">中文</button><button data-lang="en" lang="en">EN</button></div>
@@ -23,9 +24,14 @@
   <h2 id="todayTitle"></h2>
   <p class="sub" id="todaySub"></p>
 
+  <div class="banner" id="authBanner" hidden>
+    <div><b id="authTitle"></b><div class="small" id="authText"></div></div>
+    <span class="small"><span data-i18n="authRun">在终端运行</span> <code>uv run python -m agent gmail-auth</code></span>
+  </div>
+
   <div class="block">
     <div class="block-head"><h3 data-i18n="todoTitle">需要你处理</h3></div>
-    <div class="list todo"><div class="empty-row" data-i18n="todoEmpty">现在没有需要你处理的事。自动申请上线后，等你检查的申请会出现在这里。</div></div>
+    <div class="list todo" id="todoList"></div>
   </div>
 
   <div class="block">
@@ -48,9 +54,20 @@
   <div class="list jobs" id="jobList"></div>
   <div class="more"><button class="btn" id="moreBtn" hidden>显示更多</button></div>
 </section>
+
+<section class="page" id="apps">
+  <h2 data-i18n="navApps">我的申请</h2>
+  <p class="sub" id="appsSub"></p>
+  <div class="block" id="pendingBlock" hidden>
+    <div class="block-head"><h3><span data-i18n="pendingTitle">待确认</span> <span class="small" id="pendingCount"></span></h3><span class="small" data-i18n="pendingHint">邮件对不上申请记录，或者分不清是哪一条</span></div>
+    <div class="list pending" id="pendingList"></div>
+  </div>
+  <div class="board" id="board"></div>
+  <details class="closed" id="closedBox" hidden><summary id="closedSum"></summary><div class="list" id="closedList" style="margin-top:10px"></div></details>
+</section>
 </main>
 
-<div id="drawerWrap">
+<div id="drawerWrap" class="dw">
   <div class="scrim" data-close></div>
   <aside class="drawer" aria-label="岗位详情" data-i18n-aria="detailAria">
     <div class="d-head">
@@ -60,8 +77,23 @@
     <div class="dv on">
       <div class="d-body" id="dBody"></div>
       <div class="d-foot">
-        <a class="btn primary grow" id="dLink" target="_blank" rel="noopener" data-i18n="openPage">打开岗位页</a>
+        <a class="btn grow" id="dLink" target="_blank" rel="noopener" data-i18n="openPage">打开岗位页</a>
+        <button class="btn primary grow" id="dApplied" data-i18n="markApplied">我已申请</button>
       </div>
+    </div>
+  </aside>
+</div>
+
+<div id="appWrap" class="dw">
+  <div class="scrim" data-close></div>
+  <aside class="drawer" aria-label="申请详情" data-i18n-aria="appAria">
+    <div class="d-head">
+      <div><div class="co" id="aCo"></div><div id="aTitle"></div><div class="small" id="aMeta"></div></div>
+      <button class="x" data-close aria-label="关闭" data-i18n-aria="close">✕</button>
+    </div>
+    <div class="dv on">
+      <div class="d-body" id="aBody"></div>
+      <div class="d-foot"><a class="btn grow" id="aLink" target="_blank" rel="noopener"></a></div>
     </div>
   </aside>
 </div>

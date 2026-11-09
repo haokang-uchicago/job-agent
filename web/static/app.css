@@ -272,3 +272,25 @@ dialog .d-head h3{font-size:20px;font-weight:400}
 .lang button+button{border-left:0}
 .lang button:hover{background:var(--shell-hover);color:var(--shell-text-on)}
 .lang button[aria-pressed="true"]{background:var(--shell-sel);color:var(--shell-text-on);border-color:var(--shell-text)}
+
+/* ---------- 我的申请 and mail items (phase 2) ---------- */
+.banner{display:flex;align-items:center;gap:16px;padding:12px 16px;margin-bottom:24px;background:var(--layer);border-left:3px solid var(--err)}
+.banner[hidden]{display:none}
+.banner > div{flex:1}
+a.btn{text-decoration:none}
+.pending .row{grid-template-columns:96px 1fr 240px auto;min-height:72px}
+.pending select,.pending input{height:40px;width:100%}
+.pending .newfields{display:flex;flex-direction:column;gap:4px}
+.pending .acts{display:flex;gap:8px}
+.card{cursor:pointer}
+.card .when{display:block;margin-top:4px}
+.board .empty{line-height:18px}
+.closed .row{grid-template-columns:1fr auto auto auto}
+.timeline{list-style:none;padding:0!important;margin:0}
+.timeline li{border-left:2px solid var(--border);padding:0 0 16px 14px;position:relative;margin:0!important}
+.timeline li::before{content:"";position:absolute;left:-6px;top:4px;width:10px;height:10px;border-radius:50%;background:var(--border-strong)}
+.timeline li.mail::before{background:var(--interactive)}
+.timeline .acts{display:flex;gap:16px;margin-top:4px}
+.d-body select{height:40px;width:100%}
+.d-foot .btn:disabled{background:var(--layer-sel);color:var(--text-3)}
+.sample,.lang button{white-space:nowrap}

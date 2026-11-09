@@ -115,3 +115,27 @@ def test_unfinished_runs_are_marked_interrupted(db):
         rows = {r["id"]: r for r in c.execute("SELECT id, ok, finished_at, error FROM runs")}
     assert rows[old]["ok"] == 0 and "interrupted" in rows[old]["error"]
     assert rows[recent]["finished_at"] is None
+
+
+def test_email_runs_at_nine_and_three_and_catches_up(db):
+    tasks = {"collect": lambda: None, "email": lambda: None}
+    _run(db, "collect", at(8, 7), summary={"full": True})
+    _run(db, "email", at(8, 9), summary={"emails": 0})             # 09:00 ran, 15:00 was missed
+    agent = Agent(CFG, tasks=tasks, db_path=db, now=lambda: at(8, 16))
+    assert agent.setup() == ["email"]
+    assert {j.id for j in agent.scheduler.get_jobs()} == {"collect@07:00", "email@09:00", "email@15:00", "email@catch-up"}
+    nxt = dict(agent.next_runs())
+    assert nxt["email@09:00"] == at(9, 9) and nxt["email@15:00"] == at(9, 15)
+
+
+def test_email_slot_needs_a_successful_run(db):
+    _run(db, "email", at(8, 9, 1), ok=False, summary={})           # e.g. Gmail authorization expired
+    with closing(connect(db)) as c:
+        assert not slot_done(c, "email", at(8, 9))
+    _run(db, "email", at(8, 9, 30), summary={"emails": 2})
+    with closing(connect(db)) as c:
+        assert slot_done(c, "email", at(8, 9))
+
+
+def test_default_agent_has_both_tasks(db):
+    assert set(Agent(CFG, db_path=db).tasks) == {"collect", "email"}

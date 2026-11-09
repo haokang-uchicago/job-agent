@@ -1,8 +1,10 @@
 """Gmail access: OAuth (read + labels only) and a small REST client.
 
 CLAUDE.md hard rule 4: only `gmail.readonly` and `gmail.modify` are ever requested. Never
-`gmail.send`, never full `https://mail.google.com/` access. The client has no method to send,
-delete or trash mail, and nothing here opens links found in emails.
+`gmail.send`, never full `https://mail.google.com/` access. Besides reading, the client can only
+create labels and add / remove labels on a message (archive = remove INBOX). It has no method to
+send, delete, trash or mark read, and nothing here opens links found in emails. Which emails may
+be changed at all is decided in mail/organize.py (never mail from the school, D45).
 
 The OAuth app stays in Testing status (D44), so the refresh token dies after 7 days. When that
 happens `access_token()` raises GmailAuthError; the mail task records it in settings and the user
@@ -102,18 +104,22 @@ def record_auth_state(conn: sqlite3.Connection, state: str, now: datetime) -> No
 # ---------------------------------------------------------------- REST client
 
 class Gmail:
-    """Read messages and (step ④) change labels. Nothing else."""
+    """Read messages; create labels; add / remove labels on one message. Nothing else."""
 
     def __init__(self, token: Callable[[], str], http: httpx.Client | None = None):
         self._token = token
         self.http = http or httpx.Client(timeout=TIMEOUT)
 
-    def _get(self, path: str, params: dict | None = None) -> dict:
-        r = self.http.get(API + path, params=params, headers={"Authorization": f"Bearer {self._token()}"})
+    def _call(self, method: str, path: str, params: dict | None = None, body: dict | None = None) -> dict:
+        r = self.http.request(method, API + path, params=params, json=body,
+                              headers={"Authorization": f"Bearer {self._token()}"})
         if r.status_code == 401:
             raise GmailAuthError("Gmail rejected the access token")
         r.raise_for_status()
         return r.json()
+
+    def _get(self, path: str, params: dict | None = None) -> dict:
+        return self._call("GET", path, params)
 
     def list_ids(self, query: str, max_pages: int = 20) -> list[str]:
         """Message ids matching a Gmail search (newest first). Spam and trash are excluded by Gmail."""
@@ -131,3 +137,24 @@ class Gmail:
 
     def get(self, message_id: str) -> dict:
         return self._get(f"/messages/{message_id}", {"format": "full"})
+
+    def address(self) -> str:
+        """The account's email address (used only to build links that open the right Gmail account)."""
+        return self._get("/profile")["emailAddress"]
+
+    # ------------------------------------------------ labels (the only changes the agent makes)
+
+    def labels(self) -> dict[str, str]:
+        """{label name: label id} for the user's labels."""
+        return {x["name"]: x["id"] for x in self._get("/labels").get("labels", [])}
+
+    def create_label(self, name: str) -> str:
+        return self._call("POST", "/labels", body={"name": name, "labelListVisibility": "labelShow",
+                                                   "messageListVisibility": "show"})["id"]
+
+    def change_labels(self, message_id: str, add: list[str] = (), remove: list[str] = ()) -> None:
+        """Add / remove label ids on one message. Archive = remove "INBOX". Never "TRASH" or "UNREAD"."""
+        forbidden = {"TRASH", "SPAM", "UNREAD"} & (set(add) | set(remove))
+        if forbidden:
+            raise ValueError(f"the agent never changes these labels: {sorted(forbidden)}")
+        self._call("POST", f"/messages/{message_id}/modify", body={"addLabelIds": list(add), "removeLabelIds": list(remove)})
