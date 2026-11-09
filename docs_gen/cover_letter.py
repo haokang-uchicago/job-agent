@@ -1,0 +1,138 @@
+"""Write a cover letter for one job (DESIGN §7.5, D48, D51).
+
+posting + fact sheet + template -> model (task cover_letter, thinking on) -> fact check -> one
+rewrite with the problems listed if the check fails -> Word + PDF in the job's folder.
+
+Only the fact sheet's experience is sent to the model, never the phone number or email (the
+letter header is added locally). The template (profile/cover_letter_template.md, not in git)
+holds the user's own example letter. A draft that still has problems is kept and marked
+"look" so the user reviews it; nothing here uploads or submits anything.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, Field
+
+from agent.facts import Facts
+from agent.paths import PROFILE_DIR, ROOT
+from apply.folders import APPS_DIR, copy_resume, folder_for_job
+from docs_gen.factcheck import Check, check_letter
+from docs_gen.letter import Letter, page_count, preview_png, render_docx, render_pdf
+from llm.client import load_prompt
+
+TEMPLATE_PATH = PROFILE_DIR / "cover_letter_template.md"
+JD_LIMIT = 9000
+
+
+class DraftParagraph(BaseModel):
+    text: str
+    sources: list[str] = []
+
+
+class Draft(BaseModel):
+    re: str
+    recipient: list[str] = Field(min_length=1, max_length=3)
+    salutation: str
+    paragraphs: list[DraftParagraph] = Field(min_length=3, max_length=6)
+    company_specifics: list[str] = []
+
+
+@dataclass
+class Result:
+    folder: Path
+    pdf: Path
+    docx: Path
+    preview: Path
+    draft_json: Path
+    letter: Letter
+    check: Check
+    pages: int
+    version: int
+    attempts: int
+
+    @property
+    def review_level(self) -> str:                # D: generated text is always at least "look" in phase 4
+        return "ok" if self.check.ok and self.pages == 1 else "look"
+
+
+def facts_for_model(facts: Facts) -> str:
+    """Experience only: no phone, email or links. Each fact carries its full id ("acme.forecast")."""
+    d = facts.model_dump(include={"education", "experience", "projects", "leadership", "skills", "languages"})
+    for section in ("education", "experience", "projects", "leadership"):
+        for item in d[section]:
+            for f in item["facts"]:
+                f["id"] = f"{item['id']}.{f['id']}"
+    return yaml.safe_dump(d, allow_unicode=True, sort_keys=False)
+
+
+def job_for_model(job: sqlite3.Row) -> str:
+    jd = (job["jd_text"] or "(no job description captured)")[:JD_LIMIT]
+    return (f"Company: {job['company']}\nTitle: {job['title']}\nLocation: {job['location'] or 'not stated'}\n"
+            f"Type: {'internship' if job['job_type'] == 'intern' else 'full-time new grad'}\n\nJob description:\n{jd}")
+
+
+def letter_date(now: datetime) -> str:
+    return f"{now:%B} {now.day}, {now.year}"
+
+
+def _ask(llm, data: str, feedback: list[str] | None) -> Draft:
+    instructions = load_prompt("cover_letter")
+    if feedback:
+        instructions += ("\n\nYour previous draft for this job was rejected by the fact check for these reasons. "
+                         "Write it again and fix every one:\n- " + "\n- ".join(feedback))
+    return llm.ask("cover_letter", instructions, data, Draft, max_tokens=12000)
+
+
+def write_cover_letter(conn: sqlite3.Connection, llm, facts: Facts, job_id: str, now: datetime,
+                       resume: Path | None = None, template_path: Path = TEMPLATE_PATH, apps_root: Path = APPS_DIR) -> Result:
+    job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if job is None:
+        raise KeyError(f"no job {job_id}")
+    if not template_path.exists():
+        raise FileNotFoundError(f"missing {template_path}: the cover letter template (D48)")
+    date = letter_date(now)
+    data = (f"=== JOB ===\n{job_for_model(job)}\n\n=== FACTS ===\n{facts_for_model(facts)}\n"
+            f"=== TEMPLATE ===\n{template_path.read_text(encoding='utf-8')}\n\n=== LETTER_DATE ===\n{date}\n")
+    job_text = f"{job['title']} {job['company']} {job['jd_text'] or ''}"
+
+    draft, check, attempts = None, None, 0
+    for feedback in (None, "retry"):
+        attempts += 1
+        draft = _ask(llm, data, check.problems if feedback else None)
+        check = check_letter([p.text for p in draft.paragraphs], [p.sources for p in draft.paragraphs], facts, job_text)
+        if check.ok:
+            break
+
+    letter = Letter(company=job["company"], re=draft.re, date=date, recipient=draft.recipient,
+                    salutation=draft.salutation, paragraphs=[p.text for p in draft.paragraphs])
+    folder = folder_for_job(conn, job_id, now, apps_root)
+    drafts = folder / "drafts"
+    drafts.mkdir(exist_ok=True)
+    version = 1 + len(list(drafts.glob("cover_letter_v*.json")))
+    draft_json = drafts / f"cover_letter_v{version}.json"
+    draft_json.write_text(json.dumps({"created": now.isoformat(timespec="seconds"), "job_id": job_id,
+                                      "check": check.problems, "attempts": attempts, **draft.model_dump()},
+                                     ensure_ascii=False, indent=1), encoding="utf-8")
+    pdf = render_pdf(letter, facts.identity, folder / "cover_letter.pdf")
+    docx = render_docx(letter, facts.identity, folder / "cover_letter.docx")
+    preview = preview_png(pdf, drafts / f"cover_letter_v{version}.png")
+    pages = page_count(pdf)
+    if pages != 1:
+        check.problems.append(f"{pages} pages: the letter must fit on one page")
+    if resume is not None and resume.exists():
+        copy_resume(folder, resume)
+
+    app = conn.execute("SELECT id FROM applications WHERE job_id = ?", (job_id,)).fetchone()
+    ts = now.isoformat(timespec="seconds")
+    for kind, path in (("cover_letter", pdf), ("cover_letter", docx)):
+        conn.execute("INSERT INTO documents (application_id, kind, path, version, created_at) VALUES (?, ?, ?, ?, ?)",
+                     (app["id"] if app else None, kind, str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path),
+                      version, ts))
+    conn.commit()
+    return Result(folder, pdf, docx, preview, draft_json, letter, check, pages, version, attempts)

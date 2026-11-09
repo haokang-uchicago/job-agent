@@ -2,6 +2,10 @@
 
 所属阶段：4、5、6。详细设计见 docs/DESIGN.md。
 
+## 现状
+
+- `folders.py`（阶段 3，D51）：每个岗位一个文件夹 `applications/日期_公司_岗位/`，里面的 `.job_id` 标明属于哪个岗位；`job.md`（链接、地点、薪资、JD 全文）、简历副本。D40 测试放 `applications/_tests/`。
+
 ## 职责
 
 - `prepare.py`：对一个新岗位依次选简历 → 写 cover letter → 打开申请页 → 读表单 → 匹配答案 → 填写并截图 → 分级 → `ready`。

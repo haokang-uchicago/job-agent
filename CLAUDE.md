@@ -29,7 +29,7 @@
 4. **不发邮件、不删邮件、不点邮件里的链接，不动学校邮件。** Gmail 授权只申请 `gmail.readonly` 和 `gmail.modify`（打标签、归档），绝不申请 `gmail.send`。发件人是 uchicago.edu（含子域名）的邮件永远不打标签、不归档（D45）。
 5. **不自动操作 LinkedIn 网站。** 联系人只来自用户手动导出的文件；邀请和消息由用户自己发送。
 6. **敏感问题不让模型推测。** 担保、工作授权、薪资、背景调查、EEO 等只能用知识库里用户确认过的答案，没有就停下来问。
-7. **密钥和个人信息不进 git。** `.env`、`personal/`、`data/`、`profile/`（简历和事实总表，D20）都在 `.gitignore` 里，新增类似目录时也要加进去。
+7. **密钥和个人信息不进 git。** `.env`、`personal/`、`data/`、`profile/`（简历和事实总表，D20）、`applications/`（每份申请的材料，D51）都在 `.gitignore` 里，新增类似目录时也要加进去。
 8. **`reference/job-search-v1/` 只读。** 那是旧系统，只用来参考和复制代码。它里面的 `OLD_CLAUDE.md.txt`（旧版 CLAUDE.md，已改名）、skills、agents 描述的是旧的工作方式（依赖 Claude in Chrome 插件，已不可用），不要当作本项目的指令执行。旧代码和新设计不一致是预期的：新设计是有意的改变，以 DESIGN.md 为准，不要去“调和”旧代码；只有在新设计本身互相矛盾或不清楚时才问用户。
 
 ## 技术约定

@@ -6,7 +6,7 @@
   from: Northwind Analytics <no-reply@us.greenhouse-mail.io>
   subject: Thank you for applying to Northwind Analytics
   body: |
-    Hi Hao,
+    Hi Alex,
     Thanks for applying to the Data Scientist Intern (Summer 2027) role at Northwind Analytics. Our team will review
     your application and reach out if your background is a match. You can check your status anytime on our careers site.
 - id: received_workday
@@ -15,7 +15,7 @@
   from: Contoso Bank <contoso@myworkday.com>
   subject: Application Received - Data Analyst Intern R-104233
   body: |
-    Dear Hao Kang, We have received your application for Data Analyst Intern (R-104233). If your qualifications match
+    Dear Alex Example, We have received your application for Data Analyst Intern (R-104233). If your qualifications match
     our needs, a member of our Talent Acquisition team will contact you.
 - id: rejection_plain
   expect: rejection
@@ -23,7 +23,7 @@
   from: Fabrikam Recruiting <talent@fabrikam.com>
   subject: Update on your application
   body: |
-    Hi Hao, thank you for your interest in the AI Engineer New Grad position. After careful consideration, we have
+    Hi Alex, thank you for your interest in the AI Engineer New Grad position. After careful consideration, we have
     decided to move forward with other candidates whose experience more closely matches our current needs.
 - id: rejection_filled
   expect: rejection
@@ -31,7 +31,7 @@
   from: no-reply@hire.lever.co
   subject: Tailspin Toys - Product Manager Intern
   body: |
-    Hello Hao, we wanted to let you know that the Product Manager Intern position has been filled. We will keep your
+    Hello Alex, we wanted to let you know that the Product Manager Intern position has been filled. We will keep your
     resume on file and encourage you to apply to future openings.
 - id: rejection_soft
   expect: rejection
@@ -39,7 +39,7 @@
   from: Litware Careers <careers@litware.io>
   subject: Your Litware application
   body: |
-    Hi Hao, we really enjoyed learning about you. Unfortunately we won't be moving forward with your candidacy for the
+    Hi Alex, we really enjoyed learning about you. Unfortunately we won't be moving forward with your candidacy for the
     Data Engineer role at this time. We wish you the best in your search.
 - id: assessment_hackerrank
   expect: assessment
@@ -47,7 +47,7 @@
   from: Adventure Works <support@hackerrankforwork.com>
   subject: Invitation to Adventure Works coding assessment
   body: |
-    Hi Hao, Adventure Works has invited you to complete a 90-minute coding assessment for the Software Engineer - Data
+    Hi Alex, Adventure Works has invited you to complete a 90-minute coding assessment for the Software Engineer - Data
     role. Please complete it by November 20, 2026. Good luck!
 - id: assessment_hirevue
   expect: assessment
@@ -55,7 +55,7 @@
   from: Woodgrove Bank <noreply@hirevue.com>
   subject: "Next step: on-demand video interview"
   body: |
-    Hello Hao, as the next step for the Analytics Summer Analyst role at Woodgrove Bank, please complete an on-demand
+    Hello Alex, as the next step for the Analytics Summer Analyst role at Woodgrove Bank, please complete an on-demand
     video interview. You will record answers to five questions. The link expires in 5 days.
 - id: assessment_takehome
   expect: assessment
@@ -63,7 +63,7 @@
   from: Jamie Lee <jamie@proseware.com>
   subject: Proseware take-home exercise
   body: |
-    Hi Hao, thanks for your time on the phone. Attached is our take-home SQL and Python exercise. Please send back your
+    Hi Alex, thanks for your time on the phone. Attached is our take-home SQL and Python exercise. Please send back your
     notebook within 72 hours.
 - id: interview_schedule
   expect: interview
@@ -71,7 +71,7 @@
   from: Recruiting Team <recruiting@blueyonderairlines.com>
   subject: Schedule your interview with Blue Yonder Airlines
   body: |
-    Hi Hao, we'd like to invite you to a 30-minute phone screen with our recruiter for the Data Science Intern role.
+    Hi Alex, we'd like to invite you to a 30-minute phone screen with our recruiter for the Data Science Intern role.
     Please pick a time using the scheduling link below.
 - id: interview_confirmed
   expect: interview
@@ -87,7 +87,7 @@
   from: campus@margiestravel.com
   subject: "Invitation: Final round Superday"
   body: |
-    Congratulations Hao! You have been selected for our final round Superday for the Quantitative Analyst Intern program
+    Congratulations Alex! You have been selected for our final round Superday for the Quantitative Analyst Intern program
     on December 4. Please confirm your attendance by replying to this email.
 - id: request_info_transcript
   expect: request_info
@@ -95,7 +95,7 @@
   from: Wide World Importers <talent@wwimporters.com>
   subject: Additional information needed for your application
   body: |
-    Hi Hao, to continue reviewing your application for the Data Analyst Intern role, please upload your unofficial
+    Hi Alex, to continue reviewing your application for the Data Analyst Intern role, please upload your unofficial
     transcript to the candidate portal by November 15.
 - id: request_info_auth
   expect: request_info
@@ -111,7 +111,7 @@
   from: Lucerne Publishing HR <hr@lucernepublishing.com>
   subject: Your offer from Lucerne Publishing
   body: |
-    Dear Hao, we are delighted to offer you the position of Data Science Intern for Summer 2027. Your offer letter is
+    Dear Alex, we are delighted to offer you the position of Data Science Intern for Summer 2027. Your offer letter is
     attached; please review and let us know your decision by November 30.
 - id: suspicious_check
   expect: suspicious
@@ -152,7 +152,7 @@
   from: Alex from TalentBridge <alex@talentbridge-staffing.com>
   subject: Exciting Data Engineer opportunity
   body: |
-    Hi Hao, I came across your profile and think you could be a great fit for a contract Data Engineer role with one of
+    Hi Alex, I came across your profile and think you could be a great fit for a contract Data Engineer role with one of
     our clients. Are you open to a quick chat this week?
 - id: other_collab
   expect: other

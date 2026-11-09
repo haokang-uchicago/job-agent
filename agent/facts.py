@@ -2,7 +2,7 @@
 contact details (DESIGN §7.5, D20). Cover letters, open answers and the knowledge base's fixed
 answers may only use what is written here.
 
-Every fact has a stable id (`<section item>.<fact>`, e.g. `mckinsey.churn`) so the fact check can
+Every fact has a stable id (`<section item>.<fact>`, e.g. `acme.forecast`) so the fact check can
 say where each sentence comes from. Sensitive answers (work authorization, sponsorship, salary,
 EEO ...) are NOT here: they live in the knowledge base and are confirmed by the user (hard rule 6).
 
@@ -110,14 +110,16 @@ class Facts(_Strict):
         return [*self.education, *self.experience, *self.projects, *self.leadership]
 
     def index(self) -> dict[str, str]:
-        """{"mckinsey.churn": "Audited and deduplicated 3,150 ..."} for every fact."""
+        """{"acme.forecast": "Built a weekly demand forecast ..."} for every fact."""
         return {f"{i.id}.{f.id}": f.text for i in self.items() for f in i.facts}
 
     def numbers(self) -> set[str]:
-        """Every number written anywhere in the facts ("3,150", "0.98", "42", "15-20%" -> "15", "20" ...),
-        normalised without thousands separators, for the cover letter fact check."""
-        text = yaml.safe_dump(self.model_dump(), allow_unicode=True)
-        return {n.replace(",", "") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", text)}
+        """Every number in what the candidate did or holds ("3,150", "0.98", "42", "15-20%" -> "15", "20" ...),
+        normalised without thousands separators, for the cover letter fact check. Dates and contact
+        details are left out on purpose: "2026-12" must not make "12%" look like a fact."""
+        parts = [t for i in self.items() for t in (i.name, i.title, i.context, i.gpa, *i.honors, *(f.text for f in i.facts)) if t]
+        parts += [x for xs in self.skills.values() for x in xs] + self.languages
+        return {n.replace(",", "") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", " ".join(parts))}
 
 
 class FactsError(Exception):

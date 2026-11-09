@@ -14,6 +14,7 @@
     uv run python -m agent mail-trial [--days 30]   # classify recent mail, write a report of what would happen; changes nothing
     uv run python -m agent kb-import [--check]      # import profile/kb_seed.yaml into the knowledge base (--check: report only)
     uv run python -m agent kb-list        # print the knowledge base
+    uv run python -m agent cover-letter <job id | company words>   # write a cover letter into applications/<job>/
 """
 from __future__ import annotations
 
@@ -276,6 +277,44 @@ def cmd_mail_preview(days: int | None, classify: bool = False) -> int:
     return 0
 
 
+def cmd_cover_letter(query: str) -> int:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from agent.facts import load_facts
+    from db.database import connect
+    from docs_gen.cover_letter import write_cover_letter
+    from llm.client import from_env
+
+    cfg = load_config()
+    init_db()
+    conn = connect()
+    try:
+        row = conn.execute("SELECT id, company, title, direction, score FROM jobs WHERE id = ? OR id LIKE ?",
+                           (query, query + "%")).fetchone()
+        if row is None:                              # company / title words: the best-scored open match
+            words = query.lower().split()
+            rows = [r for r in conn.execute("SELECT id, company, title, direction, score FROM jobs WHERE is_open = 1 "
+                                            "AND score IS NOT NULL ORDER BY score DESC")
+                    if all(w in (r["company"] + " " + r["title"]).lower() for w in words)]
+            if not rows:
+                print(f"no open job matches {query!r}", file=sys.stderr)
+                return 1
+            row = rows[0]
+        d = cfg.directions.get(row["direction"]) if row["direction"] else None
+        from agent.paths import ROOT
+        resume = ROOT / d.resume if d and d.resume else None
+        print(f"Writing a cover letter for {row['company']} - {row['title']} ({row['id'][:10]}) ...", flush=True)
+        r = write_cover_letter(conn, from_env(cfg.models), load_facts(), row["id"],
+                               datetime.now(ZoneInfo(cfg.schedule.timezone)), resume=resume)
+    finally:
+        conn.close()
+    print(f"{r.letter.words()} words, {r.pages} page(s), version {r.version}, {r.attempts} attempt(s)")
+    print("Fact check: " + ("passed" if r.check.ok else "needs a look:\n  - " + "\n  - ".join(r.check.problems)))
+    print(f"Folder: {r.folder}")
+    return 0
+
+
 def cmd_kb_import(check: bool) -> int:
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -422,6 +461,8 @@ def main(argv: list[str] | None = None) -> int:
     mp.add_argument("--classify", action="store_true", help="also label each email with the model (still changes nothing)")
     sub.add_parser("mail-eval", help="run the made-up test emails through the live classifier")
     sub.add_parser("mail-check", help="check new mail once now: update applications, label job mail, archive rejections")
+    cl = sub.add_parser("cover-letter", help="write a cover letter for one job into applications/")
+    cl.add_argument("query", help="a job id (or its start), or words from the company and title")
     ki = sub.add_parser("kb-import", help="import profile/kb_seed.yaml into the knowledge base")
     ki.add_argument("--check", action="store_true", help="only report what would be imported")
     sub.add_parser("kb-list", help="print the knowledge base")
@@ -438,6 +479,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_mail_preview(args.days, args.classify)
     if args.cmd == "mail-eval":
         return cmd_mail_eval()
+    if args.cmd == "cover-letter":
+        return cmd_cover_letter(args.query)
     if args.cmd == "kb-import":
         return cmd_kb_import(args.check)
     if args.cmd == "kb-list":

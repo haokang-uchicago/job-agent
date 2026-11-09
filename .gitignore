@@ -2,6 +2,8 @@
 .env
 personal/
 data/
+# one folder per application: resume, cover letter, JD, screenshots (D51)
+applications/
 reference/
 # profile/ holds resumes and the facts file (D20); only the README and example files are tracked
 profile/*

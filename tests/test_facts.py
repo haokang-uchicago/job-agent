@@ -13,6 +13,7 @@ def test_example_loads_and_indexes_by_id():
     assert f.index() == {"acme.forecast": "Built a weekly demand forecast for 120 stores in Python that cut stock-outs by 8%",
                          "thesis.model": "Trained a gradient-boosted model on 50K records to 0.91 AUC"}
     assert {"120", "8", "50", "0.91", "3.8"} <= f.numbers()
+    assert not {"2025", "06", "12", "555", "010"} & f.numbers()                    # no dates or phone digits
     assert f.education[0].dates.expected and f.projects[0].dates.end is None
 
 
@@ -46,3 +47,4 @@ def test_example_is_tracked_and_real_file_is_not():
     root = EXAMPLE.parent.parent
     ignored = lambda p: subprocess.run(["git", "check-ignore", "-q", p], cwd=root).returncode == 0  # noqa: E731
     assert not ignored("profile/facts.example.yaml") and ignored("profile/facts.yaml")
+    assert ignored("applications/2026-11-10_Acme_Data-Intern/resume.pdf") and ignored("profile/kb_seed.yaml")   # D51, personal

@@ -1,0 +1,158 @@
+import json
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from agent.facts import load_facts
+from apply.folders import find_folder, folder_for_job, slug
+from collect.models import Job
+from collect.store import upsert_jobs
+from db.database import connect, init_db
+from docs_gen.cover_letter import facts_for_model, letter_date, write_cover_letter
+from docs_gen.factcheck import check_letter
+
+ROOT = Path(__file__).parent.parent
+FACTS = load_facts(ROOT / "profile" / "facts.example.yaml")
+NOW = datetime(2026, 11, 10, 9, 0, tzinfo=ZoneInfo("America/Chicago"))
+JD = "Acme Analytics builds forecasting tools for 5,000 retailers. You will build demand models in Python and SQL. " * 5
+GOOD = ["I am applying for the Data Science Intern role for Summer 2027. I am an M.S. Data Science student at State University, "
+        "and most of my work has been forecasting that changes a decision. That is what I want to learn more of at Acme.",
+        "Last summer I was a Data Science Intern at Acme Corp, where I built a weekly demand forecast for 120 stores in Python "
+        "that cut stock-outs by 8%. I tested it against the old method, wrote up what changed for the planners, and "
+        "walked each store manager through the new numbers so they could trust the forecast before using it in their "
+        "weekly orders. The work taught me that a model only matters once the people who use it can check it themselves.",
+        "I also trained a gradient-boosted model on 50K records to 0.91 AUC in my thesis project, checking it carefully "
+        "for leakage, comparing it against simpler baselines, and explaining each feature to my adviser before using it. "
+        "I wrote down every choice I made so that someone else could rerun the whole analysis from the raw files and get "
+        "the same answer, which is the habit I would bring to any team that depends on numbers being right.",
+        "Acme Analytics builds forecasting tools for 5,000 retailers, and I would like to learn how you keep them reliable "
+        "across so many stores while the data keeps changing underneath them. I would bring careful work from the first "
+        "query to the last chart, and I would like to learn how your team decides which forecast errors matter most to a "
+        "retailer and which ones can safely wait until the next release.",
+        "Thank you for your time and consideration. I would welcome the chance to talk."]
+SOURCES = [[], ["acme.forecast"], ["thesis.model"], [], []]
+
+
+def test_check_passes_a_good_letter():
+    assert check_letter(GOOD, SOURCES, FACTS, JD).problems == []
+
+
+@pytest.mark.parametrize("change,problem", [
+    (lambda p, s: p.__setitem__(1, p[1].replace("8%", "12%")), "numbers not in the fact sheet or the posting: 12"),
+    (lambda p, s: s.__setitem__(1, ["acme.invented"]), "cites fact ids that do not exist: acme.invented"),
+    (lambda p, s: s.__setitem__(2, []), "paragraph 3 has numbers (0.91, 50) but cites no fact"),
+    (lambda p, s: (s.__setitem__(1, []), s.__setitem__(2, []), p.__setitem__(1, "No numbers here. " * 20)), "fewer than 2 facts"),
+    (lambda p, s: p.__setitem__(4, p[4] + " I will need H-1B sponsorship."), "mentions 'H-1B'"),
+    (lambda p, s: p.__setitem__(2, "Short."), "words (aim for 300-380)"),
+])
+def test_check_catches(change, problem):
+    p, s = list(GOOD), [list(x) for x in SOURCES]
+    change(p, s)
+    assert any(problem in x for x in check_letter(p, s, FACTS, JD).problems)
+
+
+def test_unique_short_ids_are_accepted():
+    s = [[], ["forecast"], ["model"], [], []]
+    assert check_letter(GOOD, s, FACTS, JD).problems == []
+
+
+def test_posting_numbers_and_years_are_allowed():
+    assert check_letter(GOOD, SOURCES, FACTS, JD).problems == []                  # 5,000 is the posting's own number
+    assert check_letter(GOOD, SOURCES, FACTS, "Summer 2027").problems == [
+        "numbers not in the fact sheet or the posting: 5000", "paragraph 4 has numbers (5000) but cites no fact"]
+
+
+def test_model_never_gets_contact_details():
+    text = facts_for_model(FACTS)
+    assert "id: acme.forecast" in text and "id: thesis.model" in text      # full ids, as the check expects
+    assert "alex@example.edu" not in text and "555" not in text and "linkedin" not in text
+
+
+def test_letter_date():
+    assert letter_date(NOW) == "November 10, 2026"
+
+
+# ------------------------------------------------------------ the whole step with a fake model
+
+class FakeLLM:
+    def __init__(self, drafts):
+        self.drafts, self.calls = drafts, []
+
+    def ask(self, task, instructions, data, schema, max_tokens=4000):
+        self.calls.append((task, instructions, data))
+        return schema.model_validate(self.drafts.pop(0))
+
+
+def draft(paragraphs, sources):
+    return {"re": "Data Science Intern (Summer 2027)", "recipient": ["Acme Analytics University Recruiting", "Acme Analytics"],
+            "salutation": "Dear Acme Analytics Recruiting Team,", "company_specifics": ["forecasting tools for 5,000 retailers"],
+            "paragraphs": [{"text": t, "sources": s} for t, s in zip(paragraphs, sources)]}
+
+
+@pytest.fixture
+def env(tmp_path):
+    db = tmp_path / "agent.db"
+    init_db(db)
+    with closing(connect(db)) as c:
+        upsert_jobs(c, [Job(source="greenhouse", company="Acme Analytics", title="Data Science Intern, Summer 2027",
+                            job_type="intern", direction="DS", url="https://boards.greenhouse.io/acme/jobs/1",
+                            locations=["Chicago, IL"])], NOW.isoformat())
+        c.execute("UPDATE jobs SET jd_text = ?", (JD,))
+        c.commit()
+        jid = c.execute("SELECT id FROM jobs").fetchone()[0]
+    tpl = tmp_path / "template.md"
+    tpl.write_text("Five paragraphs. Example letter: ...")
+    return db, jid, tpl, tmp_path / "applications"
+
+
+def test_write_cover_letter_retries_once_with_the_problems(env, tmp_path):
+    db, jid, tpl, apps = env
+    bad = list(GOOD)
+    bad[1] = bad[1].replace("8%", "12%")
+    llm = FakeLLM([draft(bad, SOURCES), draft(GOOD, SOURCES)])
+    resume = tmp_path / "DS.pdf"
+    resume.write_bytes(b"%PDF-1.4 fake")
+    with closing(connect(db)) as c:
+        r = write_cover_letter(c, llm, FACTS, jid, NOW, resume=resume, template_path=tpl, apps_root=apps)
+        docs = c.execute("SELECT kind, path, version FROM documents").fetchall()
+    assert r.attempts == 2 and r.check.ok and r.pages == 1 and r.review_level == "ok"
+    assert "12" in llm.calls[1][1] and "fix every one" in llm.calls[1][1]       # the rewrite was told what was wrong
+    data = llm.calls[0][2]
+    assert "=== TEMPLATE ===" in data and "Example letter" in data and "alex@example.edu" not in data
+    assert r.folder.name == "2026-11-10_Acme-Analytics_Data-Science-Intern-Summer-2027"
+    assert {p.name for p in r.folder.iterdir()} >= {"job.md", "resume.pdf", "cover_letter.pdf", "cover_letter.docx", "drafts"}
+    assert "Acme Analytics builds forecasting" in (r.folder / "job.md").read_text()
+    saved = json.loads(r.draft_json.read_text())
+    assert saved["attempts"] == 2 and saved["check"] == []
+    assert [(d["kind"], d["version"]) for d in docs] == [("cover_letter", 1), ("cover_letter", 1)]
+    # a second letter for the same job goes in the same folder as version 2
+    with closing(connect(db)) as c:
+        r2 = write_cover_letter(c, FakeLLM([draft(GOOD, SOURCES)]), FACTS, jid, NOW, template_path=tpl, apps_root=apps)
+    assert r2.folder == r.folder and r2.version == 2 and find_folder(jid, apps) == r.folder
+
+
+def test_a_draft_that_stays_wrong_is_kept_and_marked_look(env):
+    db, jid, tpl, apps = env
+    bad = list(GOOD)
+    bad[1] = bad[1].replace("8%", "12%")
+    with closing(connect(db)) as c:
+        r = write_cover_letter(c, FakeLLM([draft(bad, SOURCES), draft(bad, SOURCES)]), FACTS, jid, NOW,
+                               template_path=tpl, apps_root=apps)
+    assert r.attempts == 2 and not r.check.ok and r.review_level == "look" and r.pdf.exists()
+
+
+def test_missing_template(env):
+    db, jid, tpl, apps = env
+    with closing(connect(db)) as c, pytest.raises(FileNotFoundError, match="D48"):
+        write_cover_letter(c, FakeLLM([]), FACTS, jid, NOW, template_path=tpl.parent / "none.md", apps_root=apps)
+
+
+def test_slug_and_same_name_folders(env):
+    db, jid, tpl, apps = env
+    assert slug("Data Scientist Intern, Summer 2027 (NYC)") == "Data-Scientist-Intern-Summer-2027-NYC"
+    with closing(connect(db)) as c:
+        a = folder_for_job(c, jid, NOW, apps)
+        assert folder_for_job(c, jid, NOW, apps) == a                          # found again, not duplicated
