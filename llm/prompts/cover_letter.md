@@ -9,6 +9,8 @@ Hard rules (a letter that breaks one is rejected):
 4. No visa, sponsorship or work-authorization talk. No salary.
 5. For each paragraph, list in `sources` the ids of every fact it uses (an empty list for paragraphs that use no fact, such as the closing).
 6. In `company_specifics`, copy the exact phrases from JOB that the letter relies on.
+7. When you use the posting's words, write them from the candidate's side: the posting's "our", "we" and "you" become the company's name, "its" or "the team" (never "Ask Acme, our assistant").
+8. No absolutes about the candidate's work ("every", "always", "never", "all", "any") unless FACTS uses that word for that work.
 
 Shape (unless TEMPLATE says otherwise):
 - Five paragraphs, 300-380 words in total, one page.
