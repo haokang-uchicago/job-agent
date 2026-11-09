@@ -1,0 +1,207 @@
+"""Answer matching (phase 4 step ③): a made-up candidate "Alex", a made-up form, a fake model."""
+import json
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from agent.facts import load_facts
+from apply.answers import agrees, is_sensitive, pick_option, plan_answers, save_plan
+from apply.form import Field, Form
+from db.database import connect, init_db
+from kb.store import upsert
+from llm.client import LLMError
+
+ROOT = Path(__file__).parent.parent
+FACTS = load_facts(ROOT / "profile" / "facts.example.yaml")
+NOW = datetime(2026, 11, 10, 9, 0, tzinfo=ZoneInfo("America/Chicago"))
+IDS: dict[str, int] = {}
+JOB = {"company": "Acme", "title": "Data Science Intern", "job_type": "intern",
+       "jd_text": "Acme builds forecasting tools for 5,000 retailers."}
+
+
+class FakeLLM:
+    def __init__(self, **replies):
+        self.replies, self.calls = replies, []
+
+    def ask(self, task, instructions, data, schema, max_tokens=4000):
+        self.calls.append((task, data))
+        r = self.replies.get(task)
+        if r is None or isinstance(r, Exception):
+            raise r or LLMError("no reply")
+        return schema.model_validate(r)
+
+
+def F(key, label, kind="text", widget="input", required=True, options=(), **kw):
+    return Field(key=key, label=label, kind=kind, widget=widget, required=required, options=list(options),
+                 selector=f'[id="{key}"]', **kw)
+
+
+@pytest.fixture
+def conn(tmp_path):
+    p = tmp_path / "agent.db"
+    init_db(p)
+    with closing(connect(p)) as c:
+        ids = {}
+        for cat, q, a in [("fixed", "First name", "Alex"), ("fixed", "Email", "alex@example.com"),
+                          ("fixed", "LinkedIn profile", "https://www.linkedin.com/in/alex-example"),
+                          ("fixed", "School / university", "State University"),
+                          ("fixed", "Field of study / discipline / major", "Data Science (if it is a dropdown: Data Science)"),
+                          ("standard", "Are you legally authorized to work in the United States?", "Yes (F-1 student; internships via CPT)"),
+                          ("standard", "Will you NOW require visa sponsorship? (asked separately from the future)", "No (F-1: internships on CPT)"),
+                          ("standard", "Will you require visa sponsorship IN THE FUTURE? (asked separately from now)", "Yes (H-1B later)"),
+                          ("standard", "Gender", "Male"), ("standard", "Race / ethnicity", "Asian"),
+                          ("standard", "Have you worked at this company before?", "No")]:
+            ids[q] = upsert(c, cat, q, a, NOW)
+        c.commit()
+        IDS.clear()
+        IDS.update(ids)
+        yield c
+
+
+def test_pick_option():
+    assert pick_option("Yes (F-1 student; internships via CPT)", ["Yes", "No"]) == "Yes"
+    assert pick_option("No", ["Yes", "No", "Decline"]) == "No"
+    assert pick_option("Asian", ["Asian (Not Hispanic or Latinx)", "White"]) == "Asian (Not Hispanic or Latinx)"
+    assert pick_option("Male", ["Female", "Male"]) == "Male"                 # not "Female", which merely contains it
+    assert pick_option("Maybe", ["Yes", "No"]) is None
+    assert pick_option("Yes", ["Yes, I am", "Yes, I was"]) is None           # two candidates: not plain
+
+
+def test_sensitive_and_agreement():
+    assert is_sensitive(F("q", "Will you require sponsorship?")) and is_sensitive(F("g", "I identify as", section="Diversity"))
+    assert not is_sensitive(F("n", "First Name"))
+    assert agrees("No - I do not", "No (F-1 ...)") and not agrees("Yes", "No (F-1 ...)") and agrees("Chicago", "No")
+
+
+def test_exact_answers_need_no_model(conn):
+    form = Form(ats="greenhouse", url="u", fields=[
+        F("first_name", "First Name"), F("email", "Email", kind="email"),
+        F("auth", "Are you legally authorized to work in the United States?", kind="choice", widget="combobox", options=["Yes", "No"]),
+        F("g", "Gender", kind="choice", widget="select", required=False, options=["Female", "Male", "Decline"], section="EEO"),
+        F("resume", "Resume/CV", kind="file", widget="file"), F("cover_letter", "Cover Letter", kind="file", widget="file", required=False),
+        F("tr", "Transcript", kind="file", widget="file", required=False)])
+    llm = FakeLLM()
+    plan = plan_answers(form, conn, llm, JOB, FACTS)
+    assert llm.calls == []
+    assert plan.get("first_name").value == "Alex" and plan.get("first_name").source == "kb_exact"
+    assert plan.get("auth").value == "Yes" and plan.get("auth").sensitive
+    assert plan.get("g").value == "Male"
+    assert (plan.get("resume").value, plan.get("cover_letter").value) == ("resume", "cover_letter")   # optional letter attached
+    assert plan.get("tr").status == "blank"                                                           # optional, nothing to give (D54)
+    assert not plan.needs_answer and plan.review_level() == "look"           # the cover letter is written by the model
+    assert plan.review_level(cover_letter_counts=False) == "direct"
+
+
+def test_model_matches_are_checked(conn):
+    ids = IDS
+    form = Form(ats="ashby", url="u", fields=[
+        F("name", "Legal First Name"), F("li", "LinkedIn URL", kind="url"),
+        F("now", "Do you currently require employer sponsorship?", kind="choice", widget="yesno", options=["Yes", "No"]),
+        F("future", "Will you in the future require sponsorship (e.g. H-1B)?", kind="choice", widget="yesno", options=["Yes", "No"]),
+        F("before", "Have you worked at Acme before?", kind="choice", widget="radio", options=["Yes", "No"]),
+        F("school", "School", kind="choice", widget="combobox", searchable=True),
+        F("major", "Discipline", kind="choice", widget="combobox", searchable=True),
+        F("race", "Ethnicity", kind="multi_choice", widget="checkboxes", required=False, options=["Asian", "White"], section="Survey"),
+        F("heard", "How did you hear about us?", kind="choice", widget="select", options=["LinkedIn", "Other"]),
+        F("fake", "Favourite colour", kind="choice", widget="select", options=["Red", "Blue"]),
+    ])
+    llm = FakeLLM(form_match={"matches": [
+        {"key": "name", "kb_id": ids["First name"], "value": "Alex", "confidence": 0.95},
+        {"key": "li", "kb_id": ids["LinkedIn profile"], "value": "(private: the program fills this in)", "confidence": 0.95},
+        {"key": "now", "kb_id": ids["Will you NOW require visa sponsorship? (asked separately from the future)"], "value": "No", "confidence": 0.95},
+        {"key": "future", "kb_id": ids["Will you require visa sponsorship IN THE FUTURE? (asked separately from now)"], "value": "No", "confidence": 0.95},
+        {"key": "before", "kb_id": ids["Have you worked at this company before?"], "value": "No", "confidence": 0.9},
+        {"key": "school", "kb_id": ids["School / university"], "value": "State University", "confidence": 0.95},
+        {"key": "major", "kb_id": ids["Field of study / discipline / major"], "value": "Data Science", "confidence": 0.9},
+        {"key": "race", "kb_id": ids["Race / ethnicity"], "values": ["Asian"], "confidence": 0.95},
+        {"key": "heard", "kb_id": None, "note": "no entry"},
+        {"key": "fake", "kb_id": 9999, "value": "Red", "confidence": 0.99},
+    ]})
+    plan = plan_answers(form, conn, llm, JOB, FACTS)
+    assert [c[0] for c in llm.calls] == ["form_match"]
+    assert plan.get("name").value == "Alex" and plan.get("name").source == "kb_semantic"
+    assert plan.get("li").value == "https://www.linkedin.com/in/alex-example"
+    assert plan.get("now").value == "No" and plan.get("now").problems          # sensitive matches are flagged for a look
+    fut = plan.get("future")                                                    # the model turned the user's Yes into No
+    assert fut.status == "ask" and fut.value is None and "does not say what your answer says" in fut.note
+    assert plan.get("before").value == "No"
+    assert plan.get("school").value == "State University" and plan.get("major").value == "Data Science"
+    assert plan.get("race").values == ["Asian"]
+    assert plan.get("heard").status == "ask" and plan.get("fake").status == "ask"
+    assert plan.needs_answer and plan.review_level() == "look"
+    sent = json.loads(llm.calls[0][1].split("=== QUESTIONS ===\n")[1].split("\n=== KNOWLEDGE_BASE")[0])
+    assert {q["key"] for q in sent} == {f.key for f in form.fields}
+    assert "alex@example.com" not in llm.calls[0][1] and "linkedin.com/in" not in llm.calls[0][1]   # contact details stay here
+
+
+@pytest.mark.parametrize("match,why", [
+    ({"kb_id": "first", "value": "Maybe", "confidence": 0.99}, "not on the form"),
+    ({"kb_id": "first", "value": "Yes", "confidence": 0.6}, "not sure enough"),
+    ({"kb_id": None, "open": True}, "sensitive: only your own answer"),
+])
+def test_sensitive_rules(conn, match, why):
+    match = {**match, "key": "q"}
+    if match["kb_id"] == "first":
+        match["kb_id"] = IDS["Are you legally authorized to work in the United States?"]
+    form = Form(ats="lever", url="u", fields=[F("q", "Are you authorized to work in the US?", kind="choice", widget="radio",
+                                                options=["Yes", "No"])])
+    plan = plan_answers(form, conn, FakeLLM(form_match={"matches": [match]}), JOB, FACTS)
+    assert plan.get("q").status == "ask" and why in plan.get("q").note
+
+
+def test_sensitive_text_keeps_the_users_words(conn):
+    form = Form(ats="lever", url="u", fields=[F("v", "Work authorization status")])
+    kb = IDS["Are you legally authorized to work in the United States?"]
+    plan = plan_answers(form, conn, FakeLLM(form_match={"matches": [
+        {"key": "v", "kb_id": kb, "value": "Yes, I am a citizen", "confidence": 0.9}]}), JOB, FACTS)
+    assert plan.get("v").value == "Yes (F-1 student; internships via CPT)"
+
+
+def test_open_questions_written_from_facts_and_checked(conn):
+    form = Form(ats="ashby", url="u", fields=[
+        F("why", "Why do you want to work at Acme?", kind="long_text", widget="textarea"),
+        F("built", "Show us something you've built", kind="long_text", widget="textarea", max_length=200),
+        F("extra", "Anything else you'd like to share?", kind="long_text", widget="textarea", required=False)])
+    llm = FakeLLM(form_match={"matches": [{"key": k, "open": True} for k in ("why", "built", "extra")]},
+                  open_question={"answers": [
+                      {"key": "why", "answer": "Acme builds forecasting tools for 5,000 retailers; I built a weekly demand forecast "
+                                               "for 120 stores that cut stock-outs by 8%.", "sources": ["acme.forecast"]},
+                      {"key": "built", "answer": "A churn model on 2 million records that reached 0.99 AUC. " * 4,
+                       "sources": ["made.up"]}]})
+    plan = plan_answers(form, conn, llm, JOB, FACTS)
+    assert [c[0] for c in llm.calls] == ["form_match", "open_question"]
+    assert "=== FACTS ===" in llm.calls[1][1] and "alex@example.com" not in llm.calls[1][1]   # no contact details
+    why = plan.get("why")
+    assert why.source == "generated" and why.status == "ok" and why.problems == ["written by the model from your fact sheet"]
+    built = plan.get("built")
+    assert any("numbers not in the fact sheet" in p for p in built.problems)
+    assert any("do not exist: made.up" in p for p in built.problems) and any("the form allows 200" in p for p in built.problems)
+    assert plan.get("extra").status == "blank" and "D54" in plan.get("extra").note
+    assert "extra" not in llm.calls[1][1]                                       # optional open questions are not written
+
+
+def test_model_down_means_ask_not_guess(conn):
+    form = Form(ats="lever", url="u", fields=[F("x", "Preferred name"), F("y", "Pronouns", required=False)])
+    plan = plan_answers(form, conn, FakeLLM(), JOB, FACTS)
+    assert plan.get("x").status == "ask" and plan.get("y").status == "blank"
+
+
+def test_save_plan_writes_answers_and_questions_for_the_user(conn):
+    conn.execute("INSERT INTO jobs (id, source, company, title, url, first_seen, last_seen) VALUES ('j1', 'manual', 'Acme', 'DS', 'u', 'x', 'x')")
+    conn.execute("INSERT INTO applications (id, job_id, status) VALUES ('a1', 'j1', 'preparing')")
+    form = Form(ats="greenhouse", url="u", fields=[
+        F("first_name", "First Name"),
+        F("heard", "How did you hear about us?", kind="choice", widget="select", options=["LinkedIn", "Other"]),
+        F("pron", "Pronouns", required=False)])
+    plan = plan_answers(form, conn, FakeLLM(form_match={"matches": [{"key": "heard"}, {"key": "pron"}]}), JOB, FACTS)
+    pending = save_plan(conn, "a1", form, plan, NOW)
+    rows = conn.execute("SELECT question_text, answer, source FROM form_answers WHERE application_id = 'a1' ORDER BY id").fetchall()
+    assert [tuple(r) for r in rows] == [("First Name", "Alex", "kb_exact"), ("How did you hear about us?", None, None),
+                                        ("Pronouns", None, None)]
+    p = conn.execute("SELECT question_text, application_id, options FROM kb_pending WHERE id = ?", (pending[0],)).fetchone()
+    assert len(pending) == 1 and p["question_text"] == "How did you hear about us?" and json.loads(p["options"]) == ["LinkedIn", "Other"]
+    assert save_plan(conn, "a1", form, plan, NOW) == pending                    # again: replaced, not doubled
+    assert conn.execute("SELECT COUNT(*) FROM form_answers WHERE application_id = 'a1'").fetchone()[0] == 3

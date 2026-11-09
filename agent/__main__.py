@@ -16,7 +16,7 @@
     uv run python -m agent kb-list        # print the knowledge base
     uv run python -m agent cover-letter <job id | company words>   # write a cover letter into applications/<job>/
     uv run python -m agent resume-check   # compare changed resumes with the fact sheet now (D49; edits nothing)
-    uv run python -m agent form-read <job id | company words | url> [--show] [--json]   # open the form and list its questions; fills nothing
+    uv run python -m agent form-read <job id | company words | url> [--show] [--json] [--answers]   # list a form's questions (and the answers it would give); fills nothing
 """
 from __future__ import annotations
 
@@ -342,24 +342,24 @@ def cmd_cover_letter(query: str) -> int:
 
 
 def _find_job(conn, query: str):
-    row = conn.execute("SELECT id, company, title, url, direction, score FROM jobs WHERE id = ? OR id LIKE ?",
+    row = conn.execute("SELECT id, company, title, url, direction, score, job_type, jd_text FROM jobs WHERE id = ? OR id LIKE ?",
                        (query, query + "%")).fetchone()
     if row is None:                              # company / title words: the best-scored open match
         words = query.lower().split()
-        rows = [r for r in conn.execute("SELECT id, company, title, url, direction, score FROM jobs WHERE is_open = 1 "
+        rows = [r for r in conn.execute("SELECT id, company, title, url, direction, score, job_type, jd_text FROM jobs WHERE is_open = 1 "
                                         "AND score IS NOT NULL ORDER BY score DESC")
                 if all(w in (r["company"] + " " + r["title"]).lower() for w in words)]
         row = rows[0] if rows else None
     return row
 
 
-def cmd_form_read(query: str, show: bool, as_json: bool) -> int:
+def cmd_form_read(query: str, show: bool, as_json: bool, answers: bool = False) -> int:
     from apply.adapters import FormNotFound, read_form
     from apply.browser import SafePage, browser
     from db.database import connect
 
     if query.startswith("https://"):
-        url, name, company = query, query, None
+        url, name, company, job = query, query, None, {"company": None, "title": None, "job_type": None, "jd_text": None}
     else:
         init_db()
         conn = connect()
@@ -371,6 +371,7 @@ def cmd_form_read(query: str, show: bool, as_json: bool) -> int:
             print(f"no open job matches {query!r}", file=sys.stderr)
             return 1
         url, name, company = row["url"], f"{row['company']} - {row['title']}", row["company"]
+        job = {k: row[k] for k in ("company", "title", "job_type", "jd_text")}
     print(f"Reading the form of {name} ({'window' if show else 'background'}; nothing is filled) ...", flush=True)
     with browser(visible=show) as ctx:
         sp = SafePage(ctx.new_page(), url)
@@ -380,6 +381,8 @@ def cmd_form_read(query: str, show: bool, as_json: bool) -> int:
             print(f"Could not read the form: {e}", file=sys.stderr)
             return 1
         blocked = list(ctx.request_guard.blocked)
+    if answers:
+        return _print_answers(form, job)
     if as_json:
         print(form.model_dump_json(indent=1))
         return 0
@@ -396,6 +399,38 @@ def cmd_form_read(query: str, show: bool, as_json: bool) -> int:
         print(f"  note: {n}")
     if blocked:
         print(f"  blocked requests: {blocked}")
+    return 0
+
+
+def _print_answers(form, job: dict) -> int:
+    """What the agent would answer (task form_match / open_question); saves nothing, fills nothing."""
+    import time
+
+    from agent.facts import load_facts
+    from apply.answers import plan_answers
+    from db.database import connect
+    from llm.client import from_env
+
+    cfg = load_config()
+    conn = connect()
+    try:
+        t = time.time()
+        plan = plan_answers(form, conn, from_env(cfg.models), job, load_facts())
+    finally:
+        conn.close()
+    mark = {"ok": "✓", "ask": "?", "blank": "-"}
+    print(f"Answers ({time.time() - t:.0f} s):")
+    for a in plan.answers:
+        v = " / ".join(a.values) if a.values else (a.value or "")
+        v = v if len(v) <= 110 else v[:107] + "..."
+        tag = a.source if a.status == "ok" else ("ASK YOU" if a.status == "ask" else "left blank")
+        if a.confidence is not None and a.source == "kb_semantic":
+            tag += f" {a.confidence:.2f}"
+        print(f"  {mark[a.status]} {a.label[:70]}{' [sensitive]' if a.sensitive else ''}\n      -> {v or '(' + a.note + ')'}   [{tag}]")
+        for p in a.problems:
+            print(f"      look: {p}")
+    n = {s: sum(a.status == s for a in plan.answers) for s in mark}
+    print(f"{n['ok']} answered, {n['ask']} for you to answer, {n['blank']} optional left blank; review: {plan.review_level()}")
     return 0
 
 
@@ -552,6 +587,7 @@ def main(argv: list[str] | None = None) -> int:
     fr.add_argument("query", help="a job id (or its start), words from the company and title, or the job's URL")
     fr.add_argument("--show", action="store_true", help="open a window you can watch (default: in the background)")
     fr.add_argument("--json", action="store_true", help="print the whole reading as JSON")
+    fr.add_argument("--answers", action="store_true", help="also show what the agent would answer (asks the model; saves nothing)")
     ki = sub.add_parser("kb-import", help="import profile/kb_seed.yaml into the knowledge base")
     ki.add_argument("--check", action="store_true", help="only report what would be imported")
     sub.add_parser("kb-list", help="print the knowledge base")
@@ -573,7 +609,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "cover-letter":
         return cmd_cover_letter(args.query)
     if args.cmd == "form-read":
-        return cmd_form_read(args.query, args.show, args.json)
+        return cmd_form_read(args.query, args.show, args.json, args.answers)
     if args.cmd == "kb-import":
         return cmd_kb_import(args.check)
     if args.cmd == "kb-list":

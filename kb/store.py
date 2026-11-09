@@ -25,7 +25,8 @@ SENSITIVE = re.compile(
     r"clearance|salary|compensation|pay (?:expect|range|requirement)|desired pay|wage|background check|criminal|"
     r"convict|felony|drug (?:test|screen)|gender|\bsex\b|sexual orientation|\brace\b|ethnic|hispanic|latino|veteran|"
     r"disabilit|pronoun|date of birth|birth ?date|\bage\b|social security|\bssn\b|consent|privacy|terms|"
-    r"acknowledg|\bsms\b|text messag|whatsapp", re.I)
+    r"acknowledg|\bsms\b|text messag|whatsapp|accommodat|military|armed forces|lgbt|transgender|sexual|"
+    r"\bopt\b|\bcpt\b|\bf-?1\b|hourly rate|pay rate|rate expectation", re.I)
 
 
 def normalize(question: str) -> str:

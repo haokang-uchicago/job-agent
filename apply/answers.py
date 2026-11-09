@@ -1,0 +1,326 @@
+"""Decide the answer to every question of a form (DESIGN §7.2 steps 5 and 7, D7, D54).
+
+Order, per question:
+1. files: the resume, and the cover letter (always attached, even when optional); any other file
+   (transcript, portfolio) is the user's to give when required, left out when optional;
+2. the knowledge base, same wording (`kb_exact`): used as it is when the form takes text, or when
+   the answer is plainly one of the options ("Yes (F-1 ...)" -> "Yes");
+3. everything else goes to the model in one call (task form_match): it may only point at a
+   knowledge-base entry and copy an option; the program checks that the entry exists, that the
+   option is on the form, and for sensitive questions that the answer says what the user's entry
+   says (`kb_semantic`);
+4. required free-text questions about the candidate's work or interest are written by the model
+   from the fact sheet and the job (task open_question, `generated`), numbers checked;
+5. what is left: required -> the user is asked (kb_pending, application needs_answer);
+   optional -> left blank and listed (D54).
+
+Sensitive questions (CLAUDE.md hard rule 6) are never written by the model and never guessed: only
+an entry the user confirmed answers them. Nothing here touches the page.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field as PField
+
+from apply.form import Field, Form
+from kb.store import Entry, add_pending, all_entries, find_exact, looks_sensitive, normalize
+from llm.client import LLMError, load_prompt
+
+Source = Literal["kb_exact", "kb_semantic", "generated", "file", "none"]
+Status = Literal["ok", "ask", "blank"]
+SENSITIVE_SECTIONS = re.compile(r"eeo|diversity|demographic|survey|self.?identif|consent|voluntary", re.I)
+RESUME = re.compile(r"resume|\bcv\b|curriculum vitae", re.I)
+COVER = re.compile(r"cover\s*letter", re.I)
+MIN_CONF, MIN_CONF_SENSITIVE = 0.75, 0.85
+OPTIONS_SENT = 80
+# contact details never go to the model: it only picks the entry, the program copies the answer
+PRIVATE = re.compile(r"e-?mail|phone|address|street|zip|postal|linkedin|github|website|portfolio|url", re.I)
+WITHHELD = "(private: the program fills this in)"
+
+
+class Answer(BaseModel):
+    key: str
+    label: str
+    kind: str
+    value: str | None = None                  # text to type, the chosen option, or "resume" / "cover_letter" for files
+    values: list[str] = PField(default_factory=list)   # multi_choice
+    source: Source = "none"
+    status: Status = "ok"
+    kb_id: int | None = None
+    sensitive: bool = False
+    confidence: float | None = None
+    sources: list[str] = PField(default_factory=list)  # fact ids behind a generated answer
+    problems: list[str] = PField(default_factory=list)  # what the user should look at
+    note: str = ""
+
+
+class Plan(BaseModel):
+    answers: list[Answer]
+
+    @property
+    def needs_answer(self) -> bool:
+        return any(a.status == "ask" for a in self.answers)
+
+    def review_level(self, cover_letter_counts: bool = True) -> str:
+        """direct: every answer is the user's own, word for word; look: something was matched or written (§7.2 step 7)."""
+        for a in self.answers:
+            if a.status != "ok":
+                continue
+            if a.source in ("kb_semantic", "generated") or a.problems:
+                return "look"
+            if a.source == "file" and a.value == "cover_letter" and cover_letter_counts:
+                return "look"
+        return "direct"
+
+    def get(self, key: str) -> Answer | None:
+        return next((a for a in self.answers if a.key == key), None)
+
+
+# ---------------------------------------------------------------- model replies
+
+class Match(BaseModel):
+    key: str
+    kb_id: int | None = None
+    value: str | None = None
+    values: list[str] = PField(default_factory=list)
+    confidence: float = PField(default=0, ge=0, le=1)
+    open: bool = False
+    note: str = ""
+
+
+class MatchOut(BaseModel):
+    matches: list[Match]
+
+
+class Written(BaseModel):
+    key: str
+    answer: str
+    sources: list[str] = PField(default_factory=list)
+
+
+class WrittenOut(BaseModel):
+    answers: list[Written]
+
+
+# ---------------------------------------------------------------- helpers
+
+def is_sensitive(f: Field) -> bool:
+    return looks_sensitive(f.label) or looks_sensitive(f.description[:200]) or bool(SENSITIVE_SECTIONS.search(f.section or ""))
+
+
+def pick_option(answer: str, options: list[str]) -> str | None:
+    """The option a stored answer plainly means: same words, or the answer starts with it ("Yes (F-1 ...)")."""
+    a = normalize(answer)
+    if not a:
+        return None
+    norm = {o: normalize(o) for o in options}
+    same = [o for o, n in norm.items() if n == a]
+    if same:
+        return same[0]
+    starts = [o for o, n in norm.items() if n and re.match(re.escape(n) + r"\b", a)]
+    if starts:
+        return max(starts, key=lambda o: len(norm[o]))
+    longer = [o for o, n in norm.items() if re.match(re.escape(a) + r"\b", n)]
+    return longer[0] if len(longer) == 1 else None
+
+
+def _yes_no(s: str) -> str | None:
+    m = re.match(r"\s*(yes|no)\b", s or "", re.I)
+    return m.group(1).lower() if m else None
+
+
+def agrees(value: str, entry_answer: str) -> bool:
+    """A sensitive answer may not turn the user's Yes into a No, or the other way round."""
+    v, e = _yes_no(value), _yes_no(entry_answer)
+    return v is None or e is None or v == e
+
+
+def kb_for(conn: sqlite3.Connection, company: str | None) -> list[Entry]:
+    from mail.match import same_company
+    return [e for e in all_entries(conn) if e.category != "company" or (company and same_company(company, e.company))]
+
+
+# ---------------------------------------------------------------- the plan
+
+def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, facts=None) -> Plan:
+    """`job`: company, title, job_type ("intern" | "new_grad"), jd_text. `facts`: the fact sheet (for open questions)."""
+    company = job.get("company")
+    entries = {e.id: e for e in kb_for(conn, company)}
+    answers: dict[str, Answer] = {}
+    to_model: list[tuple[Field, Entry | None]] = []
+    for f in form.fields:
+        a = Answer(key=f.key, label=f.label, kind=f.kind, sensitive=is_sensitive(f))
+        answers[f.key] = a
+        if f.kind == "file":
+            if RESUME.search(f.label) or f.key in ("resume", "_systemfield_resume"):
+                a.value, a.source = "resume", "file"
+            elif COVER.search(f.label) or f.key == "cover_letter":
+                a.value, a.source = "cover_letter", "file"
+            else:
+                a.status, a.note = ("ask", "a file only you can give") if f.required else ("blank", "optional file")
+            continue
+        hit = find_exact(conn, f.label, company)
+        if hit and not f.searchable:
+            if f.kind in ("choice", "multi_choice", "checkbox") and f.options:
+                opt = pick_option(hit.answer, f.options)
+                if opt:
+                    a.value, a.values = (None, [opt]) if f.kind == "multi_choice" else (opt, [])
+                    a.source, a.kb_id, a.confidence = "kb_exact", hit.id, 1.0
+                    continue
+            elif f.kind not in ("choice", "multi_choice", "checkbox", "date", "number"):
+                a.value, a.source, a.kb_id, a.confidence = hit.answer, "kb_exact", hit.id, 1.0
+                continue
+        to_model.append((f, hit))
+
+    open_fields: list[Field] = []
+    if to_model:
+        matches = _match(llm, job, to_model, entries)
+        for f, hit in to_model:
+            a = answers[f.key]
+            m = matches.get(f.key)
+            problem = _accept(a, f, m, entries)
+            if problem == "open":
+                if f.required and not a.sensitive and f.kind in ("text", "long_text"):
+                    open_fields.append(f)
+                    continue
+                problem = ("an optional open question: left blank (D54)" if not f.required
+                           else "sensitive: only your own answer can go here" if a.sensitive
+                           else "the model called it open, but the form does not take free text here")
+            if problem:
+                _unanswered(a, f, problem)
+    if open_fields:
+        _write_open(llm, job, facts, open_fields, answers)
+    return Plan(answers=[answers[f.key] for f in form.fields])
+
+
+def _unanswered(a: Answer, f: Field, why: str) -> None:
+    a.value, a.values, a.kb_id, a.source = None, [], None, "none"
+    a.status, a.note = ("ask", why) if f.required else ("blank", why)
+
+
+def _match(llm, job: dict, items: list[tuple[Field, Entry | None]], entries: dict[int, Entry]) -> dict[str, Match]:
+    qs = []
+    for f, hit in items:
+        q = {"key": f.key, "label": f.label, "kind": f.kind, "required": f.required, "sensitive": is_sensitive(f)}
+        if f.description:
+            q["description"] = f.description[:300]
+        if f.options:
+            q["options"] = f.options[:OPTIONS_SENT]
+        if f.searchable:
+            q["searchable"] = True
+        if hit:
+            q["hint"] = hit.id
+        qs.append(q)
+    kb = [{"id": e.id, "question": e.question, "answer": WITHHELD if PRIVATE.search(e.question) else e.answer}
+          for e in entries.values()]
+    data = (f"=== JOB ===\nCompany: {job.get('company')}\nTitle: {job.get('title')}\n"
+            f"Type: {'internship' if job.get('job_type') == 'intern' else 'full-time new grad'}\n"
+            f"=== QUESTIONS ===\n{json.dumps(qs, ensure_ascii=False)}\n"
+            f"=== KNOWLEDGE_BASE ===\n{json.dumps(kb, ensure_ascii=False)}\n")
+    try:
+        out = llm.ask("form_match", load_prompt("form_match"), data, MatchOut, max_tokens=8000)
+    except LLMError:
+        return {}                                    # every question then waits for the user
+    return {m.key: m for m in out.matches}
+
+
+def _accept(a: Answer, f: Field, m: Match | None, entries: dict[int, Entry]) -> str | None:
+    """Fill `a` from the model's match if it passes every check; else say why not ("open" for an open question)."""
+    if m is None:
+        return "no answer from the model"
+    if m.open and m.kb_id is None:
+        return "open"
+    if m.kb_id is None:
+        return m.note or "nothing in the knowledge base"
+    e = entries.get(m.kb_id)
+    if e is None:
+        return "the model pointed at an entry that does not exist"
+    if m.confidence < (MIN_CONF_SENSITIVE if a.sensitive else MIN_CONF):
+        return f"not sure enough ({m.confidence:.2f}) that '{e.question}' answers it"
+    if f.kind == "multi_choice":
+        chosen = [o for o in f.options if o in set(m.values or ([m.value] if m.value else []))]
+        if not chosen or len(chosen) != len(set(m.values or [m.value])):
+            return "the model chose options that are not on the form"
+        a.values = chosen
+    elif f.options and not f.searchable:
+        if m.value not in f.options:
+            return "the model chose an option that is not on the form"
+        a.value = m.value
+    elif PRIVATE.search(e.question):
+        a.value = e.answer                           # the model never saw it
+    else:
+        if not (m.value or "").strip():
+            return "the model gave no value"
+        a.value = m.value.strip()
+        if a.sensitive and f.kind in ("text", "long_text") and normalize(a.value) not in normalize(e.answer):
+            a.value = e.answer                       # a sensitive text answer is the user's own words, not a rewording
+    if a.sensitive and not all(agrees(v, e.answer) for v in ([a.value] if a.value else a.values)):
+        a.value, a.values = None, []
+        return f"the chosen option does not say what your answer says ('{e.answer}')"
+    a.kb_id, a.source, a.confidence = e.id, "kb_semantic", m.confidence
+    if a.sensitive:
+        a.problems.append(f"matched to your answer to '{e.question}'")
+    return None
+
+
+def _write_open(llm, job: dict, facts, fields: list[Field], answers: dict[str, Answer]) -> None:
+    from docs_gen.cover_letter import facts_for_model
+    from docs_gen.factcheck import FORBIDDEN, numbers
+    if facts is None:
+        for f in fields:
+            _unanswered(answers[f.key], f, "an open question (no fact sheet loaded)")
+        return
+    qs = [{"key": f.key, "label": f.label, **({"description": f.description[:400]} if f.description else {}),
+           **({"max_chars": f.max_length} if f.max_length and f.max_length < 5000 else {})} for f in fields]
+    jd = (job.get("jd_text") or "(no job description captured)")[:9000]
+    data = (f"=== JOB ===\nCompany: {job.get('company')}\nTitle: {job.get('title')}\n\n{jd}\n"
+            f"=== FACTS ===\n{facts_for_model(facts)}\n=== QUESTIONS ===\n{json.dumps(qs, ensure_ascii=False)}\n")
+    try:
+        out = llm.ask("open_question", load_prompt("open_question"), data, WrittenOut, max_tokens=8000)
+        got = {w.key: w for w in out.answers}
+    except LLMError:
+        got = {}
+    known = facts.numbers() | numbers(jd)
+    ids = facts.index()
+    for f in fields:
+        a, w = answers[f.key], got.get(f.key)
+        if w is None or not w.answer.strip():
+            _unanswered(a, f, "the model could not write it")
+            continue
+        a.value, a.sources, a.source, a.confidence = w.answer.strip(), w.sources, "generated", None
+        unknown = sorted(n for n in numbers(a.value) - known if not re.fullmatch(r"20\d\d", n))
+        if unknown:
+            a.problems.append(f"numbers not in the fact sheet or the posting: {', '.join(unknown)}")
+        if bad := [s for s in w.sources if s not in ids]:
+            a.problems.append(f"cites facts that do not exist: {', '.join(bad)}")
+        if m := FORBIDDEN.search(a.value):
+            a.problems.append(f"mentions {m.group(0)!r}")
+        if f.max_length and len(a.value) > f.max_length:
+            a.problems.append(f"{len(a.value)} characters, the form allows {f.max_length}")
+        a.problems.insert(0, "written by the model from your fact sheet")
+
+
+# ---------------------------------------------------------------- saving
+
+def save_plan(conn: sqlite3.Connection, application_id: str, form: Form, plan: Plan, now: datetime) -> list[int]:
+    """Write the plan to form_answers (replacing an earlier one) and every question for the user to
+    kb_pending. Returns the kb_pending ids. The caller commits."""
+    conn.execute("DELETE FROM form_answers WHERE application_id = ?", (application_id,))
+    pending = []
+    fields = {f.key: f for f in form.fields}
+    for a in plan.answers:
+        f = fields[a.key]
+        options = json.dumps(f.options, ensure_ascii=False) if f.options else None
+        answer = json.dumps(a.values, ensure_ascii=False) if a.values else a.value
+        conn.execute("INSERT INTO form_answers (application_id, page, question_text, field_type, options, answer, source, "
+                     "kb_id, sensitive, confidence) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (application_id, a.label, a.kind, options, answer if a.status == "ok" else None,
+                      a.source if a.status == "ok" else None, a.kb_id, int(a.sensitive), a.confidence))
+        if a.status == "ask":
+            pending.append(add_pending(conn, a.label, now, application_id=application_id, field_type=a.kind, options=options))
+    return pending
