@@ -75,6 +75,18 @@ const STR = {
     evApplied: '你标记为已申请', evSet: s => `你改为“${s}”`, viaEmail: '邮件',
     gmailUndoFailed: '状态已撤回，但 Gmail 里的标签没能撤回（授权可能过期），请在 Gmail 里手动去掉。',
     failed: m => '操作失败：' + m,
+    navKb: '知识库', kbSub: n => `${n} 条答案，申请表遇到相同的问题会直接用。敏感问题只用你确认过的答案`,
+    kbAskTitle: '等你回答', kbAskHint: '自动申请遇到没答案的问题时，也会出现在这里', kbSaved: '已记录的答案',
+    kbSearch: '搜索问题或答案', kbNoAsk: '现在没有等你回答的问题。',
+    kbFrom: (co, t) => `来自 ${co} · ${t} 的申请表，这份申请停在这一步等你`,
+    kbEarlySum: n => `还有 ${n} 个问题没有答案，可以提前填；不填的话申请时遇到再问你`,
+    kbSensitiveNote: '敏感问题：以后只会用你填的这个答案，不会让模型猜。', kbEarlyNote: '现在填好，以后申请表遇到就不用再问你。',
+    kbYourAnswer: '你的回答', kbScopeAll: '以后都用这个答案', kbScopeCo: co => `只用于 ${co}`,
+    kbSaveContinue: '保存并继续申请', kbSave: '保存', kbLater: '申请时再问我', kbCancel: '取消', kbDelete: '删除', kbEdit: '编辑',
+    kbSensitive: '敏感', kbCat: {fixed: '固定信息', standard: '通用', company: '公司专用'}, kbUsed: n => `，用过 ${n} 次`,
+    kbFilter: {all: '全部', fixed: '固定信息', standard: '通用', company: '公司专用', sensitive: '敏感'},
+    kbHQ: '问题', kbHA: '答案', kbHC: '分类', kbNone: '没有符合条件的答案。',
+    kbConfirmDelete: q => `确定删除这条答案吗？\n${q}\n删除后申请表遇到这个问题会重新问你。`,
   },
   en: {
     docTitle: 'Job Agent', brand1: 'Job ', brand2: 'Agent', navAria: 'Pages', navToday: 'Today', navJobs: 'Jobs', navApps: 'Applications',
@@ -140,6 +152,18 @@ const STR = {
     evApplied: 'You marked it as applied', evSet: s => `You set it to "${s}"`, viaEmail: 'email',
     gmailUndoFailed: 'The status is undone, but the Gmail label could not be removed (authorization may have expired). Please remove it in Gmail.',
     failed: m => 'Failed: ' + m,
+    navKb: 'Answers', kbSub: n => `${n} answers, used whenever a form asks the same question. Sensitive questions only use answers you confirmed`,
+    kbAskTitle: 'Waiting for you', kbAskHint: 'Questions an application meets with no answer also appear here', kbSaved: 'Saved answers',
+    kbSearch: 'Search questions or answers', kbNoAsk: 'Nothing is waiting for an answer.',
+    kbFrom: (co, t) => `From the ${co} · ${t} application, which is waiting at this step`,
+    kbEarlySum: n => `${n} more question${n === 1 ? ' has' : 's have'} no answer yet. Answer early, or be asked when an application meets ${n === 1 ? 'it' : 'them'}`,
+    kbSensitiveNote: 'Sensitive: only the answer you give here will ever be used; the model never guesses.', kbEarlyNote: 'Answer now and forms will not have to ask you later.',
+    kbYourAnswer: 'Your answer', kbScopeAll: 'Use for every application', kbScopeCo: co => `Only for ${co}`,
+    kbSaveContinue: 'Save and continue', kbSave: 'Save', kbLater: 'Ask me later', kbCancel: 'Cancel', kbDelete: 'Delete', kbEdit: 'Edit',
+    kbSensitive: 'Sensitive', kbCat: {fixed: 'Fixed', standard: 'General', company: 'Company only'}, kbUsed: n => `, used ${n}×`,
+    kbFilter: {all: 'All', fixed: 'Fixed', standard: 'General', company: 'Company only', sensitive: 'Sensitive'},
+    kbHQ: 'Question', kbHA: 'Answer', kbHC: 'Kind', kbNone: 'No answers match.',
+    kbConfirmDelete: q => `Delete this answer?\n${q}\nForms that ask it will ask you again.`,
   },
 };
 let lang = localStorage.getItem('lang') === 'en' ? 'en' : 'zh';
@@ -147,7 +171,9 @@ const S = () => STR[lang];
 const tr = r => (r && typeof r === 'object' ? (r[lang] ?? r.zh) : r);   // a {zh, en} text, or an old plain string
 
 let status = {directions: [], preferred_cities: []};
-let todayData = null, mailTodo = null, appsData = null, pendingData = null;
+let todayData = null, mailTodo = null, appsData = null, pendingData = null, kbData = null;
+const kbFilt = {kind: 'all', q: ''};
+let kbEditing = null;
 let allJobs = [];
 let lastError = null;
 let shown = PAGE;
@@ -200,7 +226,7 @@ function setLang(l) {
   lang = l;
   localStorage.setItem('lang', l);
   applyStatic();
-  renderAll();
+  renderAll(true);
 }
 document.querySelectorAll('.lang button').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
 
@@ -349,7 +375,7 @@ $('dApplied').addEventListener('click', async () => {
     await post(`/api/jobs/${encodeURIComponent(openJobData.id)}/applied`);
     openJobData.application = {status: 'submitted'};
     renderDetail();
-    refresh();
+    refresh(true);
   } catch (err) { flash(S().failed(err.message)); }
 });
 
@@ -408,6 +434,7 @@ function renderApps() {
 }
 $('pendingList').addEventListener('change', e => {
   if (e.target.tagName !== 'SELECT') return;
+  e.target.dataset.touched = '1';
   e.target.closest('.row').querySelectorAll('.nf').forEach(i => { i.hidden = e.target.value !== 'new'; });
 });
 $('pendingList').addEventListener('click', async e => {
@@ -422,7 +449,7 @@ $('pendingList').addEventListener('click', async e => {
       const [company, role] = [...row.querySelectorAll('.nf')].map(i => i.value);
       await post(`/api/emails/${id}/assign`, v === 'new' ? {company, role} : {application_id: v});
     }
-    refresh();
+    refresh(true);
   } catch (err) { flash(S().failed(err.message)); }
 });
 async function undoApp(id) {
@@ -434,10 +461,10 @@ document.addEventListener('click', async e => {
   try {
     if (u) {
       await undoApp(u.dataset.undo);
-      await refresh();
+      await refresh(true);
       if (awrap.classList.contains('open') && openApp) await openAppPanel(openApp.id);
     }
-    if (rs) { await post(`/api/apps/${encodeURIComponent(rs.dataset.restore)}/status`, {status: 'submitted'}); refresh(); }
+    if (rs) { await post(`/api/apps/${encodeURIComponent(rs.dataset.restore)}/status`, {status: 'submitted'}); refresh(true); }
   } catch (err) { flash(S().failed(err.message)); }
 });
 
@@ -468,7 +495,7 @@ function renderAppDetail() {
   }).join('') + '</ul>';
   $('aBody').innerHTML = h;
   $('aStatus').addEventListener('change', async e => {
-    try { await post(`/api/apps/${encodeURIComponent(a.id)}/status`, {status: e.target.value}); await openAppPanel(a.id); refresh(); }
+    try { await post(`/api/apps/${encodeURIComponent(a.id)}/status`, {status: e.target.value}); await openAppPanel(a.id); refresh(true); }
     catch (err) { flash(S().failed(err.message)); }
   });
   const link = $('aLink');
@@ -482,6 +509,79 @@ async function openAppPanel(id) {
   awrap.classList.add('open');
 }
 
+// ---------------------------------------------------------------- 知识库
+function askHtml(p, fromApp) {
+  const s = S();
+  const tag = p.sensitive ? `<span class="tag t-red sm">${esc(s.kbSensitive)}</span>` : '';
+  const note = fromApp ? s.kbFrom(p.company || '', p.title || '') : (p.sensitive ? s.kbSensitiveNote : s.kbEarlyNote);
+  const scope = fromApp && p.company ? `<select data-scope><option value="all">${esc(s.kbScopeAll)}</option><option value="company">${esc(s.kbScopeCo(p.company))}</option></select>` : '';
+  const btns = fromApp ? `<button class="btn primary" data-kb-answer>${esc(s.kbSaveContinue)}</button>`
+    : `<button class="btn primary" data-kb-answer>${esc(s.kbSave)}</button><button class="btn" data-kb-later>${esc(s.kbLater)}</button>`;
+  return `<div class="ask" data-pending="${p.id}"><p class="q">${tag}${esc(p.question)}</p><p class="from small">${esc(note)}</p>`
+    + `<div class="ctl"><input type="text" placeholder="${esc(s.kbYourAnswer)}">${scope}${btns}</div></div>`;
+}
+function kbRowHtml(e) {
+  const s = S();
+  const cat = s.kbCat[e.category] + (e.company ? `: ${e.company}` : '') + (e.use_count ? s.kbUsed(e.use_count) : '');
+  const tag = e.sensitive ? `<span class="tag t-red sm">${esc(s.kbSensitive)}</span>` : '';
+  if (kbEditing === e.id) {
+    return `<div class="row editing" data-kb="${e.id}"><span>${tag}${esc(e.question)}</span><input type="text" value="${esc(e.answer)}">`
+      + `<span class="small">${esc(cat)}</span><span class="acts"><button class="btn primary" data-kb-save>${esc(s.kbSave)}</button>`
+      + `<button class="btn" data-kb-cancel>${esc(s.kbCancel)}</button><button class="link danger" data-kb-delete>${esc(s.kbDelete)}</button></span></div>`;
+  }
+  return `<div class="row" data-kb="${e.id}"><span>${tag}${esc(e.question)}</span><span>${esc(e.answer)}</span>`
+    + `<span class="small">${esc(cat)}</span><button class="link" data-kb-edit>${esc(s.kbEdit)}</button></div>`;
+}
+function renderKb() {
+  if (!kbData) return;
+  const s = S(), es = kbData.entries;
+  $('kbSub').textContent = s.kbSub(es.length);
+  const apps = kbData.from_applications, early = kbData.early;
+  $('kbAskCount').textContent = apps.length || '';
+  $('kbFromApps').innerHTML = apps.length ? apps.map(p => askHtml(p, true)).join('') : `<div class="empty-row list">${esc(s.kbNoAsk)}</div>`;
+  $('kbEarlyBox').hidden = !early.length;
+  $('kbEarlySum').textContent = s.kbEarlySum(early.length);
+  $('kbEarly').innerHTML = early.map(p => askHtml(p, false)).join('');
+  const counts = {all: es.length, fixed: 0, standard: 0, company: 0, sensitive: 0};
+  es.forEach(e => { counts[e.category]++; if (e.sensitive) counts.sensitive++; });
+  $('kbSeg').innerHTML = Object.keys(counts).map(k => `<button data-kind="${k}" class="${k === kbFilt.kind ? 'on' : ''}">${esc(s.kbFilter[k])} ${counts[k]}</button>`).join('');
+  const q = kbFilt.q.trim().toLowerCase();
+  const list = es.filter(e => (kbFilt.kind === 'all' || (kbFilt.kind === 'sensitive' ? e.sensitive : e.category === kbFilt.kind))
+    && (!q || (e.question + ' ' + e.answer + ' ' + (e.company || '')).toLowerCase().includes(q)));
+  const hdr = `<div class="row hdr"><span>${esc(s.kbHQ)}</span><span>${esc(s.kbHA)}</span><span>${esc(s.kbHC)}</span><span></span></div>`;
+  $('kbList').innerHTML = hdr + (list.length ? list.map(kbRowHtml).join('') : `<div class="empty-row">${esc(s.kbNone)}</div>`);
+}
+async function reloadKb() { kbData = await api('/api/kb'); renderKb(); }
+$('kbSeg').addEventListener('click', e => { const b = e.target.closest('[data-kind]'); if (b) { kbFilt.kind = b.dataset.kind; renderKb(); } });
+$('kbQ').addEventListener('input', e => { kbFilt.q = e.target.value; renderKb(); });
+document.getElementById('kb').addEventListener('click', async e => {
+  const s = S();
+  try {
+    const row = e.target.closest('[data-kb]');
+    if (e.target.closest('[data-kb-edit]')) { kbEditing = Number(row.dataset.kb); renderKb(); row && document.querySelector(`[data-kb="${kbEditing}"] input`)?.focus(); return; }
+    if (e.target.closest('[data-kb-cancel]')) { kbEditing = null; renderKb(); return; }
+    if (e.target.closest('[data-kb-save]')) {
+      await post(`/api/kb/${row.dataset.kb}`, {answer: row.querySelector('input').value});
+      kbEditing = null; await reloadKb(); return;
+    }
+    if (e.target.closest('[data-kb-delete]')) {
+      const entry = kbData.entries.find(x => x.id === Number(row.dataset.kb));
+      if (!confirm(s.kbConfirmDelete(entry ? entry.question : ''))) return;
+      await post(`/api/kb/${row.dataset.kb}/delete`);
+      kbEditing = null; await reloadKb(); return;
+    }
+    const card = e.target.closest('[data-pending]');
+    if (card && e.target.closest('[data-kb-answer]')) {
+      const answer = card.querySelector('input').value;
+      if (!answer.trim()) { card.querySelector('input').focus(); return; }
+      const sc = card.querySelector('[data-scope]');
+      await post(`/api/kb/pending/${card.dataset.pending}/answer`, {answer, scope: sc ? sc.value : 'all'});
+      await reloadKb(); return;
+    }
+    if (card && e.target.closest('[data-kb-later]')) { await post(`/api/kb/pending/${card.dataset.pending}/later`); await reloadKb(); }
+  } catch (err) { flash(s.failed(err.message)); }
+});
+
 // ---------------------------------------------------------------- panels
 document.addEventListener('click', e => {
   const row = e.target.closest('.row.click[data-id]');
@@ -494,28 +594,32 @@ document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('cli
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
 
 // ---------------------------------------------------------------- load + refresh every 2 minutes
-function renderAll() {
+function renderAll(force) {
   renderStatus();
   renderToday();
   buildFilters();
   render();
-  renderApps();
+  // do not redraw a part of the page the user is typing or choosing in
+  const busy = id => { const el = $(id); return el.contains(document.activeElement)
+    || [...el.querySelectorAll('input')].some(i => i.value && !i.defaultValue) || [...el.querySelectorAll('select')].some(x => x.dataset.touched); };
+  if (force || !busy('pendingList')) renderApps();
+  if (force || (kbEditing === null && !busy('kb'))) renderKb();
   if (wrap.classList.contains('open')) renderDetail();
   if (awrap.classList.contains('open')) renderAppDetail();
 }
-async function refresh() {
+async function refresh(force) {
   try {
     status = await api('/api/status');
-    [todayData, allJobs, mailTodo, appsData, pendingData] = await Promise.all([
-      api('/api/today'), api('/api/jobs').then(r => r.jobs), api('/api/mail-todo'), api('/api/apps'), api('/api/pending')]);
+    [todayData, allJobs, mailTodo, appsData, pendingData, kbData] = await Promise.all([
+      api('/api/today'), api('/api/jobs').then(r => r.jobs), api('/api/mail-todo'), api('/api/apps'), api('/api/pending'), api('/api/kb')]);
     allJobs.sort((a, b) => b.score - a.score || (b.new - a.new));     // new jobs first among equal scores
     lastError = null;
   } catch (err) {
     lastError = err.message;
   }
-  renderAll();
+  renderAll(force);
 }
 applyStatic();
 renderStatus();
-refresh();
-setInterval(refresh, 120000);
+refresh(true);
+setInterval(() => refresh(false), 120000);

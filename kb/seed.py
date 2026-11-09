@@ -11,7 +11,10 @@ File format (profile/kb_seed.yaml, not in git):
       - "Desired salary"
 
 Rules: a sensitive entry (marked, or recognised by kb.store.looks_sensitive) is only imported with
-`confirmed: true`. Answers that are empty or "ASK" are never imported.
+`confirmed: true`. Answers that are empty or "ASK" are never imported as answers: they become
+open questions in `kb_pending` (no application), which the user can answer early on the
+knowledge base page. Questions already in the knowledge base are left alone, so re-running the
+import never overwrites an answer the user edited on the page.
 """
 from __future__ import annotations
 
@@ -23,7 +26,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from kb.store import looks_sensitive, upsert
+from kb.store import add_pending, find_same, looks_sensitive, upsert
 
 
 class SeedEntry(BaseModel):
@@ -57,11 +60,15 @@ def load_seed(path: Path) -> Seed:
 
 
 def import_seed(conn: sqlite3.Connection, seed: Seed, now: datetime, commit: bool = True) -> dict:
-    """Returns {"imported": n, "sensitive": n, "skipped_unconfirmed": [questions], "skipped_no_answer": [questions]}."""
-    out = {"imported": 0, "sensitive": 0, "skipped_unconfirmed": [], "skipped_no_answer": []}
+    """Returns {"imported", "sensitive", "already_there", "skipped_unconfirmed": [q], "skipped_no_answer": [q]}."""
+    out = {"imported": 0, "sensitive": 0, "already_there": 0, "skipped_unconfirmed": [], "skipped_no_answer": []}
     for e in seed.entries:
+        if find_same(conn, e.cat, e.q, e.company) is not None:
+            out["already_there"] += 1
+            continue
         if not e.a.strip() or e.a.strip().upper().startswith("ASK"):
             out["skipped_no_answer"].append(e.q)
+            add_pending(conn, e.q, now)
             continue
         if e.is_sensitive and not e.confirmed:
             out["skipped_unconfirmed"].append(e.q)

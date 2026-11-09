@@ -296,7 +296,8 @@ def cmd_kb_import(check: bool) -> int:
     finally:
         conn.close()
     verb = "Would import" if check else "Imported"
-    print(f"{verb} {out['imported']} answer(s) ({out['sensitive']} sensitive, confirmed by you).")
+    print(f"{verb} {out['imported']} answer(s) ({out['sensitive']} sensitive, confirmed by you); "
+          f"{out['already_there']} already in the knowledge base were left as they are.")
     for k, label in (("skipped_unconfirmed", "Sensitive, not confirmed yet (set confirmed: true after checking)"),
                      ("skipped_no_answer", "No answer yet (ASK): asked when an application meets it")):
         if out[k]:

@@ -9,6 +9,8 @@
 - `uv run python -m agent run` 同时启动调度器和网页（http://127.0.0.1:8000）；`agent web` 只开网页。
 - 中英文切换（D41）：右上角“中文 / EN”。界面文字都在 `app.js` 的 `STR.zh` / `STR.en` 里（静态 HTML 用 `data-i18n` 标记），新增文字两边都要写，`tests/test_web.py` 会检查两边的键一致；打分理由由 `collect/score.py` 写成 `{zh, en}`。所选语言存在浏览器 localStorage。
 - 所有响应带 `Cache-Control: no-cache`，更新后浏览器不会用旧的样式和脚本。
+- `kb_api.py`（阶段 3，D50）：`GET /api/kb`；`POST /api/kb/{id}`（改答案）、`/api/kb/{id}/delete`、`/api/kb/pending/{id}/answer`（以后都用 / 只用于这家公司）、`/api/kb/pending/{id}/later`。都写 `action_log`。
+- 页面每 2 分钟刷新时，不会重画用户正在输入或选择的区域；用户点按钮或切换语言时总是重画。
 - 岗位详情底部：“打开岗位页”“我已申请”；自动申请、手动申请、不感兴趣、人脉、其他页面和设置在后面阶段加。
 
 ## 职责

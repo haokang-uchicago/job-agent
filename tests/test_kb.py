@@ -68,9 +68,21 @@ def test_sensitive_needs_confirmation_and_ask_is_never_imported(conn):
         {"q": "Desired salary", "a": "ASK", "cat": "standard", "sensitive": True, "confirmed": True},
         {"q": "Street address", "a": "", "cat": "fixed"},
     ]), NOW)
-    assert out == {"imported": 2, "sensitive": 1, "skipped_unconfirmed": ["Will you require visa sponsorship?"],
+    assert out == {"imported": 2, "sensitive": 1, "already_there": 0, "skipped_unconfirmed": ["Will you require visa sponsorship?"],
                    "skipped_no_answer": ["Desired salary", "Street address"]}
     assert {e.question for e in all_entries(conn)} == {"First name", "Gender"}
+    pending = [r["question_text"] for r in conn.execute("SELECT question_text FROM kb_pending WHERE application_id IS NULL")]
+    assert pending == ["Desired salary", "Street address"]                       # open questions to answer early
+
+
+def test_reimport_keeps_user_edits_and_adds_no_duplicates(conn):
+    s = seed([{"q": "First name", "a": "Hao", "cat": "fixed"}, {"q": "Desired salary", "a": "ASK", "cat": "standard"}])
+    import_seed(conn, s, NOW)
+    conn.execute("UPDATE kb_entries SET answer = 'Hao (edited)'")
+    conn.commit()
+    out = import_seed(conn, s, NOW)
+    assert out["already_there"] == 1 and all_entries(conn)[0].answer == "Hao (edited)"
+    assert conn.execute("SELECT COUNT(*) FROM kb_pending").fetchone()[0] == 1
 
 
 def test_check_mode_writes_nothing(conn):

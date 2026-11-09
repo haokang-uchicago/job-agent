@@ -1,8 +1,9 @@
 """Local dashboard: FastAPI serving static HTML + a small JSON API.
 
-Pages (web/static/): 今天, 岗位 (with the job detail panel) and 我的申请 (web/applications.py).
+Pages (web/static/): 今天, 岗位 (with the job detail panel), 我的申请 (web/applications.py) and
+知识库 (web/kb_api.py).
 Layout and look follow docs/ui/dashboard-carbon.html. Only the user's own actions change the
-database (mark applied, set a status, sort 待确认 mail, undo); each is written to action_log.
+database (mark applied, set a status, sort 待确认 mail, undo, edit answers); each is written to action_log.
 Nothing here submits an application.
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ from agent.paths import DB_PATH
 from collect.score import location_tier
 from collect.store import get_baseline
 from web.applications import make_router
+from web.kb_api import make_router as make_kb_router
 from db.database import connect
 
 STATIC = Path(__file__).parent / "static"
@@ -68,6 +70,7 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
     now = now or (lambda: datetime.now(tz))
     app = FastAPI(title="job-agent", docs_url=None, redoc_url=None)
     app.include_router(make_router(db_path, now, gmail_factory or _gmail))
+    app.include_router(make_kb_router(db_path, now))
 
     @app.middleware("http")
     async def revalidate(request, call_next):

@@ -66,15 +66,36 @@ def upsert(conn: sqlite3.Connection, category: str, question: str, answer: str, 
         raise ValueError(f"empty answer for {question!r}")
     sensitive = sensitive or looks_sensitive(question)
     ts = now.isoformat(timespec="seconds")
+    same = find_same(conn, category, question, company)
+    if same is not None:
+        conn.execute("UPDATE kb_entries SET question = ?, answer = ?, sensitive = ?, updated_at = ? WHERE id = ?",
+                     (question, answer, int(sensitive), ts, same))
+        return same
+    cur = conn.execute("INSERT INTO kb_entries (category, company, question, answer, sensitive, created_at, updated_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)", (category, company, question, answer, int(sensitive), ts, ts))
+    return cur.lastrowid
+
+
+def find_same(conn: sqlite3.Connection, category: str, question: str, company: str | None = None) -> int | None:
+    """Id of the entry with this wording in this category (and company), if any."""
     key = normalize(question)
     for r in conn.execute("SELECT id, question FROM kb_entries WHERE category = ? AND COALESCE(company, '') = ?",
                           (category, company or "")):
         if normalize(r["question"]) == key:
-            conn.execute("UPDATE kb_entries SET question = ?, answer = ?, sensitive = ?, updated_at = ? WHERE id = ?",
-                         (question, answer, int(sensitive), ts, r["id"]))
             return r["id"]
-    cur = conn.execute("INSERT INTO kb_entries (category, company, question, answer, sensitive, created_at, updated_at) "
-                       "VALUES (?, ?, ?, ?, ?, ?, ?)", (category, company, question, answer, int(sensitive), ts, ts))
+    return None
+
+
+def add_pending(conn: sqlite3.Connection, question: str, now: datetime, application_id: str | None = None,
+                field_type: str | None = None, options: str | None = None) -> int:
+    """An open question for the user. Without an application it can be answered early; the same open
+    question is not added twice."""
+    key = normalize(question)
+    for r in conn.execute("SELECT id, question_text, application_id FROM kb_pending WHERE answered_at IS NULL"):
+        if normalize(r["question_text"]) == key and r["application_id"] == application_id:
+            return r["id"]
+    cur = conn.execute("INSERT INTO kb_pending (application_id, question_text, field_type, options, asked_at) "
+                       "VALUES (?, ?, ?, ?, ?)", (application_id, question, field_type, options, now.isoformat(timespec="seconds")))
     return cur.lastrowid
 
 

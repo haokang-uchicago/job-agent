@@ -14,6 +14,7 @@
     <button data-page="today" aria-current="page" data-i18n="navToday">今天</button>
     <button data-page="jobs" data-i18n="navJobs">岗位</button>
     <button data-page="apps" data-i18n="navApps">我的申请</button>
+    <button data-page="kb" data-i18n="navKb">知识库</button>
   </nav>
   <span class="sample" id="dry"></span><span class="meta"><span class="dot"></span><span id="status">读取中…</span></span>
   <div class="lang" role="group" aria-label="语言 / Language"><button data-lang="zh" lang="zh-CN">中文</button><button data-lang="en" lang="en">EN</button></div>
@@ -64,6 +65,22 @@
   </div>
   <div class="board" id="board"></div>
   <details class="closed" id="closedBox" hidden><summary id="closedSum"></summary><div class="list" id="closedList" style="margin-top:10px"></div></details>
+</section>
+
+<section class="page" id="kb">
+  <h2 data-i18n="navKb">知识库</h2>
+  <p class="sub" id="kbSub"></p>
+  <div class="block">
+    <div class="block-head"><h3><span data-i18n="kbAskTitle">等你回答</span> <span class="small" id="kbAskCount"></span></h3><span class="small" data-i18n="kbAskHint">自动申请遇到没答案的问题时，也会出现在这里</span></div>
+    <div id="kbFromApps"></div>
+    <details class="closed" id="kbEarlyBox" hidden><summary id="kbEarlySum"></summary><div class="early" id="kbEarly"></div></details>
+  </div>
+  <div class="block">
+    <div class="block-head"><h3 data-i18n="kbSaved">已记录的答案</h3></div>
+    <div class="kbfilters"><div class="seg" role="group" id="kbSeg"></div>
+      <input type="text" id="kbQ" data-i18n-ph="kbSearch" data-i18n-aria="kbSearch" placeholder="搜索问题或答案" aria-label="搜索问题或答案"></div>
+    <div class="list qa" id="kbList"></div>
+  </div>
 </section>
 </main>
 

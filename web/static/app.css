@@ -294,3 +294,16 @@ a.btn{text-decoration:none}
 .d-body select{height:40px;width:100%}
 .d-foot .btn:disabled{background:var(--layer-sel);color:var(--text-3)}
 .sample,.lang button{white-space:nowrap}
+
+/* ---------- 知识库 (phase 3) ---------- */
+.qa .row{grid-template-columns:1.4fr 1.2fr 150px 60px}
+.qa .row.editing{grid-template-columns:1.4fr 1.2fr 150px auto;background:var(--layer-hover)}
+.qa .row.editing input{height:40px;width:100%}
+.qa .acts{display:flex;gap:8px;align-items:center}
+.danger{color:var(--err)}
+.qa .tag.sm,.ask .q .tag{margin-right:6px}
+.ask .ctl input{flex:1;min-width:240px;height:40px}
+.ask .ctl select{height:40px}
+.early{padding:8px 16px 16px}
+.kbfilters{display:flex;gap:16px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.kbfilters input{height:40px;min-width:260px}
