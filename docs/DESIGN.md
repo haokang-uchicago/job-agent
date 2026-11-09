@@ -33,7 +33,7 @@
 | D7 | 知识库里没有的问题：停下来问用户，回答后自动存入知识库，再继续填写 | 用户可选“以后都用”或“只用于这家公司” |
 | D8 | 默认跳过 JD 明确写了不提供担保的岗位 | 设置里可关闭 |
 | D9 | Workday 等需要账号的网站：agent 自动注册，账号密码**明文**存在 `personal/` | 用户已确认接受明文；每个网站用随机生成的不同密码；`personal/` 不进 git、不放同步网盘。细节到阶段 6 再和用户讨论 |
-| D10 | 邮箱：Gmail（UChicago 邮件已转发到 Gmail），通过 Gmail API 访问 | 只读权限（原为只读 + 修改标签，D45 改为只读） |
+| D10 | 邮箱：Gmail（UChicago 邮件已转发到 Gmail），通过 Gmail API 访问 | 只读 + 修改标签权限 |
 | D11 | 开发在 Mac 上，测试完成后迁移到长期开机的 Windows 上运行 | 从第一天就跨平台；迁移时数据库和 `personal/` 直接复制，浏览器登录状态和 Gmail 授权在 Windows 上重做 |
 | D12 | 模型：DeepSeek，统一先用 `deepseek-flash` | 写作类任务开思考模式，判断类任务不开；按任务可单独换模型 |
 | D13 | 存储：一个 SQLite 文件作为唯一数据源 | 替代旧版的 rounds/ 快照 + tracker.json + 浏览器 localStorage |
@@ -65,7 +65,6 @@
 | D42 | 用户自己投的申请也进“我的申请”，两种方式：收到“已收到你的申请”这类确认邮件时自动建一条“已申请”记录（能对上岗位库就关联，对不上就建一条手动岗位）；岗位详情里有“我已申请”按钮，给没收到确认邮件的情况用。之后的拒信、笔试、面试邮件更新这条记录 | 2026-11-08 用户确认。自动申请到阶段 4–5 才有，在那之前邮件需要有记录可以对号入座 |
 | D43 | 邮件不回看：正式运行从用户授权 Gmail 的那一刻开始，只处理之后收到的邮件。阶段 2 验收时另做一次“试分类”：最近 30 天的邮件只分类、在页面上给用户看，不打标签、不归档、不建记录、不改任何东西 | 2026-11-08 用户确认。用户还没开始申请，没有需要补的旧申请；试分类用来检查职位提醒、广告等会不会被误判 |
 | D44 | Gmail 授权先用 Google Auth Platform 的 Testing 状态（用户本人是唯一测试用户），不发布正式版。Testing 状态下授权每 7 天失效：agent 发现失效时在 dashboard 顶部提示“Gmail 授权已过期”，用户运行一条命令在浏览器里重新同意；失效期间的邮件不丢，恢复后从上次读到的位置接着读 | 2026-11-08 用户确认。发布正式版要求应用主页和隐私政策链接放在自己拥有的域名下，个人项目不值得；迁移到 Windows 长期运行时如嫌每周重新授权麻烦再议 |
-| D45 | agent 不改动 Gmail 里的任何东西：不打标签、不归档、不删除、不标已读，可疑邮件也一样。识别结果只更新到 dashboard（申请状态、可疑提醒等），每条都带“在 Gmail 里打开”链接，点击直接跳到那封邮件。因此 Gmail 授权只申请 `gmail.readonly`，不再申请 `gmail.modify` | 2026-11-09 用户提出：“Gmail 里的东西你不要帮我动，只在 dashboard 上更新，最后给个链接”。替代第 7.3 节和阶段 2 验收标准里的“拒信打标签并归档”。已有的授权里还带着 modify 权限，代码不会用它；下次重新授权（D44，7 天内）时自动只剩只读 |
 | D24 | D8 只适用于全职岗位；实习即使写明不提供担保也保留 | 2026-11-07 确认。F-1 实习可以用 CPT |
 | D25 | 岗位 id = 规范化链接（去掉跟踪参数等）的 md5，不含来源；再按“公司 + 职位 + 类型”合并跨来源重复 | 2026-11-07 确认。避免同一岗位从不同来源抓到时被当成两个、被准备两次 |
 | D26 | “今天新出现”按 `first_seen` 的日期（`schedule.yaml` 的时区）计算；第一次采集只作为基准，不算新岗位；每个岗位最多自动准备一次 | 2026-11-07 确认 |
@@ -201,7 +200,7 @@ tasks:
 
 **documents**：`id`、`application_id`、`kind`（cover_letter / resume / screenshot / confirmation）、`path`、`version`、`created_at`。
 
-**emails**：`gmail_id`、`thread_id`、`received_at`、`sender`、`subject`、`category`（received / rejection / assessment / interview / request_info / offer / suspicious / other / linkedin_accept / linkedin_export_ready；offer 对应第 6 节“邮件识别”的 offer 状态，LinkedIn 两类按固定格式用规则识别、不发给模型）、`company`、`role`、`application_id`、`confidence`、`user_override`、`processed_at`、`summary`（JSON {zh, en}，一句话说明）、`deadline`（邮件里写的截止日期）、`classified_by`（rule / model / user）。后三列 2026-11-09 经用户同意新增，`db/database.py` 的 `ADDED_COLUMNS` 给已有数据库补列。
+**emails**：`gmail_id`、`thread_id`、`received_at`、`sender`、`subject`、`category`（received / rejection / assessment / interview / request_info / offer / suspicious / other / linkedin_accept / linkedin_export_ready；offer 对应第 6 节“邮件识别”的 offer 状态，LinkedIn 两类按固定格式用规则识别、不发给模型）、`company`、`role`、`application_id`、`confidence`、`user_override`。
 
 **contacts**：`linkedin_url`（唯一）、`first_name`、`last_name`、`company`、`position`、`connected_on`、`group`（classmate / uiuc_alumni / uchicago_staff / industry …）、`prev_company`、`imported_at`。
 **outreach**：`id`、`linkedin_url`、`name`、`company`、`title`、`reason`、`status`（want / invited / connected / talked / referred）、`note_draft`、`followup_draft`、`updated_at`。
@@ -273,10 +272,10 @@ ATS 适配器：`greenhouse`、`lever`、`ashby`（阶段 4），`workday`（阶
 
 ### 7.3 邮件
 
-- Gmail API，只用 `gmail.readonly`（D45：不改动 Gmail）。
+- Gmail API，权限 `gmail.readonly` + `gmail.modify`。
 - 先用 Gmail 搜索规则粗筛（招聘系统发件域、关键词），只把候选邮件交给模型，减少发给模型的内容。
 - 模型分类并抽取公司、岗位；在已申请的记录里模糊匹配，匹配不上进“待确认”让用户手动归类。
-- 动作（只在 dashboard 和数据库里，D45）：更新申请状态，每条带“在 Gmail 里打开”链接；笔试、面试、补材料邀请通知用户；识别 LinkedIn“邀请已接受”邮件并更新 outreach；识别 LinkedIn“数据导出已准备好”邮件并提醒用户下载；可疑邮件（要求付费、索要银行信息等）在 dashboard 上单独提醒。
+- 动作：更新申请状态；拒信打标签并归档（不删除）；笔试、面试、补材料邀请通知用户；识别 LinkedIn“邀请已接受”邮件并更新 outreach；识别 LinkedIn“数据导出已准备好”邮件并提醒用户下载；可疑邮件（要求付费、索要银行信息等）单独标记提醒。
 - 回复招聘方最多生成草稿，不发送。
 
 ### 7.4 人脉
@@ -404,7 +403,7 @@ Tailscale：用户的 Windows（运行 agent）、Mac、手机加入同一网络
 | 阶段 | 内容 | 验收标准 |
 |---|---|---|
 | 1 | 项目骨架、配置文件、数据库建表、迁移采集和打分、调度器、岗位页和今天页（只读） | 手动触发一次采集，岗位页显示按方向分类、有分数和理由的岗位；第二次运行能正确标出“今天新出现” |
-| 2 | Gmail 授权和邮件模块、我的申请看板 | 用真实邮箱跑一次，分类结果用户抽查认可；看板状态随之更新，每条邮件触发的变化都能一键跳到 Gmail 原邮件；Gmail 里没有任何改动（D45） |
+| 2 | Gmail 授权和邮件模块、我的申请看板 | 用真实邮箱跑一次，分类结果用户抽查认可；拒信被打标签归档；看板状态随之更新 |
 | 3 | 事实总表、知识库（导入旧答案）、知识库页、cover letter 生成和渲染、手动申请视图 | 对任一岗位生成一页 cover letter，事实核查通过；手动申请视图材料齐全 |
 | 4 | Greenhouse、Lever、Ashby 适配器；自动准备流水线；新问题流程（演练模式） | 对 3 个真实岗位完整填写到提交前一步并截图，新问题能进入待回答并在回答后继续；再用一批无关方向的岗位做填表准确度测试（D40），用户抽查认可 |
 | 5 | 检查页、分级、批量批准、提交闸门、操作日志；用户同意后关闭演练模式 | 闸门五项各有测试；用户亲自批准并成功提交第一份真实申请 |

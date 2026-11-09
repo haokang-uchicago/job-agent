@@ -21,24 +21,11 @@ def connect(path: Path = DB_PATH) -> sqlite3.Connection:
     return conn
 
 
-# Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS does not add them to an
-# existing database, so init_db adds any that are missing. Only ever append here.
-ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
-    "emails": [("summary", "TEXT"), ("deadline", "TEXT"), ("classified_by", "TEXT")],   # 2026-11-09, phase 2 step 4
-}
-
-
 def init_db(path: Path = DB_PATH, schema_path: Path = SCHEMA_PATH) -> list[str]:
     """Create all tables (idempotent: safe to run on an existing database). Returns table names."""
     conn = connect(path)
     try:
         conn.executescript(schema_path.read_text(encoding="utf-8"))
-        for table, cols in ADDED_COLUMNS.items():
-            have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
-            for name, kind in cols:
-                if name not in have:
-                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
-        conn.commit()
         return table_names(conn)
     finally:
         conn.close()
