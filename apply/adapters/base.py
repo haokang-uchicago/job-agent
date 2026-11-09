@@ -44,6 +44,11 @@ class Adapter:
             spage.page.wait_for_selector(self.ready, timeout=timeout)
         except Exception as e:                       # Playwright TimeoutError
             raise FormNotFound(f"no application form on {spage.page.url}") from e
+        try:                                         # the page's script takes over the form after it shows:
+            spage.page.wait_for_load_state("networkidle", timeout=15000)   # typing before that is wiped out
+        except Exception:
+            pass
+        spage.wait(500)
 
     def read(self, spage, data=None) -> Form:
         controls, captcha = scan(spage.page, self.entry, self.title)

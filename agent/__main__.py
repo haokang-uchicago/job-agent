@@ -16,6 +16,7 @@
     uv run python -m agent kb-list        # print the knowledge base
     uv run python -m agent cover-letter <job id | company words>   # write a cover letter into applications/<job>/
     uv run python -m agent resume-check   # compare changed resumes with the fact sheet now (D49; edits nothing)
+    uv run python -m agent form-fill <job id | company words> [--show] [--keep]   # fill a real form up to (never past) submit; screenshot
     uv run python -m agent form-read <job id | company words | url> [--show] [--json] [--answers]   # list a form's questions (and the answers it would give); fills nothing
 """
 from __future__ import annotations
@@ -402,6 +403,81 @@ def cmd_form_read(query: str, show: bool, as_json: bool, answers: bool = False) 
     return 0
 
 
+def cmd_form_fill(query: str, show: bool, keep: bool) -> int:
+    """Phase 4 step ④ check by hand: open, read, answer, fill, read back, screenshot. Never submits
+    (the guarded browser stops it); nothing is saved to the database yet (step ⑤)."""
+    import time
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from agent.facts import load_facts
+    from agent.paths import ROOT
+    from apply.adapters import FormNotFound, adapter_for
+    from apply.answers import option_chooser, plan_answers
+    from apply.browser import SafePage, browser
+    from apply.fill import fill_form
+    from apply.folders import copy_resume, folder_for_job, upload_copies
+    from db.database import connect
+    from kb.store import find_exact
+    from llm.client import from_env
+
+    cfg = load_config()
+    init_db()
+    conn = connect()
+    try:
+        row = _find_job(conn, query)
+        if row is None:
+            print(f"no open job matches {query!r}", file=sys.stderr)
+            return 1
+        adapter = adapter_for(row["url"])
+        if adapter is None:
+            print(f"no adapter for {row['url']} (phase 4: Greenhouse, Lever, Ashby)", file=sys.stderr)
+            return 1
+        now = datetime.now(ZoneInfo(cfg.schedule.timezone))
+        folder = folder_for_job(conn, row["id"], now)
+        d = cfg.directions.get(row["direction"]) if row["direction"] else None
+        resume = ROOT / d.resume if d and d.resume and (ROOT / d.resume).exists() else None
+        if resume:
+            copy_resume(folder, resume)
+        name = find_exact(conn, "Full name")
+        files = upload_copies(folder, name.answer if name else None,
+                              {"resume": folder / "resume.pdf", "cover_letter": folder / "cover_letter.pdf"})
+        job = {k: row[k] for k in ("company", "title", "job_type", "jd_text")}
+        llm, facts = from_env(cfg.models), load_facts()
+        print(f"Filling {row['company']} - {row['title']} ({'window' if show else 'background'}; it will not submit) ...", flush=True)
+        t = time.time()
+        with browser(visible=show) as ctx:
+            sp = SafePage(ctx.new_page(), row["url"], shots_dir=folder / "screenshots")
+            try:
+                data = adapter.open(sp, row["url"], company=row["company"])
+            except FormNotFound as e:
+                print(f"Could not open the form: {e}", file=sys.stderr)
+                return 1
+            form = adapter.read(sp, data)
+            plan = plan_answers(form, conn, llm, job, facts)
+            form, plan, rep = fill_form(sp, form, plan, files, reread=lambda: adapter.read(sp, data),
+                                        planner=lambda f: plan_answers(f, conn, llm, job, facts), chooser=option_chooser(llm))
+            print(f"Done in {time.time() - t:.0f} s. Still on the form: {sp.page.url}")
+            for f in rep.filled:
+                got = " / ".join(f.got) if isinstance(f.got, list) else (f.got or "")
+                print(f"  {'✓' if f.ok else '✗'} {f.label[:70]}: {got[:80]!r}" + (f"   ({f.note})" if f.note else ""))
+            for a in plan.answers:
+                if a.status == "ask":
+                    print(f"  ? {a.label[:70]}: for you to answer")
+            for x in rep.page_filled:
+                print(f"  ! left blank, but the page filled it by itself: {x}")
+            if rep.new_fields:
+                print(f"  appeared after an answer: {rep.new_fields}")
+            print(f"Required and still empty: {rep.missing_required or 'none'}")
+            print(f"Blocked submits: {rep.blocked_submits} {rep.blocked_submit_log or ''}; blocked requests: {rep.blocked_requests or 'none'}")
+            print(f"Screenshot: {', '.join(rep.screenshots)}")
+            if keep and show:
+                input("The window stays open for you to look (it cannot submit). Press Enter to close it. ")
+    finally:
+        conn.close()
+    return 0
+
+
 def _print_answers(form, job: dict) -> int:
     """What the agent would answer (task form_match / open_question); saves nothing, fills nothing."""
     import time
@@ -583,6 +659,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("resume-check", help="compare changed resumes with the fact sheet now (edits nothing)")
     cl = sub.add_parser("cover-letter", help="write a cover letter for one job into applications/")
     cl.add_argument("query", help="a job id (or its start), or words from the company and title")
+    ff = sub.add_parser("form-fill", help="fill a real form up to, never past, submit; read it back; screenshot")
+    ff.add_argument("query", help="a job id (or its start), or words from the company and title")
+    ff.add_argument("--show", action="store_true", help="open a window you can watch (default: in the background)")
+    ff.add_argument("--keep", action="store_true", help="with --show: keep the window open until you press Enter")
     fr = sub.add_parser("form-read", help="open a job's application form and list its questions (fills nothing)")
     fr.add_argument("query", help="a job id (or its start), words from the company and title, or the job's URL")
     fr.add_argument("--show", action="store_true", help="open a window you can watch (default: in the background)")
@@ -608,6 +688,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_resume_check()
     if args.cmd == "cover-letter":
         return cmd_cover_letter(args.query)
+    if args.cmd == "form-fill":
+        return cmd_form_fill(args.query, args.show, args.keep)
     if args.cmd == "form-read":
         return cmd_form_read(args.query, args.show, args.json, args.answers)
     if args.cmd == "kb-import":

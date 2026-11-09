@@ -82,3 +82,19 @@ def copy_resume(folder: Path, resume: Path) -> Path:
     dest = folder / "resume.pdf"
     shutil.copy2(resume, dest)
     return dest
+
+
+def upload_copies(folder: Path, full_name: str | None, files: dict[str, Path]) -> dict[str, Path]:
+    """Copies named for the recruiter ("Alex_Example_Resume.pdf"), in <folder>/upload/: the system
+    shows them the file name, and "resume.pdf" says nothing. Missing files are left out."""
+    who = re.sub(r"[^A-Za-z0-9]+", "_", full_name or "").strip("_")
+    names = {"resume": "Resume", "cover_letter": "Cover_Letter"}
+    out = {}
+    for kind, src in files.items():
+        if src is None or not Path(src).exists():
+            continue
+        dest = folder / "upload" / f"{who + '_' if who else ''}{names.get(kind, kind)}{Path(src).suffix}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest)
+        out[kind] = dest
+    return out

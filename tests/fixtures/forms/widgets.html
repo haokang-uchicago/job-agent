@@ -1,0 +1,85 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Widgets test form</title></head>
+<body>
+<!-- Made-up form with the kinds of controls the three hiring systems use. Small scripts copy how
+     each picker behaves (react-select, a server-searched picker, Ashby's yes/no buttons). -->
+<form id="application-form" action="/apply" method="post">
+  <div class="field-wrapper"><label for="first_name">First Name*</label><input id="first_name" type="text" aria-required="true"></div>
+  <div class="field-wrapper"><label for="email">Email*</label><input id="email" type="email" aria-required="true"></div>
+  <div class="field-wrapper"><label for="phone">Phone*</label><input id="phone" type="tel" aria-required="true"></div>
+  <div class="field-wrapper"><label for="why">Why us?</label><textarea id="why" maxlength="500"></textarea></div>
+  <div class="field-wrapper"><label for="deg">Degree level*</label>
+    <select id="deg" required><option value="">Select...</option><option value="1">Bachelor</option><option value="2">Masters</option><option value="3">PhD</option></select></div>
+
+  <fieldset class="field-wrapper"><legend>Are you authorized to work in the US?*</legend>
+    <label><input type="radio" name="auth" value="yes" required> Yes</label>
+    <label><input type="radio" name="auth" value="no" required> No</label></fieldset>
+  <div id="followup" class="field-wrapper" hidden></div>
+
+  <fieldset class="field-wrapper"><legend>Languages</legend>
+    <label><input type="checkbox" name="langs[]" value="en"> English</label>
+    <label><input type="checkbox" name="langs[]" value="zh"> Mandarin</label>
+    <label><input type="checkbox" name="langs[]" value="fr"> French</label></fieldset>
+
+  <div class="field-wrapper"><label><input type="checkbox" id="terms" name="terms"> I agree to the privacy notice</label></div>
+
+  <!-- react-select: fixed list -->
+  <div class="field-wrapper"><label for="q_sponsor">Will you require sponsorship?*</label>
+    <div class="select__control"><div class="select__value-container"><div class="select__single-value"></div>
+      <input id="q_sponsor" role="combobox" aria-autocomplete="list" aria-required="true" autocomplete="off"></div></div></div>
+
+  <!-- react-select: searched on a server (answers after a delay, "Loading..." first) -->
+  <div class="field-wrapper"><label for="school--0">School*</label>
+    <div class="select__control"><div class="select__value-container"><div class="select__single-value"></div>
+      <input id="school--0" role="combobox" aria-autocomplete="list" aria-required="true" autocomplete="off" data-remote="1"></div></div></div>
+
+  <!-- Ashby yes/no -->
+  <div data-field-path="yn1"><label for="yn1">Are you willing to relocate?</label>
+    <div class="ashby-application-form-input-yesno"><button type="button" aria-pressed="false" data-option="yes">Yes</button><button type="button" aria-pressed="false" data-option="no">No</button></div>
+    <input type="checkbox" tabindex="-1" name="yn1" hidden></div>
+
+  <div class="field-wrapper"><label for="grad">Graduation date*</label><input id="grad" type="text" placeholder="Pick date..." aria-required="true"></div>
+
+  <div class="field-wrapper"><label for="resume">Resume/CV*</label><input id="resume" type="file" aria-required="true"><span class="filename"></span></div>
+  <div class="field-wrapper"><label for="cover_letter">Cover Letter</label><input id="cover_letter" type="file"><span class="filename"></span></div>
+
+  <button type="submit" id="submit">Submit application</button>
+</form>
+<div id="menus"></div>
+<script>
+const LISTS = {q_sponsor: ['Yes', 'No'], 'school--0': ['Chicago State University', 'University of Chicago', 'University of Illinois Chicago']};
+document.querySelectorAll('input[role=combobox]').forEach(inp => {
+  const value = inp.parentElement.querySelector('.select__single-value');
+  const render = (items) => {
+    let menu = document.getElementById(inp.id + '-listbox');
+    if (!menu) { menu = document.createElement('div'); menu.id = inp.id + '-listbox'; menu.setAttribute('role', 'listbox');
+                 document.getElementById('menus').appendChild(menu); inp.setAttribute('aria-controls', menu.id); }
+    menu.innerHTML = '';
+    items.forEach((t, i) => {
+      const o = document.createElement('div'); o.setAttribute('role', 'option'); o.id = `react-select-${inp.id}-option-${i}`; o.textContent = t;
+      o.addEventListener('click', () => { value.textContent = t; inp.value = ''; menu.innerHTML = ''; });
+      menu.appendChild(o);
+    });
+  };
+  inp.addEventListener('input', () => {
+    const q = inp.value.toLowerCase();
+    const hits = LISTS[inp.id].filter(t => t.toLowerCase().includes(q));
+    if (inp.dataset.remote) { render([]); const m = document.getElementById(inp.id + '-listbox'); m.innerHTML = '<div role="option">Loading...</div>';
+                              setTimeout(() => render(hits), 600); }
+    else render(hits);
+  });
+});
+document.querySelectorAll('[data-field-path] button').forEach(b => b.addEventListener('click', () => {
+  b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', 'false'));
+  b.setAttribute('aria-pressed', 'true');
+}));
+document.querySelectorAll('input[type=file]').forEach(f => f.addEventListener('change', () => {
+  f.parentElement.querySelector('.filename').textContent = f.files[0] ? f.files[0].name : '';
+}));
+document.querySelectorAll('input[name=auth]').forEach(r => r.addEventListener('change', () => {
+  const box = document.getElementById('followup');
+  if (r.value === 'no' && r.checked) { box.hidden = false; box.innerHTML = '<label for="why_not">Please explain your work status*</label><input id="why_not" type="text" aria-required="true">'; }
+  else if (r.checked) { box.hidden = true; box.innerHTML = ''; }
+}));
+</script>
+</body></html>

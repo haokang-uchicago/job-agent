@@ -14,6 +14,8 @@
      Lever /apply, Ashby's submit action, anything with "submit" / "applications" in it) are
      aborted. Some sites submit with a background request and no <form>, which lock 1 cannot see.
 - Navigation only to the job's own URL and known hiring-system domains (DESIGN §9.2).
+- Never `time.sleep()` while a page is open: every request passes through lock 4 in this
+  thread, so a sleeping thread stalls the page ("Loading..." forever). Use `SafePage.wait()`.
 """
 from __future__ import annotations
 
@@ -42,16 +44,19 @@ GUARD_JS = r"""
   window.__agentGuard = true;
   window.__agentSubmitAllowed = false;
   window.__agentBlockedSubmits = 0;
+  window.__agentBlockedLog = [];                    // which form, to where: a page's own widgets submit too
+  const note = (f, how) => { window.__agentBlockedSubmits += 1;
+    try { window.__agentBlockedLog.push(how + ' ' + (f.getAttribute('action') || f.action || '') + (f.id ? ' #' + f.id : '')); } catch (e) {} };
   const block = (e) => {
     if (window.__agentSubmitAllowed) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    window.__agentBlockedSubmits += 1;
+    note(e.target, 'submit');
   };
   window.addEventListener('submit', block, true);
   const ps = HTMLFormElement.prototype;
   const origSubmit = ps.submit, origRequest = ps.requestSubmit;
-  ps.submit = function () { if (window.__agentSubmitAllowed) return origSubmit.call(this); window.__agentBlockedSubmits += 1; };
-  ps.requestSubmit = function (s) { if (window.__agentSubmitAllowed) return origRequest.call(this, s); window.__agentBlockedSubmits += 1; };
+  ps.submit = function () { if (window.__agentSubmitAllowed) return origSubmit.call(this); note(this, 'form.submit()'); };
+  ps.requestSubmit = function (s) { if (window.__agentSubmitAllowed) return origRequest.call(this, s); note(this, 'requestSubmit()'); };
 })();
 """
 
@@ -75,7 +80,14 @@ class SubmitBlocked(Exception):
     """Something tried to submit an application outside apply/submit.py."""
 
 
+# File storage the systems upload attachments to before submit (Greenhouse: S3). A file lands there;
+# no application can be sent that way (D55).
+FILE_STORAGE = re.compile(r"^https://[^/]*(\.s3[.-][^/]*amazonaws\.com|s3\.amazonaws\.com|storage\.googleapis\.com|\.blob\.core\.windows\.net)/", re.I)
+
+
 def looks_like_submission(url: str, body: str) -> bool:
+    if FILE_STORAGE.match(url):
+        return False
     if SUBMIT_REQUEST.search(url.split("?", 1)[0]):  # the address itself says submit / apply: always blocked
         return True
     ops = [a or b for a, b in GRAPHQL_OP.findall(url + " " + body)]
@@ -130,17 +142,17 @@ class SafePage:
         return self.page.goto(url, wait_until=kw.pop("wait_until", "domcontentloaded"), **kw)
 
     # ------------------------------------------------ input
-    def _looks_like_submit(self, locator) -> bool:
+    def _looks_like_submit(self, locator, timeout: float | None = None) -> bool:
         info = locator.evaluate("""el => ({tag: el.tagName, type: (el.getAttribute('type') || '').toLowerCase(),
             text: (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 80),
-            inForm: !!el.closest('form'), role: el.getAttribute('role') || ''})""")
+            inForm: !!el.closest('form'), role: el.getAttribute('role') || ''})""", timeout=timeout)
         if info["type"] == "submit" or (info["tag"] == "BUTTON" and info["inForm"] and info["type"] in ("", "submit")
                                         and SUBMIT_WORDS.search(info["text"])):
             return True
         return bool(SUBMIT_WORDS.search(info["text"])) and info["tag"] in ("BUTTON", "INPUT", "A")
 
     def click(self, locator, **kw):
-        if self._looks_like_submit(locator):
+        if self._looks_like_submit(locator, kw.get("timeout")):
             raise SubmitBlocked("refusing to click a submit control (only apply/submit.py may submit)")
         return locator.click(**kw)
 
@@ -153,6 +165,13 @@ class SafePage:
 
     def fill(self, locator, value: str):
         return locator.fill(value)
+
+    def type(self, locator, text: str, delay: int = 40):
+        """Key by key, for search boxes that react to typing."""
+        return locator.press_sequentially(text, delay=delay)
+
+    def wait(self, ms: int):
+        self.page.wait_for_timeout(ms)
 
     def upload(self, locator, path: Path):
         return locator.set_input_files(str(path))
@@ -170,6 +189,9 @@ class SafePage:
     def blocked_submits(self) -> int:
         return self.page.evaluate("window.__agentBlockedSubmits || 0")
 
+    def blocked_log(self) -> list[str]:
+        return self.page.evaluate("window.__agentBlockedLog || []")
+
 
 @contextmanager
 def browser(visible: bool = True, profile_dir: Path = PROFILE_DIR, slow_mo: int | None = None,
@@ -183,6 +205,7 @@ def browser(visible: bool = True, profile_dir: Path = PROFILE_DIR, slow_mo: int 
             str(profile_dir), channel="chrome", headless=not visible,
             slow_mo=slow_mo if slow_mo is not None else (120 if visible else 0),   # visible: slow enough to watch
             viewport={"width": 1280, "height": 900}, accept_downloads=False,
+            locale="en-US",                                  # forms and date pickers in English, whatever the computer's language
             args=["--disable-features=Translate", "--no-first-run", "--no-default-browser-check"])
         ctx.add_init_script(GUARD_JS)
         if visible if banner is None else banner:

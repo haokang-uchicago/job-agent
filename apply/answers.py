@@ -57,6 +57,7 @@ class Answer(BaseModel):
     sources: list[str] = PField(default_factory=list)  # fact ids behind a generated answer
     problems: list[str] = PField(default_factory=list)  # what the user should look at
     note: str = ""
+    picked: str | None = None                 # filled in by the filler: the picker option it clicked
 
 
 class Plan(BaseModel):
@@ -324,3 +325,24 @@ def save_plan(conn: sqlite3.Connection, application_id: str, form: Form, plan: P
         if a.status == "ask":
             pending.append(add_pending(conn, a.label, now, application_id=application_id, field_type=a.kind, options=options))
     return pending
+
+
+class Pick(BaseModel):
+    index: int | None = None
+    confidence: float = PField(default=0, ge=0, le=1)
+
+
+def option_chooser(llm, min_conf: float = 0.7):
+    """For the filler: when a picker's list has no option with the answer's words, the model may pick
+    the option that means the same (never for sensitive questions; the filler checks that)."""
+    def choose(f: Field, wanted: str, options: list[str]) -> int | None:
+        listed = "\n".join(f"{i}. {o.splitlines()[0]}" for i, o in enumerate(options[:200]))
+        data = f"QUESTION: {f.label}\nANSWER: {wanted}\nOPTIONS:\n{listed}\n"
+        try:
+            p = llm.ask("form_match", load_prompt("option_pick"), data, Pick, max_tokens=500)
+        except LLMError:
+            return None
+        if p.index is None or not 0 <= p.index < min(len(options), 200) or p.confidence < min_conf:
+            return None
+        return p.index
+    return choose
