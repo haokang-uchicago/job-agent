@@ -33,6 +33,53 @@ from kb.store import find_exact, normalize
 
 log = logging.getLogger("job-agent.prepare")
 
+# What the application being prepared right now is doing, for the dashboard (same process as the
+# scheduler under `agent run`): {app_id: {"step": ..., "done": n, "total": m}}.
+PROGRESS: dict[str, dict] = {}
+REQUESTS_KEY = "prepare_requests"      # settings: {app_id: {"visible": bool, "at": ts}} -- "start now" from the dashboard
+STOPPED_KEY = "prepare_stopped"        # settings: {"at": ts, "reason": ...} -- the circuit breaker tripped (§9.3)
+
+
+def _setting(conn, key: str):
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    try:
+        return json.loads(row["value"]) if row else None
+    except ValueError:
+        return None
+
+
+def _put_setting(conn, key: str, value) -> None:
+    if value is None:
+        conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+    else:
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                     (key, json.dumps(value, ensure_ascii=False)))
+
+
+def requests(conn) -> dict[str, dict]:
+    return _setting(conn, REQUESTS_KEY) or {}
+
+
+def request_now(conn, app_id: str, visible: bool | None, now: datetime) -> None:
+    """The user asked for this application to be prepared next (optionally watching or not). The caller commits."""
+    reqs = requests(conn)
+    reqs[app_id] = {"visible": visible, "at": now.isoformat(timespec="seconds")}
+    _put_setting(conn, REQUESTS_KEY, reqs)
+
+
+def _drop_request(conn, app_id: str) -> None:
+    reqs = requests(conn)
+    if reqs.pop(app_id, None) is not None:
+        _put_setting(conn, REQUESTS_KEY, reqs or None)
+
+
+def stopped(conn) -> dict | None:
+    return _setting(conn, STOPPED_KEY)
+
+
+def clear_stopped(conn) -> None:
+    _put_setting(conn, STOPPED_KEY, None)
+
 
 def _log(conn, now: datetime, action: str, app_id: str | None, detail: dict) -> None:
     conn.execute("INSERT INTO action_log (ts, actor, action, application_id, detail) VALUES (?, 'agent', ?, ?, ?)",
@@ -116,22 +163,43 @@ def _documents(conn, app_id: str, now: datetime, items: list[tuple[str, Path]]) 
 def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, facts, cfg: AppConfig, now: datetime,
             apps_root: Path = APPS_DIR, write_letter=None) -> dict:
     """Prepare one application in an open guarded browser context. Returns a summary; the status is saved."""
-    from apply.adapters import FormNotFound, adapter_for
-    from apply.answers import option_chooser, plan_answers, save_plan
-    from apply.browser import SafePage
-    from apply.fill import fill_form
-
     app = conn.execute("SELECT * FROM applications WHERE id = ?", (app_id,)).fetchone()
     job = conn.execute("SELECT * FROM jobs WHERE id = ?", (app["job_id"],)).fetchone()
     jobd = {k: job[k] for k in ("company", "title", "job_type", "jd_text")}
     _set_status(conn, app_id, now, "preparing")
     conn.commit()
+    PROGRESS[app_id] = {"step": "start"}
+    try:
+        return _prepare(conn, app_id, app, job, jobd, ctx, llm, facts, cfg, now, apps_root, write_letter)
+    finally:
+        PROGRESS.pop(app_id, None)
 
-    def takeover(reason: str, extra: dict | None = None) -> dict:
+
+def _prepare(conn, app_id, app, job, jobd, ctx, llm, facts, cfg, now, apps_root, write_letter) -> dict:
+    from apply.adapters import FormNotFound, adapter_for
+    from apply.answers import option_chooser, plan_answers, save_plan
+    from apply.browser import SafePage
+    from apply.fill import fill_form
+
+    files: dict[str, Path] = {}
+
+    def step(name: str, **kw) -> None:
+        PROGRESS[app_id] = {"step": name, **kw}
+
+    def takeover(reason: str, extra: dict | None = None, shot: Path | None = None) -> dict:
         _set_status(conn, app_id, now, "needs_takeover", takeover_reason=reason, prepared_at=now.isoformat(timespec="seconds"))
+        if shot:                                      # where it stopped, next to the files made so far
+            _documents(conn, app_id, now, [(k, v) for k, v in files.items() if k in ("resume", "cover_letter")]
+                       + [("screenshot", shot)])
         _log(conn, now, "prepare_needs_takeover", app_id, {"reason": reason, **(extra or {})})
         conn.commit()
         return {"status": "needs_takeover", "reason": reason}
+
+    def stop_shot(sp) -> Path | None:
+        try:
+            return sp.screenshot("stopped")
+        except Exception:
+            return None
 
     folder = folder_for_job(conn, job["id"], now, apps_root)
     conn.commit()
@@ -142,6 +210,7 @@ def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, facts, cfg: AppConf
     copy_resume(folder, resume)
     letter_note = None
     if not (folder / "cover_letter.pdf").exists():
+        step("cover_letter")
         try:
             if write_letter is not None:
                 write_letter(conn, job["id"], folder)
@@ -158,18 +227,23 @@ def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, facts, cfg: AppConf
 
     adapter = adapter_for(job["url"])
     page = ctx.new_page()
+    sp = None
     try:
         sp = SafePage(page, job["url"], shots_dir=folder / "screenshots")
+        step("open")
         try:
             data = adapter.open(sp, job["url"], company=job["company"])
             form = adapter.read(sp, data)
         except FormNotFound as e:
-            return takeover(f"the form could not be opened: {e}")
+            return takeover(f"the form could not be opened: {e}", shot=stop_shot(sp))
+        step("answers", total=len(form.fields))
         plan = plan_answers(form, conn, llm, jobd, facts)
+        step("fill", done=0, total=len(form.fields))
         form, plan, rep = fill_form(sp, form, plan, files, reread=lambda: adapter.read(sp, data),
-                                    planner=lambda f: plan_answers(f, conn, llm, jobd, facts), chooser=option_chooser(llm))
+                                    planner=lambda f: plan_answers(f, conn, llm, jobd, facts), chooser=option_chooser(llm),
+                                    progress=lambda done, total: step("fill", done=done, total=total))
     except Exception as e:                            # a page that broke under us: the user takes over
-        return takeover(f"filling stopped: {type(e).__name__}: {str(e)[:200]}")
+        return takeover(f"filling stopped: {type(e).__name__}: {str(e)[:200]}", shot=stop_shot(sp) if sp else None)
     finally:
         page.close()
 
@@ -240,35 +314,80 @@ def answered(conn: sqlite3.Connection, pending_id: int, kb_id: int, now: datetim
 
 # ---------------------------------------------------------------- the queue
 
+def queue_order(conn: sqlite3.Connection, cfg: AppConfig, now: datetime, skip: set[str] = frozenset()) -> list[tuple[str, str]]:
+    """What the queue does next, in order: ("app", id) for applications the user asked for now, then
+    applications back in `preparing` (answered, retried, or interrupted), oldest first; ("job", id) for
+    eligible new jobs, best score first."""
+    reqs = requests(conn)
+    preparing = [r["id"] for r in conn.execute("SELECT id FROM applications WHERE status = 'preparing' ORDER BY last_event_at, id")]
+    asked = sorted((a for a in preparing if a in reqs), key=lambda a: reqs[a].get("at") or "")
+    out = [("app", a) for a in asked] + [("app", a) for a in preparing if a not in reqs]
+    out += [("job", j["id"]) for j in eligible_jobs(conn, cfg, now)]
+    return [x for x in out if x[1] not in skip]
+
+
 def run_queue(conn: sqlite3.Connection, cfg: AppConfig, now, llm, facts, visible: bool | None = None,
               open_browser=None, stop=None, max_failures: int = 3) -> list[dict]:
-    """Applications back in `preparing` first (answered, or interrupted), then eligible new jobs, best
-    score first, one after another in one browser. Stops early when the agent is paused (`stop()`),
-    or after `max_failures` takeovers in a row (circuit breaker, §9.3 — not a quantity limit, D4)."""
-    resumed = [r["id"] for r in conn.execute("SELECT id FROM applications WHERE status = 'preparing' ORDER BY last_event_at")]
-    new_jobs = eligible_jobs(conn, cfg, now())
-    if not resumed and not new_jobs:
+    """Prepare one application after another (queue_order, looked at again after each one, so a
+    "start now" or an answered question is picked up). Stops early when the agent is paused
+    (`stop()`), or after `max_failures` takeovers in a row: the circuit breaker (§9.3 -- not a quantity
+    limit, D4) keeps auto-preparing off until the user turns it back on; meanwhile only what the user
+    asks for ("start now", "try again") is prepared."""
+    def order_now():
+        order = queue_order(conn, cfg, now(), skip=done)
+        if stopped(conn):
+            asked = requests(conn)
+            order = [x for x in order if x[1] in asked]
+        return order
+    done: set[str] = set()
+    if not order_now():
         return []
     if open_browser is None:
         from apply.browser import browser
         open_browser = browser
-    vis = cfg.preferences.application.fill_visible if visible is None else visible
+    default_vis = cfg.preferences.application.fill_visible if visible is None else visible
     results, failures = [], 0
-    with open_browser(visible=vis) as ctx:
-        todo = [("resume", a) for a in resumed] + [("new", j) for j in new_jobs]
-        for kind, item in todo:
+    cm, ctx, ctx_vis = None, None, None
+    try:
+        while True:
             if stop is not None and stop():
-                log.info("prepare queue: paused, %d left", len(todo) - len(results))
+                log.info("prepare queue: paused")
                 break
-            app_id = item if kind == "resume" else start_application(conn, item, now())
-            r = prepare(conn, app_id, ctx, llm, facts, cfg, now())
+            order = order_now()
+            if not order:
+                break
+            kind, item = order[0]
+            if kind == "job":
+                job = conn.execute("SELECT * FROM jobs WHERE id = ?", (item,)).fetchone()
+                app_id = start_application(conn, job, now())
+            else:
+                app_id = item
+            done.add(item)
+            done.add(app_id)
+            req = requests(conn).get(app_id)
+            vis = req["visible"] if req and req.get("visible") is not None else default_vis
+            if ctx is None or vis != ctx_vis:         # one browser for the run; a new one only to switch watching / not
+                if cm is not None:
+                    cm.__exit__(None, None, None)
+                cm = open_browser(visible=vis)
+                ctx, ctx_vis = cm.__enter__(), vis
+            try:
+                r = prepare(conn, app_id, ctx, llm, facts, cfg, now())
+            finally:                                  # kept while it runs: the dashboard shows "watch it" or not
+                _drop_request(conn, app_id)
+                conn.commit()
             r["application_id"] = app_id
             results.append(r)
             log.info("prepared %s: %s", app_id[:8], r["status"])
             failures = failures + 1 if r["status"] == "needs_takeover" else 0
-            if failures >= max_failures:
-                _log(conn, now(), "prepare_paused", None, {"reason": f"{failures} applications in a row could not be prepared"})
+            if failures >= max_failures and not stopped(conn):
+                reason = f"{failures} applications in a row could not be prepared"
+                _put_setting(conn, STOPPED_KEY, {"at": now().isoformat(timespec="seconds"), "reason": reason})
+                _log(conn, now(), "prepare_paused", None, {"reason": reason})
                 conn.commit()
                 log.warning("prepare queue stopped: %d takeovers in a row", failures)
                 break
+    finally:
+        if cm is not None:
+            cm.__exit__(None, None, None)
     return results

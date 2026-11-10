@@ -167,10 +167,17 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, facts=Non
             continue
         hit = find_exact(conn, f.label, company)
         if hit and not f.searchable:
-            if f.kind in ("choice", "multi_choice", "checkbox") and f.options:
+            if f.kind == "multi_choice" and f.options:
+                parts = [x for x in re.split(r"\s*;\s*", hit.answer) if x]       # "Mandarin; Cantonese"
+                picked = [pick_option(x, f.options) for x in parts]
+                if parts and all(picked):
+                    a.value, a.values = None, list(dict.fromkeys(picked))
+                    a.source, a.kb_id, a.confidence = "kb_exact", hit.id, 1.0
+                    continue
+            elif f.kind in ("choice", "checkbox") and f.options:
                 opt = pick_option(hit.answer, f.options)
                 if opt:
-                    a.value, a.values = (None, [opt]) if f.kind == "multi_choice" else (opt, [])
+                    a.value, a.values = opt, []
                     a.source, a.kb_id, a.confidence = "kb_exact", hit.id, 1.0
                     continue
             elif f.kind not in ("choice", "multi_choice", "checkbox", "date", "number"):

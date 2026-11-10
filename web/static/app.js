@@ -1,5 +1,6 @@
-// Dashboard: 今天, 岗位 and 我的申请. Data comes from /api/*; the only writes are the user's own
-// actions (我已申请, status, 待确认 sorting, undo), each logged on the server.
+// Dashboard: 今天, 岗位 (with 自动申请 and 手动申请 in the job panel), 我的申请 and 知识库. Data comes from
+// /api/*; the only writes are the user's own actions (我已申请, status, 待确认 sorting, undo, answers,
+// start / retry an auto application, pause / resume / quit the agent), each logged on the server.
 // The page language (中文 / EN, D41) is the only thing kept in localStorage.
 const TAG = {DS: 't-purple', DE: 't-teal', AI_E: 't-magenta', PM: 't-cyan', DA: 't-blue', ML: 't-green'};
 const KIND_TAG = {assessment: 't-purple', interview: 't-teal', request_info: 't-warm', offer: 't-green', suspicious: 't-red',
@@ -99,7 +100,6 @@ const STR = {
     navKb: '知识库', kbSub: n => `${n} 条答案，申请表遇到相同的问题会直接用。敏感问题只用你确认过的答案`,
     kbAskTitle: '等你回答', kbAskHint: '自动申请遇到没答案的问题时，也会出现在这里', kbSaved: '已记录的答案',
     kbSearch: '搜索问题或答案', kbNoAsk: '现在没有等你回答的问题。',
-    kbFrom: (co, t) => `来自 ${co} · ${t} 的申请表，这份申请停在这一步等你`,
     kbEarlySum: n => `还有 ${n} 个问题没有答案，可以提前填；不填的话申请时遇到再问你`,
     kbSensitiveNote: '敏感问题：以后只会用你填的这个答案，不会让模型猜。', kbEarlyNote: '现在填好，以后申请表遇到就不用再问你。',
     kbYourAnswer: '你的回答', kbScopeAll: '以后都用这个答案', kbScopeCo: co => `只用于 ${co}`,
@@ -108,6 +108,67 @@ const STR = {
     kbFilter: {all: '全部', fixed: '固定信息', standard: '通用', company: '公司专用', sensitive: '敏感'},
     kbHQ: '问题', kbHA: '答案', kbHC: '分类', kbNone: '没有符合条件的答案。',
     kbConfirmDelete: q => `确定删除这条答案吗？\n${q}\n删除后申请表遇到这个问题会重新问你。`,
+    // 自动申请 and the pause switch (phase 4 step ⑥)
+    pauseBtn: '暂停 ▾', resumeAgent: '继续', pauseT: '暂停 agent',
+    pauseD: '不再采集、不读邮件、不准备新申请；正在填的这一份填完就停。dashboard 照常能用。',
+    quitT: '退出 agent', quitD: '关掉后台程序。下次双击桌面上的 Job Agent 再启动。',
+    quitWebOnly: '现在只开了网页（没有定时任务），在运行它的终端里按 Ctrl+C 关掉。',
+    quitConfirm: '退出 agent？之后定时任务都不跑，直到你从桌面再启动它。',
+    quitDone: 'agent 已退出', quitDoneText: '这个窗口可以关了。下次双击桌面上的 Job Agent 再启动；错过的任务启动时会补跑。',
+    pausedStatus: t => `已暂停（${t} 起）`, pausedTitle: 'agent 已暂停',
+    pausedText: t => `${t} 起。继续之前不采集、不读邮件、不准备新申请。`,
+    autoTag: {queued: n => (n ? `排队中（第 ${n} 个）` : '排队中'), preparing: () => '正在填写…', needs_answer: n => `等你回答 ${n}`,
+              needs_takeover: () => '需要接手', ready: () => '已填好'},
+    kAnswer: '等你回答', kTakeover: '需要接手', kFilled: '已填好', kStopped: '自动准备停了',
+    autoWaiting: (a, q) => `${a} 份自动申请在等你回答：${q} 个问题（几份都问的只问一次）`,
+    autoWaitingSub: cos => `${cos}。回答后 agent 自动回去填上`, goAnswer: '去回答',
+    takeoverWhy: {form: '打不开申请表，agent 停下了', broke: '填的时候页面出了问题，agent 停下了', stuck: '有必填题填不上，agent 停下了',
+                  resume: '这个方向还没设简历', other: 'agent 停下了'},
+    takeoverSub: why => `${why}。材料都准备好了，可以手动申请`,
+    filledOne: '已填好，停在提交前一步', filledRow: n => `${n} 份已填好，停在提交前一步`,
+    lookN: n => (n ? `有 ${n} 项需要你看一眼` : '全是知识库原答案'),
+    stoppedRow: '自动准备停了：连续 3 份都需要接手',
+    stoppedSub: '可能是网站有变化。看过这几份后可以重新打开；你在岗位详情里点的“现在开始”照常会做。', prepareOn: '继续自动准备',
+    autoBtn: {idle: '自动申请', queued: '自动申请 · 排队中', preparing: '自动申请 · 正在填写', needs_answer: n => `自动申请 · 等你回答 ${n}`,
+              needs_takeover: '自动申请 · 需要接手', ready: '自动申请 · 已填好', unsupported: ats => `自动申请（${ats || '这个系统'}还不支持）`},
+    autoTitle: '自动申请',
+    autoIntro: 'agent 会选简历、写 cover letter、打开申请页填好每个问题，停在提交前一步。知识库里没有答案的问题会停下来问你。不会提交。',
+    whileFill: '填写时', watch: '看着它填', watchD: '会弹出浏览器窗口，填的时候别点它', bg: '后台填', bgD: '看不到窗口，填完可以看截图', dflt: '（默认）',
+    inLine: n => `现在排在第 ${n} 个，轮到时自动开始；也可以现在就开始。`,
+    stepResume: '选择简历', resumeIs: r => `${r} 简历`, stepLetter: '写 cover letter', letterOk: '一页，事实核查通过',
+    letterLook: p => `需要你看一眼：${p}`, letterNone: '还没写', letterWriting: '正在写…', preview: '预览',
+    stepFill: '填写申请表', stepFillStop: '填写申请表：停下了',
+    waitTurn: n => (n ? `排在第 ${n} 个` : '等前面的填完'), waitPaused: 'agent 已暂停，继续后才开始',
+    prog: {start: '准备中…', cover_letter: '准备中…', open: '正在打开申请页…', answers: m => `正在匹配答案（共 ${m} 题）…`,
+           fill: (d, m) => `正在填第 ${d} / ${m} 题…`},
+    progWatch: '浏览器窗口里能看到',
+    fillCounts: c => `${c.total} 题：` + [c.kb_exact + c.files ? `${c.kb_exact + c.files} 个用知识库原答案和文件` : '',
+      c.kb_semantic ? `${c.kb_semantic} 个用相近答案` : '', c.generated ? `${c.generated} 个 agent 写的` : '',
+      c.ask ? `${c.ask} 个空着等你` : '', c.blank ? `${c.blank} 个选填题留空` : ''].filter(Boolean).join('，'),
+    shot: '看截图',
+    stepAsk: '回答新问题', stepAskN: n => `回答 ${n} 个新问题`, askOnly: '表单里有知识库答不了的题才需要', askNone: '没有要你回答的',
+    askHint: '回答会存进知识库。全部答完 agent 会重新打开申请页填上。',
+    stepSubmit: '你检查后提交', submitNo: '没有你的批准不会提交',
+    submitNow: '停在提交前一步。检查和提交在阶段 5 加上；现在是演练模式，不会提交。',
+    takeoverNote: '简历、cover letter 和用到的答案都在这份申请的文件夹里，手动申请很快。连续 3 份需要接手，agent 会暂停自动准备并提醒你。',
+    stopShot: '停下时的页面（点开放大）', filledShot: (i, n) => (n > 1 ? `第 ${i} 页，共 ${n} 页 · 点开放大` : '点开放大'), shotTitle: '填好的页面截图',
+    lookT: '需要你看一眼', restSum: n => `另外 ${n} 项是知识库原答案和文件（一字不差）`,
+    src: {cover_letter: 'agent 写的', generated: 'agent 写的', kb_semantic: '相近答案', page_filled: '页面自己填的'},
+    whyLetter: '每个事实都在事实总表里找到出处。设置里可以让 cover letter 不再单独触发“看一眼”',
+    whySemantic: kb => `你记录的是“${kb}”`, whySemanticSame: '用的是知识库里意思相同的另一条答案',
+    whyPage: '不是 agent 填的，是页面自动填上的。在知识库里加上答案，下次就对了',
+    fileName: {resume: '简历', cover_letter: 'Cover letter'},
+    chooseOpt: '从表单选项里选…', anyOpts: '可多选', alsoAsk: n => `另外 ${n} 份申请也在问这题`,
+    sensitiveNote: '敏感类问题 agent 不猜，只用你给的答案', companyDefault: '问的是某一家公司：默认只用于这家',
+    saveAll: '保存这些答案并继续', startNow: '现在开始', startFirst: '排在最前，马上开始', filling: '正在填写…',
+    toManual: '改为手动申请', retry: '再试一次', refill: '重新填写', submitP5: '检查并提交（阶段 5）', answerSome: '先回答至少一题',
+    leftN: n => `已保存。还有 ${n} 题没回答，答完 agent 才会继续。`,
+    stoppedNote: '自动准备停了（连续 3 份需要接手），但你点的“现在开始”照常会做。',
+    pausedNote: 'agent 已暂停：点“现在开始”会排在最前，继续后马上开始。',
+    noScheduler: '现在只开了网页，没有定时任务在运行：要等 agent 启动后才会开始。',
+    unsupportedText: ats => `${ats || '这个招聘系统'}的申请表还不能自动填（Workday 在阶段 6）。可以用手动申请。`,
+    kbFromOne: (co, n, titles) => (n > 1 ? `${co} · ${n} 份申请（${titles}）` : `${co} · ${titles}`),
+    kbFromMany: (cos, n) => `${cos} · 共 ${n} 份申请`, kbMore: n => `另外 ${n} 个问题`,
   },
   en: {
     docTitle: 'Job Agent', brand1: 'Job ', brand2: 'Agent', navAria: 'Pages', navToday: 'Today', navJobs: 'Jobs', navApps: 'Applications',
@@ -197,7 +258,6 @@ const STR = {
     navKb: 'Answers', kbSub: n => `${n} answers, used whenever a form asks the same question. Sensitive questions only use answers you confirmed`,
     kbAskTitle: 'Waiting for you', kbAskHint: 'Questions an application meets with no answer also appear here', kbSaved: 'Saved answers',
     kbSearch: 'Search questions or answers', kbNoAsk: 'Nothing is waiting for an answer.',
-    kbFrom: (co, t) => `From the ${co} · ${t} application, which is waiting at this step`,
     kbEarlySum: n => `${n} more question${n === 1 ? ' has' : 's have'} no answer yet. Answer early, or be asked when an application meets ${n === 1 ? 'it' : 'them'}`,
     kbSensitiveNote: 'Sensitive: only the answer you give here will ever be used; the model never guesses.', kbEarlyNote: 'Answer now and forms will not have to ask you later.',
     kbYourAnswer: 'Your answer', kbScopeAll: 'Use for every application', kbScopeCo: co => `Only for ${co}`,
@@ -206,6 +266,70 @@ const STR = {
     kbFilter: {all: 'All', fixed: 'Fixed', standard: 'General', company: 'Company only', sensitive: 'Sensitive'},
     kbHQ: 'Question', kbHA: 'Answer', kbHC: 'Kind', kbNone: 'No answers match.',
     kbConfirmDelete: q => `Delete this answer?\n${q}\nForms that ask it will ask you again.`,
+    // 自动申请 and the pause switch (phase 4 step ⑥)
+    pauseBtn: 'Pause ▾', resumeAgent: 'Resume', pauseT: 'Pause the agent',
+    pauseD: 'No collecting, no email checks, no new applications. The one being filled now is finished first. The dashboard keeps working.',
+    quitT: 'Quit the agent', quitD: 'Closes the background program. Double-click Job Agent on the Desktop to start it again.',
+    quitWebOnly: 'Only the dashboard runs now (no scheduled tasks): stop it with Ctrl+C in its terminal.',
+    quitConfirm: 'Quit the agent? Scheduled tasks stop until you start it again from the Desktop.',
+    quitDone: 'The agent has quit', quitDoneText: 'You can close this window. Double-click Job Agent on the Desktop to start it again; missed tasks catch up when it starts.',
+    pausedStatus: t => `Paused since ${t}`, pausedTitle: 'The agent is paused',
+    pausedText: t => `Since ${t}. No collecting, no email checks, no new applications until you resume.`,
+    autoTag: {queued: n => (n ? `In line (${n})` : 'In line'), preparing: () => 'Filling…', needs_answer: n => `Answer ${n}`,
+              needs_takeover: () => 'Needs you', ready: () => 'Filled'},
+    kAnswer: 'Answer', kTakeover: 'Take over', kFilled: 'Filled', kStopped: 'Stopped',
+    autoWaiting: (a, q) => `${a} application${a === 1 ? ' is' : 's are'} waiting for answers: ${q} question${q === 1 ? '' : 's'} (asked once even when several applications ask)`,
+    autoWaitingSub: cos => `${cos}. Answer once and the agent goes back and fills them in.`, goAnswer: 'Answer',
+    takeoverWhy: {form: 'The form would not open, so the agent stopped', broke: 'The page broke while filling, so the agent stopped',
+                  stuck: 'Some required questions could not be filled', resume: 'No resume is set for this direction', other: 'The agent stopped'},
+    takeoverSub: why => `${why}. Your materials are ready for a manual application.`,
+    filledOne: 'Filled, stopped before submit', filledRow: n => `${n} applications are filled, stopped before submit`,
+    lookN: n => (n ? `${n} thing${n === 1 ? '' : 's'} worth a look` : 'all your saved answers, word for word'),
+    stoppedRow: 'Auto-preparing stopped: 3 applications in a row needed you',
+    stoppedSub: 'A site may have changed. Look at those, then turn it back on. “Start now” in a job still works meanwhile.', prepareOn: 'Turn auto-preparing back on',
+    autoBtn: {idle: 'Auto-apply', queued: 'Auto-apply · in line', preparing: 'Auto-apply · filling', needs_answer: n => `Auto-apply · answer ${n}`,
+              needs_takeover: 'Auto-apply · needs you', ready: 'Auto-apply · filled', unsupported: ats => `Auto-apply (${ats || 'this system'}: not yet)`},
+    autoTitle: 'Auto-apply',
+    autoIntro: 'The agent picks the resume, writes the cover letter, opens the application page and fills every question, then stops before submit. Questions your saved answers do not cover are asked here. Nothing is submitted.',
+    whileFill: 'While it fills', watch: 'Watch it fill', watchD: 'A browser window opens; please do not click in it', bg: 'In the background',
+    bgD: 'No window; you can see the screenshot afterwards', dflt: ' (default)',
+    inLine: n => `In line: ${n}. It starts on its own when its turn comes, or start it now.`,
+    stepResume: 'Choose the resume', resumeIs: r => `${r} resume`, stepLetter: 'Write the cover letter', letterOk: 'One page, every fact checked',
+    letterLook: p => `Worth a look: ${p}`, letterNone: 'Not written yet', letterWriting: 'Writing…', preview: 'Preview',
+    stepFill: 'Fill the application', stepFillStop: 'Fill the application: stopped',
+    waitTurn: n => (n ? `In line: ${n}` : 'After the ones ahead of it'), waitPaused: 'The agent is paused; it starts after you resume',
+    prog: {start: 'Getting ready…', cover_letter: 'Getting ready…', open: 'Opening the application page…', answers: m => `Matching answers (${m} questions)…`,
+           fill: (d, m) => `Filling question ${d} of ${m}…`},
+    progWatch: 'you can watch it in the browser window',
+    fillCounts: c => `${c.total} questions: ` + [c.kb_exact + c.files ? `${c.kb_exact + c.files} from your saved answers and files` : '',
+      c.kb_semantic ? `${c.kb_semantic} close match${c.kb_semantic === 1 ? '' : 'es'}` : '', c.generated ? `${c.generated} written by the agent` : '',
+      c.ask ? `${c.ask} left blank for you` : '', c.blank ? `${c.blank} optional one${c.blank === 1 ? '' : 's'} left blank` : ''].filter(Boolean).join(', '),
+    shot: 'Screenshot',
+    stepAsk: 'Answer new questions', stepAskN: n => `Answer ${n} new question${n === 1 ? '' : 's'}`,
+    askOnly: 'Only if the form asks something your answers do not cover', askNone: 'Nothing to answer',
+    askHint: 'Your answers go into your saved answers. When all are answered the agent reopens the page and fills them in.',
+    stepSubmit: 'You check, then it is submitted', submitNo: 'Nothing is submitted without your approval',
+    submitNow: 'Stopped before submit. Checking and submitting come in phase 5; this is a dry run, so nothing can be submitted yet.',
+    takeoverNote: 'Your resume, cover letter and the answers it used are in this application\'s folder, so applying yourself is quick. Three takeovers in a row pause auto-preparing and tell you.',
+    stopShot: 'Where it stopped (click to enlarge)', filledShot: (i, n) => (n > 1 ? `Page ${i} of ${n} · click to enlarge` : 'Click to enlarge'),
+    shotTitle: 'Screenshot of the filled page',
+    lookT: 'Worth a look', restSum: n => `${n} more from your saved answers and files (word for word)`,
+    src: {cover_letter: 'Written by the agent', generated: 'Written by the agent', kb_semantic: 'Close match', page_filled: 'Filled by the page'},
+    whyLetter: 'Every fact was found in your fact sheet. Settings can stop the cover letter alone from asking for a look.',
+    whySemantic: kb => `Your saved answer is “${kb}”`, whySemanticSame: 'From another saved answer that means the same',
+    whyPage: 'The agent did not fill this; the page did. Add your answer to fix it next time.',
+    fileName: {resume: 'Resume', cover_letter: 'Cover letter'},
+    chooseOpt: 'Choose from the form\'s options…', anyOpts: 'Choose any', alsoAsk: n => `${n} more application${n === 1 ? ' asks' : 's ask'} this too`,
+    sensitiveNote: 'Sensitive: the agent never guesses these', companyDefault: 'Asks about one company: saved for it only by default',
+    saveAll: 'Save these answers and continue', startNow: 'Start now', startFirst: 'First in line, starting soon', filling: 'Filling…',
+    toManual: 'Apply myself instead', retry: 'Try again', refill: 'Fill again', submitP5: 'Check and submit (phase 5)', answerSome: 'Answer at least one question first',
+    leftN: n => `Saved. ${n} question${n === 1 ? ' is' : 's are'} still open; the agent continues once all are answered.`,
+    stoppedNote: 'Auto-preparing is stopped (3 takeovers in a row), but “Start now” still works.',
+    pausedNote: 'The agent is paused: “Start now” puts this first, and it starts after you resume.',
+    noScheduler: 'Only the dashboard runs now, no scheduled tasks: it starts once the agent runs.',
+    unsupportedText: ats => `${ats || 'This hiring system'}'s forms cannot be filled automatically yet (Workday comes in phase 6). Apply manually.`,
+    kbFromOne: (co, n, titles) => (n > 1 ? `${co} · ${n} applications (${titles})` : `${co} · ${titles}`),
+    kbFromMany: (cos, n) => `${cos} · ${n} applications`, kbMore: n => `${n} more question${n === 1 ? '' : 's'}`,
   },
 };
 let lang = localStorage.getItem('lang') === 'en' ? 'en' : 'zh';
@@ -251,11 +375,16 @@ function sponsorCell(j) {
 }
 function jobRow(j, withButton) {
   const last = withButton ? `<button class="btn">${esc(S().view)}</button>` : `<span class="small">${j.new ? S().newToday : daysAgo(j.posted)}</span>`;
-  return `<div class="row click" data-id="${esc(j.id)}"><span class="co">${esc(j.company)}</span><span>${esc(j.title)}</span>`
+  return `<div class="row click" data-id="${esc(j.id)}"><span class="co">${esc(j.company)}</span><span>${esc(j.title)}${autoTagHtml(j)}</span>`
     + `<span class="tag ${TAG[j.direction] || ''}">${esc(label(j.direction))}</span><span class="small">${esc(shortLoc(j.location))}</span>`
     + `<span class="score">${Math.round(j.score)}</span>${sponsorCell(j)}${last}</div>`;
 }
 function flash(msg) { alert(msg); }
+const AUTO_CLS = {queued: 't-gray', preparing: 't-cyan', needs_answer: 't-blue', needs_takeover: 't-red', ready: 't-green'};
+function autoTagHtml(j) {           // where its auto application stands; other hiring systems say why in the panel
+  const a = j.auto, s = S();
+  return a && s.autoTag[a.state] ? ` <span class="tag sm atag ${AUTO_CLS[a.state]}">${esc(s.autoTag[a.state](a.n))}</span>` : '';
+}
 
 // ---------------------------------------------------------------- language
 function applyStatic() {
@@ -283,8 +412,25 @@ document.querySelectorAll('nav button').forEach(b => b.addEventListener('click',
 document.addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) go(g.dataset.goto); });
 
 // ---------------------------------------------------------------- header
+function whenShort(iso) {
+  if (!iso) return '';
+  return (iso.slice(0, 10) === new Date().toLocaleDateString('en-CA') ? '' : md(iso) + ' ') + iso.slice(11, 16);
+}
+function renderAgent() {
+  const a = status.agent || {}, s = S(), btn = $('pauseBtn');
+  btn.textContent = a.paused ? s.resumeAgent : s.pauseBtn;
+  btn.classList.toggle('go', !!a.paused);
+  btn.hidden = status.agent === undefined;
+  $('dot').classList.toggle('paused', !!a.paused);
+  $('doQuit').disabled = !a.scheduler;
+  $('quitD').textContent = a.scheduler ? s.quitD : s.quitWebOnly;
+  $('pausedBanner').hidden = !a.paused;
+  $('pausedText').textContent = s.pausedText(whenShort(a.paused_at));
+}
 function renderStatus() {
+  renderAgent();
   if (lastError) { $('status').textContent = S().offline(lastError); return; }
+  if (status.agent && status.agent.paused) { $('status').textContent = S().pausedStatus(whenShort(status.agent.paused_at)); return; }
   const lc = status.last_collect, mc = mailTodo && mailTodo.last_check;
   $('status').textContent = (status.collect_running_since ? S().collecting(status.collect_running_since.slice(11, 16))
     : lc ? S().updated(md(lc.finished_at), lc.finished_at.slice(11, 16)) + (lc.ok ? '' : S().lastFailed)
@@ -296,9 +442,32 @@ function renderStatus() {
 }
 
 // ---------------------------------------------------------------- today
+function coList(cos) {
+  const m = new Map();
+  cos.forEach(c => m.set(c, (m.get(c) || 0) + 1));
+  return [...m].map(([c, n]) => (n > 1 ? `${c} ×${n}` : c)).join(S().listSep);
+}
+function autoRows() {
+  const a = todayData && todayData.auto, s = S(), rows = [];
+  if (!a) return rows;
+  if (a.stopped) rows.push(`<div class="row"><span class="tag t-red">${esc(s.kStopped)}</span><div>${esc(s.stoppedRow)}`
+    + `<div class="small">${esc(s.stoppedSub)}</div></div><button class="btn primary" data-prepare-on>${esc(s.prepareOn)}</button></div>`);
+  if (a.waiting.apps) rows.push(`<div class="row"><span class="tag t-blue">${esc(s.kAnswer)}</span><div>${esc(s.autoWaiting(a.waiting.apps, a.waiting.questions))}`
+    + `<div class="small">${esc(s.autoWaitingSub(coList(a.waiting.companies)))}</div></div><button class="btn primary" data-goto="kb">${esc(s.goAnswer)}</button></div>`);
+  for (const t of a.takeover) rows.push(`<div class="row"><span class="tag t-red">${esc(s.kTakeover)}</span><div><span class="co">${esc(t.company)}</span> ${esc(t.title)}`
+    + `<div class="small">${esc(s.takeoverSub(s.takeoverWhy[t.code] || s.takeoverWhy.other))}</div></div><button class="btn" data-auto-job="${esc(t.job_id)}">${esc(s.view)}</button></div>`);
+  if (a.ready.length > 3) {
+    rows.push(`<div class="row"><span class="tag t-green">${esc(s.kFilled)}</span><div>${esc(s.filledRow(a.ready.length))}`
+      + `<div class="small">${esc(coList(a.ready.map(r => r.company)))}</div></div><button class="btn" data-goto="apps">${esc(s.view)}</button></div>`);
+  } else {
+    for (const r of a.ready) rows.push(`<div class="row"><span class="tag t-green">${esc(s.kFilled)}</span><div><span class="co">${esc(r.company)}</span> ${esc(r.title)}`
+      + `<div class="small">${esc(s.filledOne)} · ${esc(s.lookN(r.look))}</div></div><button class="btn" data-auto-job="${esc(r.job_id)}">${esc(s.view)}</button></div>`);
+  }
+  return rows;
+}
 function todoRows() {
-  if (!mailTodo) return [];
-  const s = S(), rows = [];
+  const s = S(), rows = autoRows();
+  if (!mailTodo) return rows;
   for (const it of mailTodo.items) {
     const tag = `<span class="tag ${KIND_TAG[it.kind]}">${esc(s.kind[it.kind])}</span>`;
     if (it.kind === 'suspicious') {
@@ -394,6 +563,16 @@ function renderDetail() {
   $('dTitle').textContent = j.title;
   $('dFootInfo').hidden = jobView !== 'info';
   $('dFootManual').hidden = jobView !== 'manual';
+  $('dFootAuto').hidden = jobView !== 'auto';
+  const ab = $('dAuto'), ad = autoData;
+  ab.hidden = !ad || ad.state === 'done';
+  $('dManual').classList.toggle('primary', ab.hidden);
+  if (ad) {
+    const b = s.autoBtn[ad.state] || s.autoBtn.idle;
+    ab.textContent = typeof b === 'function' ? b(ad.state === 'unsupported' ? ad.ats : ad.questions.length) : b;
+    ab.disabled = ad.state === 'unsupported';
+    ab.title = ad.state === 'unsupported' ? s.unsupportedText(ad.ats) : '';
+  }
   const btn = $('dApplied');
   btn.disabled = !!j.application;
   btn.textContent = j.application ? s.inApps : s.markSubmitted;
@@ -401,6 +580,7 @@ function renderDetail() {
   if (jobView === 'manual') { renderManual(); return; }
   const r = j.reasons || {};
   $('dMeta').textContent = s.meta(shortLoc(j.location), j.job_type === 'intern' ? s.intern : s.fullTime, daysAgo(j.posted), Math.round(j.score));
+  if (jobView === 'auto') { renderAuto(); return; }
   const li = a => a.map(x => `<li>${esc(tr(x))}</li>`).join('');
   let h = '';
   if (r.skip) h += `<p class="small" style="margin:0 0 16px;color:var(--err)">${esc(tr((r.cons || [])[0]) || '')}</p>`;
@@ -464,12 +644,14 @@ async function loadManual() {
   manualData = await api(`/api/jobs/${encodeURIComponent(openJobData.id)}/manual`);
   if (jobView === 'manual') renderManual();
 }
-async function openJob(id) {
-  openJobData = await api('/api/jobs/' + encodeURIComponent(id));
-  jobView = 'info'; manualData = null; manualQ = '';
+async function openJob(id, view) {
+  [openJobData, autoData] = await Promise.all([api('/api/jobs/' + encodeURIComponent(id)),
+                                               api(`/api/jobs/${encodeURIComponent(id)}/auto`).catch(() => null)]);
+  jobView = view === 'auto' && autoData ? 'auto' : 'info'; manualData = null; manualQ = '';
   renderDetail();
   $('dBody').scrollTop = 0;
   wrap.classList.add('open');
+  schedulePoll();
 }
 $('dManual').addEventListener('click', async () => {
   jobView = 'manual';
@@ -504,6 +686,225 @@ $('dApplied').addEventListener('click', async () => {
     openJobData.application = {status: 'submitted'};
     renderDetail();
     refresh(true);
+  } catch (err) { flash(S().failed(err.message)); }
+});
+
+// ---------------------------------------------------------------- 自动申请 view (phase 4 step ⑥)
+let autoData = null, autoTimer = null;
+function qControl(q) {
+  const s = S(), o = q.options || [];
+  if (o.length && q.field_type === 'multi_choice')
+    return `<div class="chips" data-ctl="multi">${o.map(x => `<button type="button" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+  if (o.length && o.length <= 4)
+    return `<div class="ynbtns" data-ctl="one">${o.map(x => `<button type="button" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+  if (o.length)
+    return `<select class="opts" data-ctl="select"><option value="">${esc(s.chooseOpt)}</option>${o.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select>`;
+  return `<input type="text" class="opts" data-ctl="text" placeholder="${esc(s.kbYourAnswer)}">`;
+}
+function qValue(box) {
+  const c = box.querySelector('[data-ctl]');
+  if (!c) return '';
+  if (c.dataset.ctl === 'multi') return [...c.querySelectorAll('button.on')].map(b => b.dataset.v).join('; ');
+  if (c.dataset.ctl === 'one') { const b = c.querySelector('button.on'); return b ? b.dataset.v : ''; }
+  return c.value.trim();
+}
+function qFrom(q) {
+  const s = S(), cos = [...new Set(q.apps.map(a => a.company))];
+  if (cos.length === 1) return s.kbFromOne(cos[0], q.apps.length, [...new Set(q.apps.map(a => a.title))].join(s.listSep));
+  return s.kbFromMany(cos.join(s.listSep), q.apps.length);
+}
+function qBox(q, company) {          // company: the job panel's company; none on the 知识库 page
+  const s = S(), inPanel = !!company, co = company || q.one_company;
+  const notes = inPanel ? [] : [qFrom(q)];
+  if (q.field_type === 'multi_choice' && (q.options || []).length) notes.push(s.anyOpts);
+  if (q.sensitive) notes.push(s.sensitiveNote);
+  if (inPanel && q.apps.length > 1) notes.push(s.alsoAsk(q.apps.length - 1));
+  const scope = co ? `<select class="scope" data-scope><option value="all"${q.company_default ? '' : ' selected'}>${esc(s.kbScopeAll)}</option>`
+    + `<option value="company"${q.company_default ? ' selected' : ''}>${esc(s.kbScopeCo(co))}</option></select>` : '';
+  const btn = inPanel ? '' : `<button class="btn primary" data-q-save>${esc(s.kbSaveContinue)}</button>`;
+  const tag = q.sensitive ? `<span class="tag t-red sm">${esc(s.kbSensitive)}</span>` : '';
+  return `<div class="ask" data-q="${q.id}"><p class="q">${tag}${esc(q.question)}</p>`
+    + (notes.length ? `<p class="from small">${esc(notes.join(' · '))}</p>` : '')
+    + `<div class="ctl">${qControl(q)}${scope}${btn}</div>`
+    + (co && q.company_default ? `<p class="hint small">${esc(s.companyDefault)}</p>` : '') + '</div>';
+}
+function qBusy(root) { return [...root.querySelectorAll('[data-q]')].some(b => qValue(b)); }
+document.addEventListener('click', e => {
+  const b = e.target.closest('.ynbtns button, .chips button');
+  if (!b) return;
+  if (b.parentElement.classList.contains('ynbtns')) b.parentElement.querySelectorAll('button').forEach(x => { if (x !== b) x.classList.remove('on'); });
+  b.classList.toggle('on');
+});
+
+function shotHtml(url, caption) {
+  return `<a class="shotimg" href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt=""><span>${esc(caption)}</span></a>`;
+}
+function lookRow(x, letterUrl) {
+  const s = S();
+  const tag = x.sensitive ? `<span class="tag t-red sm">${esc(s.kbSensitive)}</span>` : '';
+  const val = x.source === 'cover_letter' ? `<a class="link" href="${esc(letterUrl)}" target="_blank" rel="noopener">${esc(s.preview)} PDF</a>`
+    : `<span class="ans">${esc(x.answer)}</span>`;
+  const why = x.source === 'cover_letter' ? s.whyLetter : x.source === 'page_filled' ? s.whyPage
+    : x.source === 'kb_semantic' ? (x.kb_answer ? s.whySemantic(x.kb_answer) : s.whySemanticSame) : '';
+  return `<div class="row"><span>${tag}${esc(x.question)}</span><span>${val}<span class="src">${esc(s.src[x.source] || x.source)}</span></span>`
+    + (why ? `<span class="why small">${esc(why)}</span>` : '') + '</div>';
+}
+function renderAuto() {
+  const a = autoData, s = S(), j = openJobData, st = a.state;
+  const letterUrl = `/api/jobs/${encodeURIComponent(j.id)}/file/cover_letter.pdf`;
+  const li = (cls, title, sub) => `<li class="${cls}"><b>${esc(title)}</b>${sub ? `<div class="small">${sub}</div>` : ''}</li>`;
+  const ag = a.agent || {};
+  let h = `<button class="link back" data-back>${esc(s.back)}</button>`;
+  if (['idle', 'queued'].includes(st)) {
+    const notes = [ag.paused ? s.pausedNote : '', !ag.scheduler ? s.noScheduler : '', a.stopped ? s.stoppedNote : ''].filter(Boolean);
+    if (notes.length) h += `<p class="small" style="margin:8px 0 0;color:var(--err)">${esc(notes.join(' '))}</p>`;
+  }
+  if (st === 'unsupported') {
+    h += `<h4>${esc(s.autoTitle)}</h4><p>${esc(s.unsupportedText(a.ats))}</p>`;
+  } else if (st === 'idle') {
+    const v = a.fill_visible;
+    h += `<h4>${esc(s.autoTitle)}</h4><p>${esc(s.autoIntro)}</p><h4>${esc(s.whileFill)}</h4>`
+      + `<label class="radio"><input type="radio" name="autoVis" value="1"${v ? ' checked' : ''}><span><b>${esc(s.watch)}${v ? esc(s.dflt) : ''}</b><div class="small">${esc(s.watchD)}</div></span></label>`
+      + `<label class="radio"><input type="radio" name="autoVis" value="0"${v ? '' : ' checked'}><span><b>${esc(s.bg)}${v ? '' : esc(s.dflt)}</b><div class="small">${esc(s.bgD)}</div></span></label>`
+      + (a.queue ? `<p class="small">${esc(s.inLine(a.queue.position))}</p>` : '');
+  } else {
+    const steps = [];
+    steps.push(li('done', s.stepResume, esc(s.resumeIs(a.resume ? label(a.resume) : '—'))));
+    const p = a.progress || {};
+    if (st === 'preparing' && ['start', 'cover_letter'].includes(p.step) && !a.has_letter) steps.push(li('now', s.stepLetter, esc(s.letterWriting)));
+    else if (a.has_letter) {
+      const l = a.letter || {problems: []};
+      const t = l.problems && l.problems.length ? `<span class="errc">${esc(s.letterLook(l.problems.join('; ')))}</span>` : esc(s.letterOk);
+      steps.push(li('done', s.stepLetter, `${t} · <a class="link" href="${esc(letterUrl)}" target="_blank" rel="noopener">${esc(s.preview)}</a>`));
+    } else steps.push(li('', s.stepLetter, esc(s.letterNone)));
+    const shotLink = a.screenshots.length ? ` · <a class="link" href="${esc(a.screenshots[a.screenshots.length - 1])}" target="_blank" rel="noopener">${esc(s.shot)}</a>` : '';
+    if (st === 'queued') steps.push(li('', s.stepFill, esc(ag.paused ? s.waitPaused : s.waitTurn(a.queue && a.queue.position))));
+    else if (st === 'preparing') {
+      const t = p.step === 'fill' ? s.prog.fill(p.done, p.total) : p.step === 'answers' ? s.prog.answers(p.total) : (s.prog[p.step] || s.prog.start);
+      const watching = a.request && a.request.visible !== null && a.request.visible !== undefined ? a.request.visible : a.fill_visible;
+      steps.push(li('now', s.stepFill, esc(t + (watching && ['open', 'answers', 'fill'].includes(p.step) ? ' ' + s.progWatch : ''))));
+    } else if (st === 'needs_takeover') {
+      const tk = a.takeover || {};
+      steps.push(li('err', s.stepFillStop, esc(s.takeoverWhy[tk.code] || s.takeoverWhy.other) + (tk.detail ? `<br><span class="small">${esc(tk.detail)}</span>` : '')));
+    } else steps.push(li('done', s.stepFill, esc(s.fillCounts(a.counts)) + shotLink));
+    if (st === 'needs_answer') {
+      steps.push(`<li class="now"><b>${esc(s.stepAskN(a.questions.length))}</b><div class="small" style="margin-bottom:8px">${esc(s.askHint)}</div>`
+        + a.questions.map(q => qBox(q, j.company)).join('') + '</li>');
+    } else if (st === 'ready') steps.push(li('done', s.stepAsk, esc(s.askNone)));
+    else steps.push(li('', s.stepAsk, esc(s.askOnly)));
+    steps.push(st === 'ready' ? li('now', s.stepSubmit, esc(s.submitNow)) : li('', s.stepSubmit, esc(s.submitNo)));
+    h += `<ol class="steps" style="margin-top:12px">${steps.join('')}</ol>`;
+    if (st === 'needs_takeover') {
+      if (a.screenshots.length) h += shotHtml(a.screenshots[a.screenshots.length - 1], s.stopShot);
+      h += `<p class="small">${esc(s.takeoverNote)}</p>`;
+    }
+    if (st === 'ready') {
+      if (a.look.length) h += `<h4>${esc(s.lookT)} <span class="small">${a.look.length}</span></h4><div class="list look">${a.look.map(x => lookRow(x, letterUrl)).join('')}</div>`;
+      if (a.rest.length) h += `<details class="closed" style="margin-top:8px"><summary>${esc(s.restSum(a.rest.length))}</summary><div class="list">`
+        + a.rest.map(x => `<div class="row kv"><span class="small">${esc(x.question)}</span><span>${esc(x.file ? (s.fileName[x.file] || x.file) : x.answer)}</span></div>`).join('')
+        + '</div></details>';
+      if (a.screenshots.length) h += `<h4>${esc(s.shotTitle)}</h4>` + a.screenshots.map((u, i) => shotHtml(u, s.filledShot(i + 1, a.screenshots.length))).join('');
+    }
+  }
+  $('dBody').innerHTML = h;
+  const manual = `<button class="link" style="margin-left:auto" data-auto-act="manual">${esc(s.toManual)}</button>`;
+  const asked = a.request && st === 'queued';
+  $('dFootAuto').innerHTML = {
+    unsupported: `<button class="btn primary grow" data-auto-act="manual">${esc(s.manualApply)}</button>`,
+    idle: `<button class="btn primary grow" data-auto-act="start">${esc(s.startNow)}</button>${manual}`,
+    queued: `<button class="btn primary grow" data-auto-act="start"${asked ? ' disabled' : ''}>${esc(asked ? s.startFirst : s.startNow)}</button>${manual}`,
+    preparing: `<button class="btn primary grow" disabled>${esc(s.filling)}</button>`,
+    needs_answer: `<button class="btn primary grow" data-auto-act="answers">${esc(s.saveAll)}</button>${manual}`,
+    needs_takeover: `<button class="btn primary grow" data-auto-act="manual">${esc(s.manualApply)}</button><button class="btn grow" data-auto-act="start">${esc(s.retry)}</button>`,
+    ready: `<button class="btn primary grow" disabled>${esc(s.submitP5)}</button><button class="btn grow" data-auto-act="start">${esc(s.refill)}</button>`
+      + `<button class="link" data-auto-act="manual">${esc(s.manualApply)}</button>`,
+  }[st] || '';
+}
+async function loadAuto() {
+  if (!openJobData) return;
+  const id = openJobData.id;
+  const d = await api(`/api/jobs/${encodeURIComponent(id)}/auto`).catch(() => null);
+  if (!d || !openJobData || openJobData.id !== id) return;
+  const was = autoData && autoData.state;
+  autoData = d;
+  if (!(jobView === 'auto' && qBusy($('dBody')))) renderDetail();
+  if (was && was !== d.state) refresh(false);        // the lists and 今天 show the new state too
+}
+function schedulePoll() {
+  clearTimeout(autoTimer);
+  if (!wrap.classList.contains('open') || !autoData || !['queued', 'preparing'].includes(autoData.state)) return;
+  autoTimer = setTimeout(async () => { await loadAuto(); schedulePoll(); }, 3000);
+}
+$('dAuto').addEventListener('click', () => { jobView = 'auto'; renderDetail(); $('dBody').scrollTop = 0; schedulePoll(); });
+$('dFootAuto').addEventListener('click', async e => {
+  const b = e.target.closest('[data-auto-act]');
+  if (!b || !openJobData) return;
+  const s = S(), id = openJobData.id, act = b.dataset.autoAct;
+  if (act === 'manual') { $('dManual').click(); return; }
+  try {
+    if (act === 'start') {
+      const r = document.querySelector('input[name=autoVis]:checked');
+      autoData = await post(`/api/jobs/${encodeURIComponent(id)}/auto/start`, {visible: r ? r.value === '1' : null});
+    } else if (act === 'answers') {
+      const answers = [...$('dBody').querySelectorAll('[data-q]')].map(box => {
+        const sc = box.querySelector('[data-scope]');
+        return {id: Number(box.dataset.q), answer: qValue(box), scope: sc ? sc.value : 'all'};
+      }).filter(x => x.answer);
+      if (!answers.length) { flash(s.answerSome); return; }
+      const r = await post(`/api/applications/${encodeURIComponent(autoData.application_id)}/answers`, {answers});
+      if (r.left) flash(s.leftN(r.left));
+      autoData = null;
+      await loadAuto();
+    }
+    if (autoData) renderDetail();
+    refresh(true);
+    schedulePoll();
+  } catch (err) { flash(s.failed(err.message)); }
+});
+
+// ---------------------------------------------------------------- pause / resume / quit
+let refreshTimer = null;
+async function agentAct(path) {
+  const info = await post(path);
+  status.agent = info;
+  renderStatus();
+  return info;
+}
+$('pauseBtn').addEventListener('click', async e => {
+  e.stopPropagation();
+  const menu = $('pauseMenu');
+  if (status.agent && status.agent.paused) {
+    try { await agentAct('/api/agent/resume'); refresh(true); } catch (err) { flash(S().failed(err.message)); }
+    return;
+  }
+  menu.hidden = !menu.hidden;
+  $('pauseBtn').setAttribute('aria-expanded', String(!menu.hidden));
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('.pausebtn')) { $('pauseMenu').hidden = true; $('pauseBtn').setAttribute('aria-expanded', 'false'); }
+});
+$('doPause').addEventListener('click', async () => {
+  $('pauseMenu').hidden = true;
+  try { await agentAct('/api/agent/pause'); } catch (err) { flash(S().failed(err.message)); }
+});
+$('doQuit').addEventListener('click', async () => {
+  $('pauseMenu').hidden = true;
+  if (!confirm(S().quitConfirm)) return;
+  try {
+    await post('/api/agent/quit');
+    clearInterval(refreshTimer); clearTimeout(autoTimer);
+    closeAll();
+    document.querySelector('main').hidden = true;
+    $('quitPage').hidden = false;
+    $('status').textContent = S().quitDone;
+  } catch (err) { flash(S().failed(err.message)); }
+});
+document.addEventListener('click', async e => {
+  try {
+    if (e.target.closest('[data-resume]')) { await agentAct('/api/agent/resume'); refresh(true); }
+    if (e.target.closest('[data-prepare-on]')) { await agentAct('/api/agent/prepare-on'); refresh(true); }
+    const aj = e.target.closest('[data-auto-job]');
+    if (aj) openJob(aj.dataset.autoJob, 'auto');
   } catch (err) { flash(S().failed(err.message)); }
 });
 
@@ -638,15 +1039,13 @@ async function openAppPanel(id) {
 }
 
 // ---------------------------------------------------------------- 知识库
-function askHtml(p, fromApp) {
+function askHtml(p) {               // a question to answer early (no application waiting on it yet)
   const s = S();
   const tag = p.sensitive ? `<span class="tag t-red sm">${esc(s.kbSensitive)}</span>` : '';
-  const note = fromApp ? s.kbFrom(p.company || '', p.title || '') : (p.sensitive ? s.kbSensitiveNote : s.kbEarlyNote);
-  const scope = fromApp && p.company ? `<select data-scope><option value="all">${esc(s.kbScopeAll)}</option><option value="company">${esc(s.kbScopeCo(p.company))}</option></select>` : '';
-  const btns = fromApp ? `<button class="btn primary" data-kb-answer>${esc(s.kbSaveContinue)}</button>`
-    : `<button class="btn primary" data-kb-answer>${esc(s.kbSave)}</button><button class="btn" data-kb-later>${esc(s.kbLater)}</button>`;
-  return `<div class="ask" data-pending="${p.id}"><p class="q">${tag}${esc(p.question)}</p><p class="from small">${esc(note)}</p>`
-    + `<div class="ctl"><input type="text" placeholder="${esc(s.kbYourAnswer)}">${scope}${btns}</div></div>`;
+  return `<div class="ask" data-pending="${p.id}"><p class="q">${tag}${esc(p.question)}</p>`
+    + `<p class="from small">${esc(p.sensitive ? s.kbSensitiveNote : s.kbEarlyNote)}</p>`
+    + `<div class="ctl"><input type="text" placeholder="${esc(s.kbYourAnswer)}"><button class="btn primary" data-kb-answer>${esc(s.kbSave)}</button>`
+    + `<button class="btn" data-kb-later>${esc(s.kbLater)}</button></div></div>`;
 }
 function kbRowHtml(e) {
   const s = S();
@@ -666,10 +1065,14 @@ function renderKb() {
   $('kbSub').textContent = s.kbSub(es.length);
   const apps = kbData.from_applications, early = kbData.early;
   $('kbAskCount').textContent = apps.length || '';
-  $('kbFromApps').innerHTML = apps.length ? apps.map(p => askHtml(p, true)).join('') : `<div class="empty-row list">${esc(s.kbNoAsk)}</div>`;
+  // grouped: the same question from several applications once, with the form's own options
+  const first = apps.slice(0, 8).map(q => qBox(q)).join(''), more = apps.slice(8);
+  $('kbFromApps').innerHTML = apps.length ? first + (more.length ? `<details class="closed"><summary>${esc(s.kbMore(more.length))}</summary>`
+    + `<div style="padding:8px">${more.map(q => qBox(q)).join('')}</div></details>` : '')
+    : `<div class="empty-row list">${esc(s.kbNoAsk)}</div>`;
   $('kbEarlyBox').hidden = !early.length;
   $('kbEarlySum').textContent = s.kbEarlySum(early.length);
-  $('kbEarly').innerHTML = early.map(p => askHtml(p, false)).join('');
+  $('kbEarly').innerHTML = early.map(askHtml).join('');
   const counts = {all: es.length, fixed: 0, standard: 0, company: 0, sensitive: 0};
   es.forEach(e => { counts[e.category]++; if (e.sensitive) counts.sensitive++; });
   $('kbSeg').innerHTML = Object.keys(counts).map(k => `<button data-kind="${k}" class="${k === kbFilt.kind ? 'on' : ''}">${esc(s.kbFilter[k])} ${counts[k]}</button>`).join('');
@@ -697,6 +1100,14 @@ document.getElementById('kb').addEventListener('click', async e => {
       if (!confirm(s.kbConfirmDelete(entry ? entry.question : ''))) return;
       await post(`/api/kb/${row.dataset.kb}/delete`);
       kbEditing = null; await reloadKb(); return;
+    }
+    const qb = e.target.closest('[data-q]');
+    if (qb && e.target.closest('[data-q-save]')) {
+      const answer = qValue(qb);
+      if (!answer) { (qb.querySelector('input, select') || qb).focus(); return; }
+      const sc = qb.querySelector('[data-scope]');
+      await post(`/api/kb/pending/${qb.dataset.q}/answer`, {answer, scope: sc ? sc.value : 'all'});
+      await reloadKb(); refresh(false); return;
     }
     const card = e.target.closest('[data-pending]');
     if (card && e.target.closest('[data-kb-answer]')) {
@@ -803,11 +1214,11 @@ function renderAll(force) {
   buildFilters();
   render();
   // do not redraw a part of the page the user is typing or choosing in
-  const busy = id => { const el = $(id); return el.contains(document.activeElement)
+  const busy = id => { const el = $(id); return el.contains(document.activeElement) || qBusy(el)
     || [...el.querySelectorAll('input')].some(i => i.value && !i.defaultValue) || [...el.querySelectorAll('select')].some(x => x.dataset.touched); };
   if (force || !busy('pendingList')) renderApps();
   if (force || (kbEditing === null && !busy('kb'))) renderKb();
-  if (wrap.classList.contains('open')) renderDetail();
+  if (wrap.classList.contains('open') && !(jobView === 'auto' && busy('dBody'))) renderDetail();
   if (awrap.classList.contains('open')) renderAppDetail();
   if ($('rvWrap').classList.contains('open') && (force || !busy('rvBody'))) renderReview();
 }
@@ -827,4 +1238,4 @@ async function refresh(force) {
 applyStatic();
 renderStatus();
 refresh(true);
-setInterval(() => refresh(false), 120000);
+refreshTimer = setInterval(() => refresh(false), 120000);

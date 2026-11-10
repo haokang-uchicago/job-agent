@@ -334,7 +334,8 @@ def _matches(f: Field, a: Answer, got, files: dict[str, Path]) -> bool:
 
 def fill_form(sp, form: Form, plan: Plan, files: dict[str, Path], reread: Callable[[], Form] | None = None,
               planner: Callable[[Form], Plan] | None = None, rounds: int = 2, shot: str | None = "filled",
-              chooser: Callable[[Field, str, list[str]], int | None] | None = None) -> tuple[Form, Plan, FillReport]:
+              chooser: Callable[[Field, str, list[str]], int | None] | None = None,
+              progress: Callable[[int, int], None] | None = None) -> tuple[Form, Plan, FillReport]:
     """Fill every answered question; plan and fill questions that appear meanwhile (`reread` reads the
     page again, `planner` answers new questions); read everything back; screenshot. Returns the final
     form and plan (with the new questions) and the report."""
@@ -342,9 +343,13 @@ def fill_form(sp, form: Form, plan: Plan, files: dict[str, Path], reread: Callab
     fields = {f.key: f for f in form.fields}
     answers = {a.key: a for a in plan.answers}
     todo = [k for k in fields if k in answers]
+    seen = 0
     for _ in range(rounds + 1):
         for k in todo:
             f, a = fields[k], answers[k]
+            seen += 1
+            if progress is not None:                                       # "question 12 of 27" on the dashboard
+                progress(seen, len(fields))
             if a.status != "ok":
                 continue
             try:

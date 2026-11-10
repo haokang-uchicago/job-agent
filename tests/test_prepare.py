@@ -111,7 +111,7 @@ def fakes(monkeypatch, tmp_path):
     import apply.answers as ANS
     import apply.fill as FILL
 
-    monkeypatch.setattr(A, "adapter_for", lambda url: FakeAdapter(state["fail_open"]))
+    monkeypatch.setattr(A, "adapter_for", lambda url: None if "myworkdayjobs" in url else FakeAdapter(state["fail_open"]))
 
     def plan(form, conn, llm, job, facts=None):
         heard = Answer(key="heard", label="How did you hear about us?", kind="choice", status="ask", source="none") \
@@ -122,8 +122,8 @@ def fakes(monkeypatch, tmp_path):
     monkeypatch.setattr(ANS, "plan_answers", plan)
 
     def fill(sp, form, plan, files, **kw):
-        shot = tmp_path / "shots" / "01_filled.png"
-        shot.parent.mkdir(exist_ok=True)
+        shot = tmp_path / "apps" / "shots" / "01_filled.png"
+        shot.parent.mkdir(parents=True, exist_ok=True)
         shot.write_bytes(b"png")
         state["files"] = files
         return form, plan, FillReport(missing_required=list(state["stuck"]), screenshots=[str(shot)])

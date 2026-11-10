@@ -195,7 +195,7 @@ def cmd_run(port: int) -> int:
         log.info("next %s at %s", job_id, when.strftime("%Y-%m-%d %H:%M %Z"))
     try:
         # only this computer for now; Tailscale access comes in phase 7
-        uvicorn.run(create_app(cfg, scheduler=True), host="127.0.0.1", port=port, log_level="warning")
+        uvicorn.run(create_app(cfg, scheduler=True, agent=agent), host="127.0.0.1", port=port, log_level="warning")
     finally:
         log.info("stopping")
         agent.scheduler.shutdown(wait=False)

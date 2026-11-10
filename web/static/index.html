@@ -16,7 +16,14 @@
     <button data-page="apps" data-i18n="navApps">我的申请</button>
     <button data-page="kb" data-i18n="navKb">知识库</button>
   </nav>
-  <span class="sample" id="dry"></span><span class="meta"><span class="dot"></span><span id="status">读取中…</span></span>
+  <span class="sample" id="dry"></span><span class="meta"><span class="dot" id="dot"></span><span id="status">读取中…</span></span>
+  <div class="pausebtn">
+    <button id="pauseBtn" aria-haspopup="menu" aria-expanded="false"></button>
+    <div class="menu" id="pauseMenu" role="menu" hidden>
+      <button role="menuitem" id="doPause"><b data-i18n="pauseT">暂停 agent</b><span class="small" data-i18n="pauseD"></span></button>
+      <button role="menuitem" id="doQuit"><b data-i18n="quitT">退出 agent</b><span class="small" id="quitD"></span></button>
+    </div>
+  </div>
   <div class="lang" role="group" aria-label="语言 / Language"><button data-lang="zh" lang="zh-CN">中文</button><button data-lang="en" lang="en">EN</button></div>
 </header>
 
@@ -24,6 +31,11 @@
 <section class="page on" id="today">
   <h2 id="todayTitle"></h2>
   <p class="sub" id="todaySub"></p>
+
+  <div class="banner warn" id="pausedBanner" hidden>
+    <div><b data-i18n="pausedTitle">agent 已暂停</b><div class="small" id="pausedText"></div></div>
+    <button class="btn primary" data-resume data-i18n="resumeAgent">继续</button>
+  </div>
 
   <div class="banner" id="authBanner" hidden>
     <div><b id="authTitle"></b><div class="small" id="authText"></div></div>
@@ -84,6 +96,11 @@
 </section>
 </main>
 
+<div class="quitpage" id="quitPage" hidden>
+  <h2 data-i18n="quitDone">agent 已退出</h2>
+  <p class="sub" data-i18n="quitDoneText"></p>
+</div>
+
 <div id="drawerWrap" class="dw">
   <div class="scrim" data-close></div>
   <aside class="drawer" aria-label="岗位详情" data-i18n-aria="detailAria">
@@ -94,9 +111,11 @@
     <div class="dv on">
       <div class="d-body" id="dBody"></div>
       <div class="d-foot" id="dFootInfo">
-        <button class="btn primary grow" id="dManual" data-i18n="manualApply">手动申请</button>
+        <button class="btn primary grow" id="dAuto"></button>
+        <button class="btn grow" id="dManual" data-i18n="manualApply">手动申请</button>
         <a class="btn grow" id="dLink" target="_blank" rel="noopener" data-i18n="openPage">打开岗位页</a>
       </div>
+      <div class="d-foot" id="dFootAuto" hidden></div>
       <div class="d-foot" id="dFootManual" hidden>
         <button class="btn primary grow" id="dApplied" data-i18n="markSubmitted">我已提交，标记为已申请</button>
       </div>

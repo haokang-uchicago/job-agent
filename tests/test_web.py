@@ -59,6 +59,21 @@ def test_every_string_key_exists_in_both_languages(client):
     assert set(re.findall(r'data-i18n(?:-ph|-aria)?="(\w+)"', html)) <= zh
 
 
+def test_no_string_key_is_defined_twice(client):
+    """A second definition silently replaces the first (an object literal keeps the last one)."""
+    import re
+    from collections import Counter
+    js = client.get("/static/app.js").text
+    for block in re.search(r"zh: \{(.*?)\n  \},\n  en: \{(.*?)\n  \},", js, re.S).groups():
+        depth, keys = 0, []
+        for m in re.finditer(r"[{}]|(?:^ {4}|, )(\w+): ", block, re.M):
+            if m.group(0) in "{}":
+                depth += 1 if m.group(0) == "{" else -1
+            elif depth == 0:
+                keys.append(m.group(1))
+        assert [k for k, n in Counter(keys).items() if n > 1] == []
+
+
 def test_status(client):
     s = client.get("/api/status").json()
     assert s["dry_run"] in (True, False) and [d["short"] for d in s["directions"]] == ["AI_E", "DS", "DE", "PM", "DA"]

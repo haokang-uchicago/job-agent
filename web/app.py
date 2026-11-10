@@ -1,6 +1,7 @@
 """Local dashboard: FastAPI serving static HTML + a small JSON API.
 
-Pages (web/static/): 今天, 岗位 (with the job detail panel and its 手动申请 view, web/manual_api.py),
+Pages (web/static/): 今天, 岗位 (with the job detail panel, its 自动申请 view, web/auto_api.py, and its
+手动申请 view, web/manual_api.py),
 我的申请 (web/applications.py) and 知识库 (web/kb_api.py).
 Layout and look follow docs/ui/dashboard-carbon.html. Only the user's own actions change the
 database (mark applied, set a status, sort 待确认 mail, undo, edit answers); each is written to action_log.
@@ -24,7 +25,9 @@ from agent.env import load_env
 from agent.paths import DB_PATH
 from collect.score import location_tier
 from collect.store import get_baseline
+from apply.status import ATS_NAME, auto_summary, auto_tags, supported
 from web.applications import make_router
+from web.auto_api import agent_info, make_router as make_auto_router
 from web.kb_api import make_router as make_kb_router
 from web.manual_api import make_router as make_manual_router
 from web.resume_api import make_router as make_resume_router
@@ -32,7 +35,7 @@ from db.database import connect
 
 STATIC = Path(__file__).parent / "static"
 LIST_COLS = """id, company, title, location, direction, job_type, posted_at, first_seen, score,
-               sponsorship_flag, h1b_summary, score_reasons, pay_min, pay_max, pay_unit"""
+               sponsorship_flag, h1b_summary, score_reasons, pay_min, pay_max, pay_unit, url, ats"""
 
 
 def sponsor_label(flag: str | None, h1b: dict | None) -> str:
@@ -58,6 +61,7 @@ def _row(r: sqlite3.Row, baseline: datetime | None, cfg: AppConfig) -> dict:
         "sponsor": sponsor_label(r["sponsorship_flag"], h1b),
         "skip": reasons.get("skip"),
         "loc_tier": location_tier(r["location"], cfg)[0],
+        "ats": ATS_NAME.get(r["ats"] or ""), "auto_ok": supported(r["url"]),
     }
 
 
@@ -68,12 +72,14 @@ def _gmail():
 
 def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], datetime] | None = None,
                gmail_factory: Callable[[], object] | None = None, manual_options: dict | None = None,
-               resume_options: dict | None = None, scheduler: bool = False) -> FastAPI:
+               resume_options: dict | None = None, scheduler: bool = False, agent=None) -> FastAPI:
     tz = ZoneInfo(cfg.schedule.timezone)
     now = now or (lambda: datetime.now(tz))
     app = FastAPI(title="job-agent", docs_url=None, redoc_url=None)
     app.include_router(make_router(db_path, now, gmail_factory or _gmail))
-    app.include_router(make_kb_router(db_path, now))
+    app.include_router(make_kb_router(db_path, now, after_answer=agent.kick_prepare if agent is not None else None))
+    app.include_router(make_auto_router(cfg, db_path, now, agent=agent,
+                                        **({"apps_root": manual_options["apps_root"]} if manual_options and "apps_root" in manual_options else {})))
     app.include_router(make_manual_router(cfg, db_path, now, **(manual_options or {})))
     app.include_router(make_resume_router(cfg, db_path, now, **(resume_options or {})))
 
@@ -95,7 +101,7 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
     @app.get("/api/ping")
     def ping() -> dict:
         """For the desktop app (D57): is this job-agent, and are the scheduled tasks running with it?"""
-        return {"app": "job-agent", "scheduler": scheduler}
+        return {"app": "job-agent", "scheduler": scheduler or agent is not None}
 
     @app.get("/api/status")
     def status() -> dict:
@@ -105,11 +111,12 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
                                 "ORDER BY id DESC LIMIT 1").fetchone()
             running = conn.execute("SELECT started_at FROM runs WHERE task = 'collect' AND finished_at IS NULL "
                                    "ORDER BY id DESC LIMIT 1").fetchone()
+            ag = agent_info(conn, agent)
         finally:
             conn.close()
         return {"dry_run": load_env().dry_run,
                 "last_collect": dict(last) if last else None,
-                "collect_running_since": running["started_at"] if running else None,
+                "collect_running_since": running["started_at"] if running else None, "agent": ag,
                 "directions": [{"short": d.short, "label": d.display} for d in cfg.directions.enabled()],
                 "preferred_cities": cfg.preferences.location.preferred_cities}
 
@@ -123,9 +130,13 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
                                 "AND substr(first_seen, 1, 10) = ? ORDER BY score DESC", (n.date().isoformat(),)).fetchall()
             new = [j for j in (_row(r, base, cfg) for r in rows) if j["new"]]
             apps = dict(conn.execute("SELECT status, COUNT(*) FROM applications GROUP BY status").fetchall())
+            tags = auto_tags(conn, cfg, n)
+            auto = auto_summary(conn, cfg, n)
+            for j in new:
+                j["auto"] = tags.get(j["id"])
         finally:
             conn.close()
-        return {"date": n.date().isoformat(), "weekday": n.isoweekday(), "new_count": len(new), "new_top": new[:5],
+        return {"date": n.date().isoformat(), "weekday": n.isoweekday(), "new_count": len(new), "new_top": new[:5], "auto": auto,
                 "baseline_today": bool(base and base.date() == n.date()),
                 "stats": {"applied": sum(v for k, v in apps.items() if k in ("submitted", "assessment", "interview", "offer", "rejected")),
                           "waiting": apps.get("submitted", 0), "interview": apps.get("interview", 0),
@@ -138,9 +149,13 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
             base = get_baseline(conn)
             rows = conn.execute(f"SELECT {LIST_COLS} FROM jobs WHERE is_open = 1 AND dismissed = 0 AND score IS NOT NULL "
                                 "ORDER BY score DESC, first_seen DESC").fetchall()
+            tags = auto_tags(conn, cfg, now())
         finally:
             conn.close()
-        return {"jobs": [_row(r, base, cfg) for r in rows]}
+        out = [_row(r, base, cfg) for r in rows]
+        for j in out:
+            j["auto"] = tags.get(j["id"])
+        return {"jobs": out}
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> dict:

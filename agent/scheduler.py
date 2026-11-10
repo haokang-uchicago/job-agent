@@ -91,6 +91,22 @@ def is_paused(conn: sqlite3.Connection) -> bool:
     return bool(row) and row["value"].strip().lower() == "true"
 
 
+def paused_at(conn: sqlite3.Connection) -> str | None:
+    row = conn.execute("SELECT value FROM settings WHERE key = 'paused_at'").fetchone()
+    return row["value"] if row and is_paused(conn) else None
+
+
+def set_paused(conn: sqlite3.Connection, on: bool, now: datetime, actor: str = "user") -> None:
+    """全部暂停 / 继续 (§9.3): every scheduled task checks `paused`; the application being filled when
+    it is set is finished first. Written to action_log. The caller commits."""
+    ts = now.isoformat(timespec="seconds")
+    for key, value in (("paused", "true" if on else "false"), ("paused_at", ts)):
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                     (key, value))
+    conn.execute("INSERT INTO action_log (ts, actor, action, detail) VALUES (?, ?, ?, '{}')",
+                 (ts, actor, "pause" if on else "resume"))
+
+
 def collect_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
     from collect.http import make_client
     from collect.pipeline import run_collect
@@ -248,6 +264,12 @@ class Agent:
             log.exception("prepare failed")
         finally:
             self._prepare_lock.release()
+
+    def kick_prepare(self) -> None:
+        """Look at the prepare queue now (after "start now" or an answer) instead of at the next check.
+        A queue already running picks the change up itself: it looks at the order after every application."""
+        if self.scheduler.running:
+            self.scheduler.add_job(self._prepare, id="prepare-now", replace_existing=True, next_run_time=self.now())
 
     def due_now(self) -> list[str]:
         """Tasks whose latest scheduled time was missed (catch_up_on_start)."""

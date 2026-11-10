@@ -42,7 +42,8 @@ def test_kb_lists_answers_and_open_questions(env):
     assert [(e["question"], e["sensitive"]) for e in d["entries"]] == [("First name", False), ("Gender", True)]
     assert [p["question"] for p in d["early"]] == ["Desired salary"] and d["early"][0]["sensitive"]
     a = d["from_applications"][0]
-    assert (a["question"], a["company"], a["title"]) == ("Are you willing to relocate to New York?", "Ramp", "Data Analyst Intern")
+    assert a["question"] == "Are you willing to relocate to New York?" and len(a["ids"]) == 1
+    assert [(x["company"], x["title"]) for x in a["apps"]] == [("Ramp", "Data Analyst Intern")]
 
 
 def test_edit_and_delete_are_logged(env):
