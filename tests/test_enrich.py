@@ -201,3 +201,78 @@ def test_enrich_only_checks_unchecked_or_reappeared_jobs(conn, tmp_path):
     conn.execute("UPDATE jobs SET is_open = 1, closed_at = NULL WHERE id = ?", (_row(conn, "lever_gone")["id"],))
     rep = _run(conn, cache)
     assert rep["checked"] == 2 and _row(conn, "lever_gone")["is_open"] == 0
+
+
+def test_company_page_with_gh_jid_gets_the_jd_from_greenhouse(tmp_path):
+    """The company page is mostly menus (the JD is in an iframe): the Greenhouse API under the board name
+    the page and company suggest gives the real JD. A wrong guess (404) never closes the job, and a page
+    read the old way (before the API was tried) is checked once more."""
+    db = tmp_path / "agent.db"
+    init_db(db)
+    page = "https://www.acmeblair.com/Careers/job-description?gh_jid=8041243"
+    seen = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        seen.append(u)
+        if "boards-api.greenhouse.io/v1/boards/acmeblair/jobs/8041243" in u:
+            return httpx.Response(200, content=(FIX / "greenhouse_job.json").read_bytes())
+        if "acmeblair.com/Careers" in u:
+            return httpx.Response(200, text="<html>Skip to Content Contact Us Client Login</html>")
+        return httpx.Response(404)
+
+    lim = e.HostLimiter(0, 0, sleep=lambda s: None)
+    cache = tmp_path / "jd"
+    with closing(connect(db)) as c:
+        upsert_jobs(c, [Job(source="simplify_intern", company="Acme Blair", title="AI Intern", url=page,
+                            job_type="intern", direction="AI E")], NOW.isoformat(timespec="seconds"))
+        from collect.urls import job_id
+        jid = job_id(page)
+        cache.mkdir()
+        (cache / f"{jid}.json").write_text(json.dumps({"status": "unknown", "http": 200}))   # read the old way
+        c.execute("UPDATE jobs SET jd_text = 'Skip to Content Contact Us' WHERE id = ?", (jid,))
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            rep = e.enrich_jobs(c, client, NOW, cache, workday_interval=0, workers=1, limiter=lim)
+            assert rep["checked"] == 1 and rep["live"] == 1
+            row = c.execute("SELECT * FROM jobs WHERE id = ?", (jid,)).fetchone()
+            assert row["is_open"] == 1 and row["jd_text"].startswith("Here at Appian")
+            assert not any("acmeblair.com/Careers" in u for u in seen)          # the menu page was not needed
+            rec = json.loads((cache / f"{jid}.json").read_text())
+            assert rec["gh_board"] == "acmeblair" and rec["gh_tried"] == e.GH_TRY
+            assert e.enrich_jobs(c, client, NOW, cache, workday_interval=0, workers=1, limiter=lim)["checked"] == 0
+
+        # no board name works: the page is read as before, and the job stays open
+        other = "https://careers.nothere.com/job?gh_jid=55"
+        upsert_jobs(c, [Job(source="simplify_intern", company="Nothere", title="AI Intern", url=other,
+                            job_type="intern", direction="AI E")], NOW.isoformat(timespec="seconds"))
+
+        def h2(req):
+            return httpx.Response(200, text="<html>Data Intern at Nothere</html>") if "careers.nothere.com" in str(req.url) else httpx.Response(404)
+        with httpx.Client(transport=httpx.MockTransport(h2)) as client:
+            rep = e.enrich_jobs(c, client, NOW, cache, workday_interval=0, workers=1, limiter=lim)
+        r2 = c.execute("SELECT * FROM jobs WHERE id = ?", (job_id(other),)).fetchone()
+        assert rep["unknown"] == 1 and r2["is_open"] == 1 and "Data Intern at Nothere" in r2["jd_text"]
+
+
+def test_company_page_that_names_its_greenhouse_board(tmp_path):
+    """No guessed name works, but the page's embed script names the board (West Monroe: westmonroe5)."""
+    db = tmp_path / "agent.db"
+    init_db(db)
+    page = "https://westacme.com/careers/job-details-students?gh_jid=8041243"
+
+    def handler(req):
+        u = str(req.url)
+        if "boards-api.greenhouse.io/v1/boards/westacme5/jobs/8041243" in u:
+            return httpx.Response(200, content=(FIX / "greenhouse_job.json").read_bytes())
+        if "westacme.com/careers" in u:
+            return httpx.Response(200, text='<html>Menu<script src="https://boards.greenhouse.io/embed/job_board/js?for=westacme5"></script></html>')
+        return httpx.Response(404)
+    with closing(connect(db)) as c:
+        upsert_jobs(c, [Job(source="simplify_intern", company="West Acme", title="Data Intern", url=page,
+                            job_type="intern", direction="DA")], NOW.isoformat(timespec="seconds"))
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            rep = e.enrich_jobs(c, client, NOW, tmp_path / "jd", workday_interval=0, workers=1,
+                                limiter=e.HostLimiter(0, 0, sleep=lambda s: None))
+        from collect.urls import job_id
+        row = c.execute("SELECT jd_text FROM jobs WHERE id = ?", (job_id(page),)).fetchone()
+    assert rep["live"] == 1 and row["jd_text"].startswith("Here at Appian")

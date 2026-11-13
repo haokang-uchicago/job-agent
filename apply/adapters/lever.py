@@ -16,6 +16,11 @@ from collect.urls import normalize_url
 
 TEMPLATES_JS = """() => [...document.querySelectorAll('input[type=hidden][name$="[baseTemplate]"]')]
     .map(i => ({name: i.name, value: i.value}))"""
+# a question not shown right now: another country's survey (Spotify has four; picking the country
+# removes their definitions but leaves their boxes, hidden), or one shown only after another answer
+HIDDEN_JS = """(sels) => sels.map(s => { const e = document.querySelector(s); if (!e) return true;
+    const q = e.closest('li.application-question') || e.closest('div.section') || e.parentElement;
+    return !q.checkVisibility(); })"""
 KINDS = {"multiple-choice": ("choice", "radio"), "multiple-select": ("multi_choice", "checkboxes"), "dropdown": ("choice", "select"),
          "text": ("text", "input"), "textarea": ("long_text", "textarea"), "university": ("choice", "combobox")}
 
@@ -36,6 +41,17 @@ class Lever(Adapter):
         spage.goto(self.form_url(job_url))
         self.wait(spage, timeout)
         return spage.page.evaluate(TEMPLATES_JS)
+
+    def read(self, spage, data=None):
+        """Questions not shown on the page are left out: filling them fails. One that shows up later
+        (after the location or another answer) is found when fill_form reads the page again."""
+        form = super().read(spage, data)
+        hidden = spage.page.evaluate(HIDDEN_JS, [f.selector for f in form.fields])
+        if not any(hidden):
+            return form
+        fields = [f for f, h in zip(form.fields, hidden) if not h]
+        note = f"{sum(hidden)} question(s) not shown on the page for now (another country's survey, or after another answer): left out"
+        return form.model_copy(update={"fields": fields, "notes": form.notes + [note]})
 
     def merge(self, controls, data):
         known: dict[str, tuple[dict, str]] = {}                   # field name -> (definition, section)
@@ -64,6 +80,8 @@ class Lever(Adapter):
                 if opts:
                     upd["options"] = opts
                 f = f.model_copy(update=upd)
+            elif f.key == "location":                  # type, then pick from Lever's list ("Chicago, IL, USA"); typed text alone is cleared
+                f = f.model_copy(update={"widget": "combobox", "searchable": True})
             elif f.key == "consent[marketing]":
                 f = f.model_copy(update={"section": "Consent"})
             fields.append(f)

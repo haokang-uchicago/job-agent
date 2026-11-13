@@ -21,7 +21,7 @@ from fastapi import APIRouter, Body, HTTPException
 
 from db.database import connect
 from apply.status import open_questions
-from kb.store import all_entries, looks_sensitive, upsert
+from kb.store import all_entries, kb_wording, looks_sensitive, upsert
 
 
 def _log(conn, now: datetime, action: str, detail: dict, app_id: str | None = None) -> None:
@@ -42,7 +42,8 @@ def answer_question(conn: sqlite3.Connection, pending_id: int, answer: str, scop
     if scope == "company" and not p["company"]:
         raise HTTPException(400, "this question is not from an application, so it cannot be company-only")
     category, company = ("company", p["company"]) if scope == "company" else ("standard", None)
-    kb_id = upsert(conn, category, p["question_text"], answer.strip(), n, company=company)
+    kb_id = upsert(conn, category, kb_wording(p["question_text"], p["section"]), answer.strip(), n, company=company,
+                   description=p["description"])
     conn.execute("UPDATE kb_pending SET answered_at = ?, kb_id = ? WHERE id = ?", (n.isoformat(timespec="seconds"), kb_id, pending_id))
     _log(conn, n, "kb_answer", {"pending_id": pending_id, "kb_id": kb_id, "question": p["question_text"],
                                 "scope": scope, "company": company}, p["application_id"])
@@ -62,7 +63,8 @@ def make_router(db_path: Path, now: Callable[[], datetime], after_answer: Callab
         conn = db()
         try:
             entries = [{"id": e.id, "category": e.category, "company": e.company, "question": e.question,
-                        "answer": e.answer, "sensitive": e.sensitive, "use_count": e.use_count} for e in all_entries(conn)]
+                        "answer": e.answer, "sensitive": e.sensitive, "use_count": e.use_count, "description": e.description}
+                       for e in all_entries(conn)]
             early = [{"id": p["id"], "question": p["question_text"], "asked_at": p["asked_at"],
                       "sensitive": looks_sensitive(p["question_text"])} for p in conn.execute(
                 "SELECT id, question_text, asked_at FROM kb_pending WHERE answered_at IS NULL AND application_id IS NULL "

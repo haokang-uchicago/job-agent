@@ -108,3 +108,65 @@ def test_missing_and_impossible_answers_are_reported(sp, tmp_path):
     assert {"Are you authorized to work in the US?", "Email", "Degree level", "School", "Resume/CV"} <= missing
     assert "First Name" not in missing
     assert rep.page_filled == ["Why us?: set by the page"]
+
+
+def test_a_field_that_fails_once_is_tried_again(monkeypatch):
+    """A page that redraws while a box is checked (a survey shown just now): one more try after it settles."""
+    import apply.fill as FILL
+    from apply.answers import Answer, Plan
+    from apply.form import Field, Form
+    calls = {"n": 0}
+
+    def flaky(sp, f, a, files, chooser=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("element was detached")
+        return ""
+    monkeypatch.setattr(FILL, "fill_field", flaky)
+    monkeypatch.setattr(FILL, "read_back", lambda sp, f: ["No"])
+
+    class Page:
+        context = None
+
+    class SP:
+        page = Page()
+
+        def wait(self, ms):
+            pass
+
+        def blocked_submits(self):
+            return 0
+
+        def blocked_log(self):
+            return []
+    f = Field(key="vet", label="Veteran?", kind="choice", widget="radio", options=["Yes", "No"], selector="#v")
+    plan = Plan(answers=[Answer(key="vet", label="Veteran?", kind="choice", value="No", source="kb_exact")])
+    _, plan, rep = FILL.fill_form(SP(), Form(ats="lever", url="u", fields=[f]), plan, {}, shot=None)
+    assert calls["n"] == 2 and plan.answers[0].problems == [] and rep.filled[0].ok
+
+
+def test_the_option_chooser_sees_the_saved_answer_with_its_notes(monkeypatch):
+    """A saved answer may say what to pick when the list lacks it ("if the list has no Data Science:
+    Physical Sciences"); the model choosing from the list sees it, not only the short text typed."""
+    import apply.fill as FILL
+    from apply.answers import Answer
+    from apply.form import Field
+    seen = {}
+
+    def combobox(sp, f, text, chooser=None):
+        seen["typed"] = text
+        seen["asked"] = chooser(f, text, ["Physical Sciences", "Physics"]) if chooser else None
+        return "Physical Sciences", True
+    monkeypatch.setattr(FILL, "_combobox", combobox)
+    f = Field(key="d", label="Discipline", kind="choice", widget="combobox", selector="#d", searchable=True, section="Education")
+    a = Answer(key="d", label="Discipline", kind="choice", value="Data Science", source="kb_semantic",
+               kb_answer="Data Science (if the list has no Data Science: Physical Sciences)")
+    got = []
+    page = type("Page", (), {"locator": lambda self, sel: type("L", (), {"first": None})()})()
+    sp = type("SP", (), {"page": page})()
+    FILL.fill_field(sp, f, a, {}, chooser=lambda f_, text, opts: got.append(text) or 0)
+    assert seen["typed"] == "Data Science"
+    assert got == ["Data Science (the candidate's saved answer: Data Science (if the list has no Data Science: Physical Sciences))"]
+    a.sensitive, got[:] = True, []
+    FILL.fill_field(sp, f, a, {}, chooser=lambda f_, text, opts: got.append(text) or 0)
+    assert got == []                                       # sensitive: no model choosing at all

@@ -7,15 +7,17 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from agent.facts import load_facts
-from apply.answers import agrees, is_sensitive, pick_option, plan_answers, save_plan
+from docs_gen.resume_source import ResumeSource
+from apply.answers import agrees, is_sensitive, pick_option, plan_answers, save_plan, shortlist
 from apply.form import Field, Form
 from db.database import connect, init_db
 from kb.store import upsert
 from llm.client import LLMError
 
 ROOT = Path(__file__).parent.parent
-FACTS = load_facts(ROOT / "profile" / "facts.example.yaml")
+FACTS = ResumeSource.from_text("Alex Example\nalex@example.com | (555) 010-0199\nAcme Corp Chicago, IL\n"
+                               "Data Science Intern 06/2026 – 08/2026\n"
+                               "• Built a weekly demand forecast for 120 stores in Python that cut stock-outs by 8%\n", "DS.pdf")
 NOW = datetime(2026, 11, 10, 9, 0, tzinfo=ZoneInfo("America/Chicago"))
 IDS: dict[str, int] = {}
 JOB = {"company": "Acme", "title": "Data Science Intern", "job_type": "intern",
@@ -53,7 +55,8 @@ def conn(tmp_path):
                           ("standard", "Will you NOW require visa sponsorship? (asked separately from the future)", "No (F-1: internships on CPT)"),
                           ("standard", "Will you require visa sponsorship IN THE FUTURE? (asked separately from now)", "Yes (H-1B later)"),
                           ("standard", "Gender", "Male"), ("standard", "Race / ethnicity", "Asian"),
-                          ("standard", "Have you worked at this company before?", "No")]:
+                          ("standard", "Have you worked at this company before?", "No"),
+                          ("fixed", "Current location (city)", "Springfield, Illinois, United States")]:
             ids[q] = upsert(c, cat, q, a, NOW)
         c.commit()
         IDS.clear()
@@ -68,6 +71,16 @@ def test_pick_option():
     assert pick_option("Male", ["Female", "Male"]) == "Male"                 # not "Female", which merely contains it
     assert pick_option("Maybe", ["Yes", "No"]) is None
     assert pick_option("Yes", ["Yes, I am", "Yes, I was"]) is None           # two candidates: not plain
+
+
+def test_a_long_list_is_cut_to_the_options_near_the_answers():
+    schools = [f"College {i:04d}" for i in range(3000)] + ["University of Chicago", "Loyola University Chicago"] \
+        + [f"Institute {i}" for i in range(200)] + ["Did not attend university", "Other - School Not Listed"]
+    sent = shortlist(schools, ["The University of Chicago", "Data Science", "Yes"])
+    assert len(sent) == 80 and "University of Chicago" in sent and "Loyola University Chicago" in sent
+    assert sent[-1] == "Other - School Not Listed" and "Did not attend university" in sent
+    assert sent.index("University of Chicago") < sent.index("Other - School Not Listed")        # the form's order
+    assert shortlist(["Yes", "No"], ["Yes"]) == ["Yes", "No"]
 
 
 def test_sensitive_and_agreement():
@@ -104,6 +117,7 @@ def test_model_matches_are_checked(conn):
         F("before", "Have you worked at Acme before?", kind="choice", widget="radio", options=["Yes", "No"]),
         F("school", "School", kind="choice", widget="combobox", searchable=True),
         F("major", "Discipline", kind="choice", widget="combobox", searchable=True),
+        F("loc", "Current location", widget="combobox", searchable=True),
         F("race", "Ethnicity", kind="multi_choice", widget="checkboxes", required=False, options=["Asian", "White"], section="Survey"),
         F("heard", "How did you hear about us?", kind="choice", widget="select", options=["LinkedIn", "Other"]),
         F("fake", "Favourite colour", kind="choice", widget="select", options=["Red", "Blue"]),
@@ -116,6 +130,7 @@ def test_model_matches_are_checked(conn):
         {"key": "before", "kb_id": ids["Have you worked at this company before?"], "value": "No", "confidence": 0.9},
         {"key": "school", "kb_id": ids["School / university"], "value": "State University", "confidence": 0.95},
         {"key": "major", "kb_id": ids["Field of study / discipline / major"], "value": "Data Science", "confidence": 0.9},
+        {"key": "loc", "kb_id": ids["Current location (city)"], "value": "Springfield", "confidence": 0.9},
         {"key": "race", "kb_id": ids["Race / ethnicity"], "values": ["Asian"], "confidence": 0.95},
         {"key": "heard", "kb_id": None, "note": "no entry"},
         {"key": "fake", "kb_id": 9999, "value": "Red", "confidence": 0.99},
@@ -130,6 +145,7 @@ def test_model_matches_are_checked(conn):
     assert plan.get("before").value == "No"
     assert plan.get("school").value == "State University" and plan.get("major").value == "Data Science"
     assert plan.get("race").values == ["Asian"]
+    assert plan.get("loc").value == "Springfield, Illinois, United States"       # the full answer goes into the search box
     assert plan.get("heard").status == "ask" and plan.get("fake").status == "ask"
     assert plan.needs_answer and plan.review_level() == "look"
     sent = json.loads(llm.calls[0][1].split("=== QUESTIONS ===\n")[1].split("\n=== KNOWLEDGE_BASE")[0])
@@ -160,7 +176,7 @@ def test_sensitive_text_keeps_the_users_words(conn):
     assert plan.get("v").value == "Yes (F-1 student; internships via CPT)"
 
 
-def test_open_questions_written_from_facts_and_checked(conn):
+def test_open_questions_written_from_the_resume_and_checked(conn):
     form = Form(ats="ashby", url="u", fields=[
         F("why", "Why do you want to work at Acme?", kind="long_text", widget="textarea"),
         F("built", "Show us something you've built", kind="long_text", widget="textarea", max_length=200),
@@ -168,16 +184,16 @@ def test_open_questions_written_from_facts_and_checked(conn):
     llm = FakeLLM(form_match={"matches": [{"key": k, "open": True} for k in ("why", "built", "extra")]},
                   open_question={"answers": [
                       {"key": "why", "answer": "Acme builds forecasting tools for 5,000 retailers; I built a weekly demand forecast "
-                                               "for 120 stores that cut stock-outs by 8%.", "sources": ["acme.forecast"]},
+                                               "for 120 stores that cut stock-outs by 8%.", "sources": ["r4"]},
                       {"key": "built", "answer": "A churn model on 2 million records that reached 0.99 AUC. " * 4,
                        "sources": ["made.up"]}]})
     plan = plan_answers(form, conn, llm, JOB, FACTS)
     assert [c[0] for c in llm.calls] == ["form_match", "open_question"]
-    assert "=== FACTS ===" in llm.calls[1][1] and "alex@example.com" not in llm.calls[1][1]   # no contact details
+    assert "=== RESUME ===" in llm.calls[1][1] and "alex@example.com" not in llm.calls[1][1] and "555" not in llm.calls[1][1]
     why = plan.get("why")
-    assert why.source == "generated" and why.status == "ok" and why.problems == ["written by the model from your fact sheet"]
+    assert why.source == "generated" and why.status == "ok" and why.problems == ["written by the model from your resume"]
     built = plan.get("built")
-    assert any("numbers not in the fact sheet" in p for p in built.problems)
+    assert any("numbers not in the resume" in p for p in built.problems)
     assert any("do not exist: made.up" in p for p in built.problems) and any("the form allows 200" in p for p in built.problems)
     assert plan.get("extra").status == "blank" and "D54" in plan.get("extra").note
     assert "extra" not in llm.calls[1][1]                                       # optional open questions are not written

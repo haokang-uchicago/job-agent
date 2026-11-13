@@ -65,7 +65,8 @@ def cover_letter_state(folder: Path | None) -> dict | None:
 
 def make_router(cfg: AppConfig, db_path: Path, now: Callable[[], datetime], llm_factory: Callable[[], object] | None = None,
                 apps_root: Path = APPS_DIR, opener: Callable[[Path], None] | None = None,
-                template_path: Path | None = None, facts_loader: Callable[[], object] | None = None) -> APIRouter:
+                template_path: Path | None = None,
+                source_loader: Callable[[object], object] | None = None) -> APIRouter:
     r = APIRouter()
     busy: set[str] = set()
     lock = threading.Lock()
@@ -135,14 +136,13 @@ def make_router(cfg: AppConfig, db_path: Path, now: Callable[[], datetime], llm_
                 raise HTTPException(409, "already writing a cover letter for this job")
             busy.add(job_id)
         try:
-            from agent.facts import load_facts
             from docs_gen.cover_letter import TEMPLATE_PATH, write_cover_letter
             conn = db()
             try:
                 job = job_or_404(conn, job_id)
-                res = write_cover_letter(conn, (llm_factory or _llm(cfg))(), (facts_loader or load_facts)(), job_id, now(),
+                res = write_cover_letter(conn, (llm_factory or _llm(cfg))(), job_id, now(),
                                          resume=resume_path(job), template_path=template_path or TEMPLATE_PATH,
-                                         apps_root=apps_root)
+                                         apps_root=apps_root, source=source_loader(job) if source_loader else None)
                 conn.execute("INSERT INTO action_log (ts, actor, action, detail) VALUES (?, 'user', 'cover_letter', ?)",
                              (now().isoformat(timespec="seconds"),
                               json.dumps({"job_id": job_id, "version": res.version, "ok": res.check.ok})))

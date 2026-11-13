@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS kb_entries (
   category    TEXT NOT NULL,                  -- fixed | standard | company
   company     TEXT,                           -- only for category = company
   question    TEXT NOT NULL,
+  description TEXT,                           -- the form's explanation of the question, when it had one
   answer      TEXT NOT NULL,
   sensitive   INTEGER NOT NULL DEFAULT 0,     -- sponsorship, work authorization, salary, background check, EEO ...
   created_at  TEXT NOT NULL,
@@ -82,6 +83,8 @@ CREATE TABLE IF NOT EXISTS kb_pending (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   application_id TEXT REFERENCES applications(id),
   question_text  TEXT NOT NULL,
+  description    TEXT,                     -- the form's explanation of the question
+  section        TEXT,                     -- the part of the form it is in (Education ...)
   field_type     TEXT,
   options        TEXT,
   asked_at       TEXT NOT NULL,

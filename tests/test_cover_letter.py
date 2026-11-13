@@ -6,16 +6,34 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from agent.facts import load_facts
 from apply.folders import find_folder, folder_for_job, slug
 from collect.models import Job
 from collect.store import upsert_jobs
 from db.database import connect, init_db
-from docs_gen.cover_letter import facts_for_model, letter_date, write_cover_letter
+from docs_gen.cover_letter import letter_date, write_cover_letter
 from docs_gen.factcheck import check_letter
+from docs_gen.letter import Header, header_from_kb
+from docs_gen.resume_source import ResumeSource, read_resume
 
 ROOT = Path(__file__).parent.parent
-FACTS = load_facts(ROOT / "profile" / "facts.example.yaml")
+HEADER = Header("Alex Example", "Chicago, IL", "alex@example.edu", "(555) 010-0199", {"linkedin": "https://www.linkedin.com/in/alex-example"})
+RESUME_TEXT = """Alex Example
+Chicago, IL | (555) 010-0199 | alex@example.edu | linkedin.com/in/alex-example | github.com/alex-example
+EDUCATION
+State University Springfield, IL
+M.S. Data Science 09/2026 – Expected 12/2027
+PROFESSIONAL EXPERIENCE
+Acme Corp Chicago, IL
+Data Science Intern 06/2026 – 08/2026
+• Built a weekly demand forecast for 120 stores in Python that cut 
+stock-outs by 8%
+• Explained the forecast to planners 
+every week
+PROJECTS
+Thesis | State University 01/2026 – 05/2026
+• Trained a gradient-boosted model on 50K records to 0.91 AUC
+"""
+SRC = ResumeSource.from_text(RESUME_TEXT, "DS.pdf")
 NOW = datetime(2026, 11, 10, 9, 0, tzinfo=ZoneInfo("America/Chicago"))
 JD = "Acme Analytics builds forecasting tools for 5,000 retailers. You will build demand models in Python and SQL. " * 5
 GOOD = ["I am applying for the Data Science Intern role for Summer 2027. I am an M.S. Data Science student at State University, "
@@ -33,42 +51,43 @@ GOOD = ["I am applying for the Data Science Intern role for Summer 2027. I am an
         "query to the last chart, and I would like to learn how your team decides which forecast errors matter most to a "
         "retailer and which ones can safely wait until the next release.",
         "Thank you for your time and consideration. I would welcome the chance to talk."]
-SOURCES = [[], ["acme.forecast"], ["thesis.model"], [], []]
+SOURCES = [[], ["r9"], ["r13"], [], []]
 
 
 def test_check_passes_a_good_letter():
-    assert check_letter(GOOD, SOURCES, FACTS, JD).problems == []
+    assert check_letter(GOOD, SOURCES, SRC, JD).problems == []
 
 
 @pytest.mark.parametrize("change,problem", [
-    (lambda p, s: p.__setitem__(1, p[1].replace("8%", "12%")), "numbers not in the fact sheet or the posting: 12"),
-    (lambda p, s: s.__setitem__(1, ["acme.invented"]), "cites fact ids that do not exist: acme.invented"),
-    (lambda p, s: s.__setitem__(2, []), "paragraph 3 has numbers (0.91, 50) but cites no fact"),
-    (lambda p, s: (s.__setitem__(1, []), s.__setitem__(2, []), p.__setitem__(1, "No numbers here. " * 20)), "fewer than 2 facts"),
+    (lambda p, s: p.__setitem__(1, p[1].replace("8%", "12%")), "numbers not in the resume or the posting: 12"),
+    (lambda p, s: s.__setitem__(1, ["r99"]), "cites resume lines that do not exist: r99"),
+    (lambda p, s: s.__setitem__(2, []), "paragraph 3 has numbers (0.91, 50) but cites no resume line"),
+    (lambda p, s: (s.__setitem__(1, []), s.__setitem__(2, []), p.__setitem__(1, "No numbers here. " * 20)), "fewer than 2 resume lines"),
     (lambda p, s: p.__setitem__(4, p[4] + " I will need H-1B sponsorship."), "mentions 'H-1B'"),
     (lambda p, s: p.__setitem__(2, "Short."), "words (aim for 300-380)"),
 ])
 def test_check_catches(change, problem):
     p, s = list(GOOD), [list(x) for x in SOURCES]
     change(p, s)
-    assert any(problem in x for x in check_letter(p, s, FACTS, JD).problems)
+    assert any(problem in x for x in check_letter(p, s, SRC, JD).problems)
 
 
-def test_unique_short_ids_are_accepted():
-    s = [[], ["forecast"], ["model"], [], []]
-    assert check_letter(GOOD, s, FACTS, JD).problems == []
+def test_resume_lines_bullets_and_contact():
+    """Each bullet is one line even when the PDF wraps it; contact details never reach the model."""
+    assert SRC.units["r9"] == "Built a weekly demand forecast for 120 stores in Python that cut stock-outs by 8%"
+    assert SRC.units["r10"] == "Explained the forecast to planners every week"        # wrapped line (ends in a space) joined
+    assert SRC.units["r11"] == "PROJECTS"
+    text = SRC.for_model()
+    assert "alex@example.edu" not in text and "555" not in text and "linkedin" not in text and "github" not in text
+    assert "r2: Chicago, IL" in text
+    assert {"120", "8", "50", "0.91"} <= SRC.numbers()
+    assert read_resume(None) is None
 
 
 def test_posting_numbers_and_years_are_allowed():
-    assert check_letter(GOOD, SOURCES, FACTS, JD).problems == []                  # 5,000 is the posting's own number
-    assert check_letter(GOOD, SOURCES, FACTS, "Summer 2027").problems == [
-        "numbers not in the fact sheet or the posting: 5000", "paragraph 4 has numbers (5000) but cites no fact"]
-
-
-def test_model_never_gets_contact_details():
-    text = facts_for_model(FACTS)
-    assert "id: acme.forecast" in text and "id: thesis.model" in text      # full ids, as the check expects
-    assert "alex@example.edu" not in text and "555" not in text and "linkedin" not in text
+    assert check_letter(GOOD, SOURCES, SRC, JD).problems == []                  # 5,000 is the posting's own number
+    assert check_letter(GOOD, SOURCES, SRC, "Summer 2027").problems == [
+        "numbers not in the resume or the posting: 5000", "paragraph 4 has numbers (5000) but cites no resume line"]
 
 
 def test_letter_date():
@@ -116,12 +135,13 @@ def test_write_cover_letter_retries_once_with_the_problems(env, tmp_path):
     resume = tmp_path / "DS.pdf"
     resume.write_bytes(b"%PDF-1.4 fake")
     with closing(connect(db)) as c:
-        r = write_cover_letter(c, llm, FACTS, jid, NOW, resume=resume, template_path=tpl, apps_root=apps)
+        r = write_cover_letter(c, llm, jid, NOW, resume=resume, template_path=tpl, apps_root=apps, source=SRC, header=HEADER)
         docs = c.execute("SELECT kind, path, version FROM documents").fetchall()
     assert r.attempts == 2 and r.check.ok and r.pages == 1 and r.review_level == "ok"
     assert "12" in llm.calls[1][1] and "fix every one" in llm.calls[1][1]       # the rewrite was told what was wrong
     data = llm.calls[0][2]
     assert "=== TEMPLATE ===" in data and "Example letter" in data and "alex@example.edu" not in data
+    assert "=== RESUME ===" in data and "r9: Built a weekly demand forecast" in data and "=== FACTS ===" not in data
     assert r.folder.name == "2026-11-10_Acme-Analytics_Data-Science-Intern-Summer-2027"
     assert {p.name for p in r.folder.iterdir()} >= {"job.md", "resume.pdf", "cover_letter.pdf", "cover_letter.docx", "drafts"}
     assert "Acme Analytics builds forecasting" in (r.folder / "job.md").read_text()
@@ -130,7 +150,8 @@ def test_write_cover_letter_retries_once_with_the_problems(env, tmp_path):
     assert [(d["kind"], d["version"]) for d in docs] == [("cover_letter", 1), ("cover_letter", 1)]
     # a second letter for the same job goes in the same folder as version 2
     with closing(connect(db)) as c:
-        r2 = write_cover_letter(c, FakeLLM([draft(GOOD, SOURCES)]), FACTS, jid, NOW, template_path=tpl, apps_root=apps)
+        r2 = write_cover_letter(c, FakeLLM([draft(GOOD, SOURCES)]), jid, NOW, template_path=tpl, apps_root=apps, header=HEADER,
+                                source=SRC)
     assert r2.folder == r.folder and r2.version == 2 and find_folder(jid, apps) == r.folder
 
 
@@ -139,15 +160,17 @@ def test_a_draft_that_stays_wrong_is_kept_and_marked_look(env):
     bad = list(GOOD)
     bad[1] = bad[1].replace("8%", "12%")
     with closing(connect(db)) as c:
-        r = write_cover_letter(c, FakeLLM([draft(bad, SOURCES), draft(bad, SOURCES)]), FACTS, jid, NOW,
-                               template_path=tpl, apps_root=apps)
+        r = write_cover_letter(c, FakeLLM([draft(bad, SOURCES), draft(bad, SOURCES)]), jid, NOW, header=HEADER,
+                               template_path=tpl, apps_root=apps, source=SRC)
     assert r.attempts == 2 and not r.check.ok and r.review_level == "look" and r.pdf.exists()
 
 
 def test_missing_template(env):
     db, jid, tpl, apps = env
     with closing(connect(db)) as c, pytest.raises(FileNotFoundError, match="D48"):
-        write_cover_letter(c, FakeLLM([]), FACTS, jid, NOW, template_path=tpl.parent / "none.md", apps_root=apps)
+        write_cover_letter(c, FakeLLM([]), jid, NOW, template_path=tpl.parent / "none.md", apps_root=apps, source=SRC, header=HEADER)
+    with closing(connect(db)) as c, pytest.raises(FileNotFoundError, match="D61"):     # no resume: no letter
+        write_cover_letter(c, FakeLLM([]), jid, NOW, template_path=tpl, apps_root=apps, header=HEADER)
 
 
 def test_slug_and_same_name_folders(env):
@@ -156,3 +179,19 @@ def test_slug_and_same_name_folders(env):
     with closing(connect(db)) as c:
         a = folder_for_job(c, jid, NOW, apps)
         assert folder_for_job(c, jid, NOW, apps) == a                          # found again, not duplicated
+
+
+def test_header_comes_from_the_knowledge_base(tmp_path):
+    """D62: name, city, phone, email and links are the user's fixed knowledge-base answers."""
+    from kb.store import upsert
+    db = tmp_path / "agent.db"
+    init_db(db)
+    with closing(connect(db)) as c:
+        with pytest.raises(LookupError, match="Full name"):
+            header_from_kb(c)
+        for q, a in (("Full name", "Alex Example"), ("City and state", "Chicago, IL"), ("Email", "alex@example.edu"),
+                     ("Phone", "+1 (555) 010-0199"), ("LinkedIn profile", "https://www.linkedin.com/in/alex-example")):
+            upsert(c, "fixed", q, a, NOW)
+        h = header_from_kb(c)
+    assert (h.name, h.location, h.email, h.phone) == ("Alex Example", "Chicago, IL", "alex@example.edu", "(555) 010-0199")
+    assert h.links == {"linkedin": "https://www.linkedin.com/in/alex-example"}

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 # query params that never identify a posting
 _DROP_PARAMS = {
@@ -109,3 +109,20 @@ def ats_of(url: str) -> str:
     if "icims.com" in host:
         return "icims"
     return "other"
+
+
+def board_guesses(job_url: str, company: str | None = None) -> list[str]:
+    """careers.aqr.com -> aqr; Red Ventures -> redventures, red; at most a handful."""
+    out: list[str] = []
+    host = (urlparse(job_url).hostname or "").lower().split(".")
+    for part in host[:-1]:
+        if part not in ("www", "careers", "jobs", "job", "boards", "apply", "work", "co", "com"):
+            out += [part, re.sub(r"^(with|join|careers?|jobs?)", "", part)]
+    if company:
+        words = re.findall(r"[a-z0-9]+", company.lower())
+        out += ["".join(words), words[0] if words else ""]
+    seen: list[str] = []
+    for g in out:
+        if g and len(g) > 1 and g not in seen:
+            seen.append(g)
+    return seen[:6]

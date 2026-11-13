@@ -25,7 +25,7 @@ from agent.env import load_env
 from agent.paths import DB_PATH
 from collect.score import location_tier
 from collect.store import get_baseline
-from apply.status import ATS_NAME, auto_summary, auto_tags, supported
+from apply.status import APPLIED_STATES, ATS_NAME, auto_summary, auto_tags, supported
 from web.applications import make_router
 from web.auto_api import agent_info, make_router as make_auto_router
 from web.kb_api import make_router as make_kb_router
@@ -138,7 +138,7 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
             conn.close()
         return {"date": n.date().isoformat(), "weekday": n.isoweekday(), "new_count": len(new), "new_top": new[:5], "auto": auto,
                 "baseline_today": bool(base and base.date() == n.date()),
-                "stats": {"applied": sum(v for k, v in apps.items() if k in ("submitted", "assessment", "interview", "offer", "rejected")),
+                "stats": {"applied": sum(v for k, v in apps.items() if k in APPLIED_STATES),
                           "waiting": apps.get("submitted", 0), "interview": apps.get("interview", 0),
                           "rejected": apps.get("rejected", 0)}}
 
@@ -179,10 +179,13 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
         })
         conn = db()
         try:
-            a = conn.execute("SELECT id, status FROM applications WHERE job_id = ?", (job_id,)).fetchone()
+            a = conn.execute("""SELECT id, status, COALESCE(submitted_at, last_event_at) AS applied_at,
+                                       last_event_source = 'email' AS by_email FROM applications WHERE job_id = ?""",
+                             (job_id,)).fetchone()
         finally:
             conn.close()
-        out["application"] = dict(a) if a else None
+        out["application"] = ({**dict(a), "applied": a["status"] in APPLIED_STATES, "by_email": bool(a["by_email"])}
+                             if a else None)
         return out
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

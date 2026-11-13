@@ -1,9 +1,9 @@
 """Write a cover letter for one job (DESIGN §7.5, D48, D51).
 
-posting + fact sheet + template -> model (task cover_letter, thinking on) -> fact check -> one
+posting + the resume it goes with (D61) + template -> model (task cover_letter, thinking on) -> fact check -> one
 rewrite with the problems listed if the check fails -> Word + PDF in the job's folder.
 
-Only the fact sheet's experience is sent to the model, never the phone number or email (the
+The candidate's experience comes only from that resume, with its email, phone and links removed (the
 letter header is added locally). The template (profile/cover_letter_template.md, not in git)
 holds the user's own example letter. A draft that still has problems is kept and marked
 "look" so the user reviews it; nothing here uploads or submits anything.
@@ -16,14 +16,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, Field
 
-from agent.facts import Facts
 from agent.paths import PROFILE_DIR, ROOT
 from apply.folders import APPS_DIR, copy_resume, folder_for_job
 from docs_gen.factcheck import Check, check_letter
-from docs_gen.letter import Letter, page_count, preview_png, render_docx, render_pdf
+from docs_gen.resume_source import ResumeSource
+from docs_gen.letter import Header, Letter, header_from_kb, page_count, preview_png, render_docx, render_pdf
 from llm.client import load_prompt
 
 TEMPLATE_PATH = PROFILE_DIR / "cover_letter_template.md"
@@ -61,16 +60,6 @@ class Result:
         return "ok" if self.check.ok and self.pages == 1 else "look"
 
 
-def facts_for_model(facts: Facts) -> str:
-    """Experience only: no phone, email or links. Each fact carries its full id ("acme.forecast")."""
-    d = facts.model_dump(include={"education", "experience", "projects", "leadership", "skills", "languages"})
-    for section in ("education", "experience", "projects", "leadership"):
-        for item in d[section]:
-            for f in item["facts"]:
-                f["id"] = f"{item['id']}.{f['id']}"
-    return yaml.safe_dump(d, allow_unicode=True, sort_keys=False)
-
-
 def job_for_model(job: sqlite3.Row) -> str:
     jd = (job["jd_text"] or "(no job description captured)")[:JD_LIMIT]
     return (f"Company: {job['company']}\nTitle: {job['title']}\nLocation: {job['location'] or 'not stated'}\n"
@@ -89,15 +78,24 @@ def _ask(llm, data: str, feedback: list[str] | None) -> Draft:
     return llm.ask("cover_letter", instructions, data, Draft, max_tokens=12000)
 
 
-def write_cover_letter(conn: sqlite3.Connection, llm, facts: Facts, job_id: str, now: datetime,
-                       resume: Path | None = None, template_path: Path = TEMPLATE_PATH, apps_root: Path = APPS_DIR) -> Result:
+def write_cover_letter(conn: sqlite3.Connection, llm, job_id: str, now: datetime,
+                       resume: Path | None = None, template_path: Path = TEMPLATE_PATH, apps_root: Path = APPS_DIR,
+                       source: ResumeSource | None = None, header: Header | None = None) -> Result:
+    """`resume`: the PDF uploaded with this application; the letter may only use what it says (D61).
+    The header (name, city, phone, email, links) comes from the knowledge base (D62). `source`: the resume
+    already read (tests)."""
     job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if job is None:
         raise KeyError(f"no job {job_id}")
     if not template_path.exists():
         raise FileNotFoundError(f"missing {template_path}: the cover letter template (D48)")
+    if source is None:
+        if resume is None or not resume.exists():
+            raise FileNotFoundError("no resume for this job: the letter can only use what the resume says (D61)")
+        source = ResumeSource.from_pdf(resume)
+    header = header or header_from_kb(conn)
     date = letter_date(now)
-    data = (f"=== JOB ===\n{job_for_model(job)}\n\n=== FACTS ===\n{facts_for_model(facts)}\n"
+    data = (f"=== JOB ===\n{job_for_model(job)}\n\n=== RESUME ===\n{source.for_model()}\n"
             f"=== TEMPLATE ===\n{template_path.read_text(encoding='utf-8')}\n\n=== LETTER_DATE ===\n{date}\n")
     job_text = f"{job['title']} {job['company']} {job['jd_text'] or ''}"
 
@@ -105,7 +103,7 @@ def write_cover_letter(conn: sqlite3.Connection, llm, facts: Facts, job_id: str,
     for feedback in (None, "retry"):
         attempts += 1
         draft = _ask(llm, data, check.problems if feedback else None)
-        check = check_letter([p.text for p in draft.paragraphs], [p.sources for p in draft.paragraphs], facts, job_text)
+        check = check_letter([p.text for p in draft.paragraphs], [p.sources for p in draft.paragraphs], source, job_text)
         if check.ok:
             break
 
@@ -119,8 +117,8 @@ def write_cover_letter(conn: sqlite3.Connection, llm, facts: Facts, job_id: str,
     draft_json.write_text(json.dumps({"created": now.isoformat(timespec="seconds"), "job_id": job_id,
                                       "check": check.problems, "attempts": attempts, **draft.model_dump()},
                                      ensure_ascii=False, indent=1), encoding="utf-8")
-    pdf = render_pdf(letter, facts.identity, folder / "cover_letter.pdf")
-    docx = render_docx(letter, facts.identity, folder / "cover_letter.docx")
+    pdf = render_pdf(letter, header, folder / "cover_letter.pdf")
+    docx = render_docx(letter, header, folder / "cover_letter.docx")
     preview = preview_png(pdf, drafts / f"cover_letter_v{version}.png")
     pages = page_count(pdf)
     if pages != 1:

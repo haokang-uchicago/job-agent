@@ -290,8 +290,12 @@ def fill_field(sp, f: Field, a: Answer, files: dict[str, Path], chooser=None) ->
         loc.select_option(index=i)
         return note
     if f.widget == "combobox":
+        ch = chooser
+        if chooser is not None and a.kb_answer and normalize(a.kb_answer) != normalize(a.value or ""):
+            # the saved answer may say what to pick when the list lacks it ("... if the list has no Data Science: ...")
+            ch = lambda f_, text, opts: chooser(f_, f"{text} (the candidate's saved answer: {a.kb_answer})", opts)
         chosen, by_model = _combobox(sp, f, a.value or (a.values[0] if a.values else ""),
-                                     None if a.sensitive else chooser)    # sensitive: only the user's own words
+                                     None if a.sensitive else ch)         # sensitive: only the user's own words
         a.picked = chosen
         if by_model:
             return f"picked {chosen!r} (no option had your answer's words; chosen by the model)"
@@ -365,7 +369,13 @@ def fill_form(sp, form: Form, plan: Plan, files: dict[str, Path], reread: Callab
                         else ("blank", f"{a.value!r} is not on this form's list")
                     a.value, a.source = None, "none"
             except Exception as e:                                         # a page that changed under us, a timeout
-                a.problems.append(f"could not fill: {type(e).__name__}")
+                try:                                                       # once more, after it settles
+                    sp.wait(800)
+                    note = fill_field(sp, f, a, files, chooser)
+                    if note:
+                        a.problems.append(note)
+                except Exception:
+                    a.problems.append(f"could not fill: {type(e).__name__}")
         for k in todo:                                                     # one more try for what the page dropped
             f, a = fields[k], answers[k]
             if a.status != "ok" or any(p.startswith("could not") for p in a.problems):

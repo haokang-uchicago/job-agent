@@ -29,7 +29,8 @@ from agent.config import AppConfig
 from agent.paths import ROOT
 from apply.folders import APPS_DIR, copy_resume, folder_for_job, upload_copies
 from collect.store import get_baseline
-from kb.store import find_exact, normalize
+from docs_gen.resume_source import read_resume
+from kb.store import find_exact, same_question
 
 log = logging.getLogger("job-agent.prepare")
 
@@ -160,7 +161,7 @@ def _documents(conn, app_id: str, now: datetime, items: list[tuple[str, Path]]) 
                      (app_id, kind, rel, now.isoformat(timespec="seconds")))
 
 
-def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, facts, cfg: AppConfig, now: datetime,
+def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, cfg: AppConfig, now: datetime,
             apps_root: Path = APPS_DIR, write_letter=None) -> dict:
     """Prepare one application in an open guarded browser context. Returns a summary; the status is saved."""
     app = conn.execute("SELECT * FROM applications WHERE id = ?", (app_id,)).fetchone()
@@ -170,12 +171,12 @@ def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, facts, cfg: AppConf
     conn.commit()
     PROGRESS[app_id] = {"step": "start"}
     try:
-        return _prepare(conn, app_id, app, job, jobd, ctx, llm, facts, cfg, now, apps_root, write_letter)
+        return _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_letter)
     finally:
         PROGRESS.pop(app_id, None)
 
 
-def _prepare(conn, app_id, app, job, jobd, ctx, llm, facts, cfg, now, apps_root, write_letter) -> dict:
+def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_letter) -> dict:
     from apply.adapters import FormNotFound, adapter_for
     from apply.answers import option_chooser, plan_answers, save_plan
     from apply.browser import SafePage
@@ -216,7 +217,7 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, facts, cfg, now, apps_root,
                 write_letter(conn, job["id"], folder)
             else:
                 from docs_gen.cover_letter import write_cover_letter
-                write_cover_letter(conn, llm, facts, job["id"], now, resume=resume, apps_root=apps_root)
+                write_cover_letter(conn, llm, job["id"], now, resume=resume, apps_root=apps_root)
             _log(conn, now, "cover_letter", app_id, {"job_id": job["id"], "by": "prepare"})
         except Exception as e:                        # the form may not need one; if it does, the fill says so
             letter_note = f"cover letter not written: {type(e).__name__}: {e}"[:300]
@@ -237,10 +238,11 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, facts, cfg, now, apps_root,
         except FormNotFound as e:
             return takeover(f"the form could not be opened: {e}", shot=stop_shot(sp))
         step("answers", total=len(form.fields))
-        plan = plan_answers(form, conn, llm, jobd, facts)
+        source = read_resume(resume)
+        plan = plan_answers(form, conn, llm, jobd, source)
         step("fill", done=0, total=len(form.fields))
         form, plan, rep = fill_form(sp, form, plan, files, reread=lambda: adapter.read(sp, data),
-                                    planner=lambda f: plan_answers(f, conn, llm, jobd, facts), chooser=option_chooser(llm),
+                                    planner=lambda f: plan_answers(f, conn, llm, jobd, source), chooser=option_chooser(llm),
                                     progress=lambda done, total: step("fill", done=done, total=total))
     except Exception as e:                            # a page that broke under us: the user takes over
         return takeover(f"filling stopped: {type(e).__name__}: {str(e)[:200]}", shot=stop_shot(sp) if sp else None)
@@ -288,13 +290,12 @@ def answered(conn: sqlite3.Connection, pending_id: int, kb_id: int, now: datetim
                         LEFT JOIN jobs j ON j.id = a.job_id WHERE p.id = ?""", (pending_id,)).fetchone()
     if p is None:
         return []
-    key = normalize(p["question_text"])
     ts = now.isoformat(timespec="seconds")
     touched = {p["application_id"]} if p["application_id"] else set()
-    for o in conn.execute("""SELECT p.id, p.question_text, p.application_id, j.company FROM kb_pending p
+    for o in conn.execute("""SELECT p.id, p.question_text, p.description, p.section, p.application_id, j.company FROM kb_pending p
                              LEFT JOIN applications a ON a.id = p.application_id LEFT JOIN jobs j ON j.id = a.job_id
                              WHERE p.answered_at IS NULL AND p.id != ?""", (pending_id,)).fetchall():
-        if normalize(o["question_text"]) != key:
+        if not same_question(o["question_text"], o["description"], p["question_text"], p["description"], o["section"], p["section"]):
             continue
         if scope == "company" and not (o["company"] and p["company"] and same_company(o["company"], p["company"])):
             continue
@@ -326,7 +327,7 @@ def queue_order(conn: sqlite3.Connection, cfg: AppConfig, now: datetime, skip: s
     return [x for x in out if x[1] not in skip]
 
 
-def run_queue(conn: sqlite3.Connection, cfg: AppConfig, now, llm, facts, visible: bool | None = None,
+def run_queue(conn: sqlite3.Connection, cfg: AppConfig, now, llm, visible: bool | None = None,
               open_browser=None, stop=None, max_failures: int = 3) -> list[dict]:
     """Prepare one application after another (queue_order, looked at again after each one, so a
     "start now" or an answered question is picked up). Stops early when the agent is paused
@@ -372,7 +373,7 @@ def run_queue(conn: sqlite3.Connection, cfg: AppConfig, now, llm, facts, visible
                 cm = open_browser(visible=vis)
                 ctx, ctx_vis = cm.__enter__(), vis
             try:
-                r = prepare(conn, app_id, ctx, llm, facts, cfg, now())
+                r = prepare(conn, app_id, ctx, llm, cfg, now())
             finally:                                  # kept while it runs: the dashboard shows "watch it" or not
                 _drop_request(conn, app_id)
                 conn.commit()

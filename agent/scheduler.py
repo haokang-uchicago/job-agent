@@ -145,26 +145,20 @@ def email_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
 
 
 def resume_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
-    """D49: notice changed resumes and save the differences for the dashboard. Edits nothing."""
-    from agent.facts import FactsError, load_facts
+    """D49 / D62: notice changed resumes (the experience on each resume is used as it is). Edits nothing."""
     from agent.resume_watch import check_resumes
 
-    try:
-        facts = load_facts()
-    except FactsError as e:
-        log.warning("resume check skipped: %s", e)
-        return
     conn = connect(db_path)
     try:
-        changed = check_resumes(conn, facts, _LazyLLM(cfg, db_path), datetime.now(ZoneInfo(cfg.schedule.timezone)))
+        changed = check_resumes(conn, datetime.now(ZoneInfo(cfg.schedule.timezone)))
         if changed:
-            log.info("resume changed, differences waiting on the dashboard: %s", ", ".join(changed))
+            log.info("resume changed: %s (the next letters and forms use it as it is)", ", ".join(changed))
     finally:
         conn.close()
 
 
 class _LazyLLM:
-    """Only creates the model client if a resume actually changed (most checks never call it)."""
+    """Only creates the model client when it is first asked (most queue checks never call it)."""
     def __init__(self, cfg: AppConfig, db_path: Path):
         self.cfg, self.db_path, self._llm = cfg, db_path, None
 
@@ -182,14 +176,8 @@ PREPARE_CHECK = timedelta(minutes=10)
 def prepare_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
     """D4 / D56: prepare every eligible new job (and every application whose questions were answered),
     best score first. Runs every few minutes, so new jobs from a collection are picked up right after it."""
-    from agent.facts import FactsError, load_facts
     from apply.prepare import run_queue
 
-    try:
-        facts = load_facts()
-    except FactsError as e:
-        log.warning("prepare skipped: %s", e)
-        return
     tz = ZoneInfo(cfg.schedule.timezone)
     conn = connect(db_path)
 
@@ -202,7 +190,7 @@ def prepare_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
     try:
         if paused():
             return
-        done = run_queue(conn, cfg, lambda: datetime.now(tz), _LazyLLM(cfg, db_path), facts, stop=paused)
+        done = run_queue(conn, cfg, lambda: datetime.now(tz), _LazyLLM(cfg, db_path), stop=paused)
         if done:
             log.info("prepare done: %s", ", ".join(f"{r['application_id'][:8]} {r['status']}" for r in done))
     finally:

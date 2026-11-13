@@ -356,6 +356,13 @@ a.btn{text-decoration:none}
 .ask .ctl select.scope{flex:0 0 auto}
 .ask .ctl input.opts{flex:1;min-width:200px;height:40px}
 .ask .hint{margin:6px 0 0}
+.ask .sec{display:block;margin:0 0 4px;font-size:12px;line-height:16px;letter-spacing:.32px;color:var(--text-3)}
+.ask .sec b{font-weight:600;color:var(--text-2)}
+.ask .desc{margin:0 0 12px;padding:8px 12px;border-left:2px solid var(--border-strong);background:var(--bg);font-size:13px;line-height:18px;color:var(--text-2)}
+.ask .desc .txt{white-space:pre-line;word-break:break-word}
+.ask .desc .lbl{display:block;font-size:12px;color:var(--text-3);margin-bottom:2px}
+.ask .desc.clamp .txt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ask .desc .showall{display:inline-block;margin-top:4px;font-size:12px}
 .steps .ask .ctl select.opts,.steps .ask .ctl input.opts{min-width:0}
 .look .row{grid-template-columns:1fr 1fr;align-items:start;gap:4px 16px;padding:10px 16px}
 .look .row .why{grid-column:1 / -1}
@@ -371,3 +378,8 @@ a.btn{text-decoration:none}
 .d-body .ask .ctl select.scope{width:auto}
 .d-body .ask .ctl select.opts,.d-body .ask .ctl input.opts{flex:1 1 100%;width:100%}
 .btn[hidden]{display:none}
+
+/* a job already applied to (D60): stays in the lists, dimmed, with a note at the top of its panel */
+.jobs .row.applied>.co,.jobs .row.applied>span:nth-child(2){color:var(--text-2)}
+.applied-box{border-left:3px solid var(--text-3);background:var(--layer-sel);padding:10px 12px;margin:0 0 16px;font-size:14px;line-height:20px}
+.applied-box .small{display:block;margin-top:2px}

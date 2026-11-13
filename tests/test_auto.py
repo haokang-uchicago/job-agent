@@ -18,7 +18,7 @@ from db.database import connect
 from kb.store import add_pending, upsert
 from web.app import create_app
 
-from test_prepare import CFG, FACTS, NOW, FakeCtx, conn, fakes, job, run  # noqa: F401  (fixtures)
+from test_prepare import CFG, NOW, FakeCtx, conn, fakes, job, run  # noqa: F401  (fixtures)
 
 
 @pytest.fixture(autouse=True)
@@ -51,13 +51,13 @@ def test_start_now_goes_first_in_its_own_kind_of_window(conn, monkeypatch):
         windows.append(visible)
         yield FakeCtx()
 
-    def fake_prepare(conn_, app_id, ctx, llm, facts, cfg, now, **kw):
+    def fake_prepare(conn_, app_id, ctx, llm, cfg, now, **kw):
         seen.append(conn_.execute("SELECT job_id FROM applications WHERE id = ?", (app_id,)).fetchone()["job_id"])
         conn_.execute("UPDATE applications SET status = 'ready' WHERE id = ?", (app_id,))
         return {"status": "ready"}
     monkeypatch.setattr(P, "prepare", fake_prepare)
     assert [i for _, i in P.queue_order(conn, CFG, NOW)] == [b, "a"]
-    P.run_queue(conn, CFG, lambda: NOW, None, FACTS, visible=False, open_browser=browser)
+    P.run_queue(conn, CFG, lambda: NOW, None, visible=False, open_browser=browser)
     assert seen == ["b", "a"] and windows == [True, False]                  # watched as asked, then the default
     assert P.requests(conn) == {}
 
@@ -67,21 +67,21 @@ def test_breaker_keeps_preparing_off_until_turned_back_on(conn, monkeypatch):
         job(conn, jid, score)
     seen = []
 
-    def fake_prepare(conn_, app_id, ctx, llm, facts, cfg, now, **kw):
+    def fake_prepare(conn_, app_id, ctx, llm, cfg, now, **kw):
         seen.append(conn_.execute("SELECT job_id FROM applications WHERE id = ?", (app_id,)).fetchone()["job_id"])
         conn_.execute("UPDATE applications SET status = 'needs_takeover' WHERE id = ?", (app_id,))
         return {"status": "needs_takeover", "reason": "x"}
     monkeypatch.setattr(P, "prepare", fake_prepare)
     fb = contextmanager(lambda visible=True: iter([FakeCtx()]))
-    P.run_queue(conn, CFG, lambda: NOW, None, FACTS, open_browser=fb)
+    P.run_queue(conn, CFG, lambda: NOW, None, open_browser=fb)
     assert seen == ["a", "b", "c"] and "in a row" in P.stopped(conn)["reason"]
-    assert P.run_queue(conn, CFG, lambda: NOW, None, FACTS, open_browser=fb) == []       # still off at the next check
+    assert P.run_queue(conn, CFG, lambda: NOW, None, open_browser=fb) == []       # still off at the next check
     c = P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = 'c'").fetchone(), NOW)
     conn.execute("UPDATE applications SET status = 'preparing' WHERE id = ?", (c,))
     P.request_now(conn, c, None, NOW)                                     # but "try again" from the dashboard still runs
-    assert len(P.run_queue(conn, CFG, lambda: NOW, None, FACTS, open_browser=fb)) == 1 and seen[-1] == "c"
+    assert len(P.run_queue(conn, CFG, lambda: NOW, None, open_browser=fb)) == 1 and seen[-1] == "c"
     P.clear_stopped(conn)
-    P.run_queue(conn, CFG, lambda: NOW, None, FACTS, open_browser=fb)
+    P.run_queue(conn, CFG, lambda: NOW, None, open_browser=fb)
     assert seen[-1] == "d"
 
 
@@ -159,6 +159,73 @@ def test_same_question_from_two_applications_is_asked_once(conn):
     assert len(mine) == 1 and mine[0]["id"] == rate["ids"][1]
 
 
+PRIVACY_NOTICE = "I confirm I have read the applicant privacy notice."
+PRIVACY_ADS = "By selecting Yes you consent to Acme using your contact information to deliver advertisements or direct messages."
+
+
+def test_the_forms_explanation_is_shown_and_kept_with_the_answer(conn):
+    """The same short wording with another explanation is another question: shown with its explanation,
+    asked separately, and saved with it (so a later form that means something else is not filled from it)."""
+    from apply.answers import Answer, Plan, save_plan
+    from kb.store import find_exact
+    from web.kb_api import answer_question
+    for jid, co in (("a", "Acme"), ("b", "Beta")):
+        job(conn, jid, 80, company=co)
+        P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = ?", (jid,)).fetchone(), NOW)
+    a, b = app_of(conn, "a"), app_of(conn, "b")
+    for app, desc in ((a, PRIVACY_ADS), (b, PRIVACY_NOTICE)):
+        form = Form(ats="greenhouse", url="u", fields=[Field(key="p", label="Privacy", kind="choice", widget="select", selector="#p",
+                                                             required=True, options=["Yes", "No"], description=desc)])
+        save_plan(conn, app, form, Plan(answers=[Answer(key="p", label="Privacy", kind="choice", status="ask")]), NOW)
+    groups = ST.open_questions(conn)
+    assert len(groups) == 2                                               # not merged into one "Privacy"
+    ads = next(g for g in groups if g["description"] == PRIVACY_ADS)
+    assert ads["company_default"] and ads["sensitive"]                   # names Acme: kept for Acme by default
+    notice = next(g for g in groups if g["description"] == PRIVACY_NOTICE)
+    assert not notice["company_default"]
+    answer_question(conn, ads["id"], "No", "all", NOW)
+    assert len(ST.open_questions(conn)) == 1                             # Beta's privacy notice is still asked
+    assert find_exact(conn, "Privacy", description=PRIVACY_ADS).answer == "No"
+    assert find_exact(conn, "Privacy", description=PRIVACY_NOTICE) is None   # another meaning: left to the matcher
+    assert find_exact(conn, "Privacy") is None
+
+
+def test_the_part_of_the_form_is_shown_and_saved_with_the_answer(conn):
+    from apply.answers import Answer, Plan, save_plan
+    from kb.store import find_exact
+    from web.kb_api import answer_question
+    job(conn, "a", 80, company="Acme")
+    P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = ?", ("a",)).fetchone(), NOW)
+    app = app_of(conn, "a")
+    form = Form(ats="greenhouse", url="u", fields=[
+        Field(key=k, label="Start date month", kind="choice", widget="select", selector="#" + k, required=True, section=sec)
+        for k, sec in (("e", "Education"), ("w", "Employment"))])
+    save_plan(conn, app, form, Plan(answers=[Answer(key=k, label="Start date month", kind="choice", status="ask") for k in "ew"]), NOW)
+    groups = ST.open_questions(conn, app)
+    assert sorted(g["section"] for g in groups) == ["Education", "Employment"]      # two questions, not one
+    edu = next(g for g in groups if g["section"] == "Education")
+    answer_question(conn, edu["id"], "September", "all", NOW)
+    assert [g["section"] for g in ST.open_questions(conn, app)] == ["Employment"]
+    assert find_exact(conn, "Start date month (Education)").answer == "September"
+    assert find_exact(conn, "Start date month") is None                           # not used for another part's question
+    form2 = Form(ats="greenhouse", url="u", fields=[Field(key="e", label="Start date month", kind="choice", widget="select",
+                                                          selector="#e", options=["August", "September"], section="Education")])
+    a = plan_answers(form2, conn, llm=None, job={"company": "Beta"}, source=None).answers[0]
+    assert a.value == "September" and a.source == "kb_exact"                      # the same part of another form: used as is
+
+
+def test_the_option_the_filler_picked_is_what_is_saved(conn):
+    from apply.answers import Answer, Plan, save_plan
+    job(conn, "a", 80, company="Acme")
+    P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = ?", ("a",)).fetchone(), NOW)
+    app = app_of(conn, "a")
+    form = Form(ats="greenhouse", url="u", fields=[Field(key="d", label="Discipline", kind="choice", widget="combobox",
+                                                         selector="#d", searchable=True, section="Education")])
+    save_plan(conn, app, form, Plan(answers=[Answer(key="d", label="Discipline", kind="choice", value="Data Science",
+                                                    source="kb_semantic", picked="Physical Sciences")]), NOW)
+    assert conn.execute("SELECT answer FROM form_answers WHERE application_id = ?", (app,)).fetchone()[0] == "Physical Sciences"
+
+
 def test_a_saved_multi_choice_answer_picks_every_option(tmp_path):
     from db.database import init_db
     p = tmp_path / "k.db"
@@ -167,7 +234,7 @@ def test_a_saved_multi_choice_answer_picks_every_option(tmp_path):
         upsert(c, "standard", "Languages other than English", "Mandarin; Cantonese", NOW)
         form = Form(ats="greenhouse", url="u", fields=[Field(key="l", label="Languages other than English", kind="multi_choice",
                                                              widget="checkboxes", selector="#l", options=["Cantonese", "French", "Mandarin"])])
-        a = plan_answers(form, c, llm=None, job={"company": "Acme"}, facts=FACTS).answers[0]
+        a = plan_answers(form, c, llm=None, job={"company": "Acme"}, source=None).answers[0]
     assert a.status == "ok" and a.values == ["Mandarin", "Cantonese"] and a.source == "kb_exact"
 
 

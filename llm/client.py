@@ -14,6 +14,7 @@ Rules (DESIGN §8, CLAUDE.md hard rule 3):
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import sqlite3
 from datetime import datetime
@@ -23,6 +24,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from pydantic import BaseModel, ValidationError
+
+log = logging.getLogger("job-agent.llm")
 
 from agent.config import ModelsConfig
 from agent.paths import DB_PATH, ROOT
@@ -105,12 +108,19 @@ class LLM:
         raise LLMError(f"{task}: no valid answer after a retry ({last})")
 
     def _log_usage(self, task: str, model: str, usage: dict) -> None:
-        conn: sqlite3.Connection = connect(self.db_path)
+        """Best effort: an answer the model already gave is not thrown away because the count could not be saved."""
+        try:
+            conn: sqlite3.Connection = connect(self.db_path)
+        except sqlite3.Error as e:
+            log.warning("model usage not recorded (%s): %s", task, e)
+            return
         try:
             conn.execute("INSERT INTO llm_usage (ts, task, model, tokens_in, tokens_out) VALUES (?, ?, ?, ?, ?)",
                          (self.now().isoformat(timespec="seconds"), task, model,
                           usage.get("prompt_tokens"), usage.get("completion_tokens")))
             conn.commit()
+        except sqlite3.Error as e:
+            log.warning("model usage not recorded (%s): %s", task, e)
         finally:
             conn.close()
 

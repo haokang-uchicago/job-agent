@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from agent.config import load_config
-from agent.facts import load_facts
 from apply import prepare as P
 from apply.answers import Answer, Plan
 from apply.fill import FillReport
@@ -20,7 +19,7 @@ from db.database import connect, init_db
 from kb.store import upsert
 
 ROOT = Path(__file__).parent.parent
-FACTS = load_facts(ROOT / "profile" / "facts.example.yaml")
+FACTS = None                     # kept for the tests that import it: there is no fact sheet (D62)
 TZ = ZoneInfo("America/Chicago")
 NOW = datetime(2026, 11, 10, 9, 0, tzinfo=TZ)
 CFG = load_config()
@@ -113,7 +112,7 @@ def fakes(monkeypatch, tmp_path):
 
     monkeypatch.setattr(A, "adapter_for", lambda url: None if "myworkdayjobs" in url else FakeAdapter(state["fail_open"]))
 
-    def plan(form, conn, llm, job, facts=None):
+    def plan(form, conn, llm, job, source=None):
         heard = Answer(key="heard", label="How did you hear about us?", kind="choice", status="ask", source="none") \
             if state["heard"] == "ask" else Answer(key="heard", label="How did you hear about us?", kind="choice", value="LinkedIn",
                                                    source="kb_exact", kb_id=1)
@@ -136,7 +135,7 @@ def fakes(monkeypatch, tmp_path):
 
 
 def run(conn, tmp_path, fakes, app_id):
-    return P.prepare(conn, app_id, FakeCtx(), llm=None, facts=FACTS, cfg=CFG, now=NOW, apps_root=tmp_path / "apps",
+    return P.prepare(conn, app_id, FakeCtx(), llm=None, cfg=CFG, now=NOW, apps_root=tmp_path / "apps",
                      write_letter=fakes["letter"])
 
 
@@ -216,17 +215,17 @@ def test_queue_resumed_first_then_new_and_circuit_breaker(conn, tmp_path, fakes,
         job(conn, jid, score)
     seen = []
 
-    def fake_prepare(conn_, app_id, ctx, llm, facts, cfg, now, **kw):
+    def fake_prepare(conn_, app_id, ctx, llm, cfg, now, **kw):
         seen.append(conn_.execute("SELECT job_id FROM applications WHERE id = ?", (app_id,)).fetchone()["job_id"])
         return {"status": "needs_takeover", "reason": "x"}
     monkeypatch.setattr(P, "prepare", fake_prepare)
     conn.execute("INSERT INTO jobs (id, source, company, title, url, first_seen, last_seen) VALUES ('z', 'manual', 'Z', 'T', 'u', 'x', 'x')")
     conn.execute("INSERT INTO applications (id, job_id, status, last_event_at) VALUES ('back', 'z', 'preparing', 'x')")
-    out = P.run_queue(conn, CFG, lambda: NOW, None, FACTS, visible=False, open_browser=fake_browser)
+    out = P.run_queue(conn, CFG, lambda: NOW, None, visible=False, open_browser=fake_browser)
     assert seen == ["z", "a", "b"] and len(out) == 3                       # three takeovers in a row: stop
     assert conn.execute("SELECT COUNT(*) FROM action_log WHERE action = 'prepare_paused'").fetchone()[0] == 1
     seen.clear()
-    out = P.run_queue(conn, CFG, lambda: NOW, None, FACTS, visible=False, open_browser=fake_browser, stop=lambda: True)
+    out = P.run_queue(conn, CFG, lambda: NOW, None, visible=False, open_browser=fake_browser, stop=lambda: True)
     assert out == [] and seen == []                                         # paused
 
 

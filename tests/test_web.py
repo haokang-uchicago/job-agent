@@ -124,3 +124,21 @@ def test_api_is_read_only(client):
 ])
 def test_sponsor_label(flag, h1b, label):
     assert sponsor_label(flag, h1b) == label
+
+
+def test_a_job_already_applied_to_stays_listed_and_tagged(client, tmp_path):
+    """D60: the job stays in the lists with its date; the panel knows it was applied to (and how)."""
+    jid = next(j["id"] for j in client.get("/api/jobs").json()["jobs"] if j["company"] == "Tempus")
+    with closing(connect(tmp_path / "agent.db")) as c:
+        c.execute("""INSERT INTO applications (id, job_id, status, submitted_at, last_event, last_event_at, last_event_source)
+                     VALUES ('a1', ?, 'submitted', '2026-11-08T10:49:16-06:00', 'received', '2026-11-08T10:49:16-06:00', 'email')""", (jid,))
+        c.commit()
+    jobs = {j["company"]: j for j in client.get("/api/jobs").json()["jobs"]}
+    assert jobs["Tempus"]["auto"] == {"state": "applied", "date": "2026-11-08T10:49:16-06:00"}
+    d = client.get(f"/api/jobs/{jid}").json()["application"]
+    assert d["applied"] is True and d["by_email"] is True and d["applied_at"].startswith("2026-11-08") and d["status"] == "submitted"
+    assert client.get("/api/today").json()["stats"]["applied"] == 1
+    with closing(connect(tmp_path / "agent.db")) as c:
+        c.execute("UPDATE applications SET status = 'rejected' WHERE id = 'a1'")      # later states still count as applied
+        c.commit()
+    assert {j["company"]: j for j in client.get("/api/jobs").json()["jobs"]}["Tempus"]["auto"]["state"] == "applied"

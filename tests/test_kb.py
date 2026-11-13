@@ -30,6 +30,8 @@ def test_normalize():
     ("Will you now or in the future require visa sponsorship?", True), ("Are you legally authorized to work in the US?", True),
     ("Desired salary", True), ("Veteran status", True), ("Gender", True), ("Race / ethnicity", True),
     ("I acknowledge the privacy notice", True), ("Do you have a criminal conviction?", True),
+    ("Do you now or in the future require sponorship to work in the country?", True),   # a real form's typo
+    ("This position may require access to information subject to export controls, such as EAR. Are you any of the following?", True),
     ("First name", False), ("Expected graduation date", False), ("Which cohort?", False), ("Traceability experience", False),
 ])
 def test_looks_sensitive(q, sensitive):
@@ -45,6 +47,32 @@ def test_upsert_updates_same_wording_and_marks_sensitive(conn):
         upsert(conn, "company", "Q", "A", NOW)                                        # company entry needs a company
     with pytest.raises(ValueError):
         upsert(conn, "fixed", "Q", "  ", NOW)
+
+
+def test_the_same_wording_with_another_explanation_is_another_entry(conn):
+    from kb.store import add_pending, same_question
+    assert same_question("Privacy *", "Read the notice.", "privacy", "read the notice")
+    assert not same_question("Privacy", "Read the notice.", "Privacy", "We may send you ads.")
+    n = upsert(conn, "standard", "Privacy", "Yes", NOW, description="Read the notice.")
+    m = upsert(conn, "standard", "Privacy", "No", NOW, description="We may send you ads.")
+    assert n != m and upsert(conn, "standard", "Privacy", "Yes", NOW, description="read the notice") == n
+    assert find_exact(conn, "Privacy", description="We may send you ads.").answer == "No"
+    assert find_exact(conn, "Privacy") is None                             # an explained entry needs the same explanation
+    upsert(conn, "standard", "First name", "Alex", NOW)
+    assert find_exact(conn, "First name", description="As on your passport.").answer == "Alex"   # one without matches by wording
+    assert add_pending(conn, "Privacy", NOW, description="x") == add_pending(conn, "Privacy", NOW, description="x")
+    assert add_pending(conn, "Privacy", NOW, description="x") != add_pending(conn, "Privacy", NOW, description="y")
+
+
+def test_the_part_of_the_form_tells_generic_questions_apart(conn):
+    from kb.store import add_pending, kb_wording, same_question
+    assert not same_question("Start date month", None, "Start date month", None, "Education", "Employment")
+    assert kb_wording("Start date month", "Education") == "Start date month (Education)"
+    assert kb_wording("How did you hear about us?", "Additional information") == "How did you hear about us?"   # only generic parts
+    assert kb_wording("School", None) == "School"
+    e = add_pending(conn, "Start date month", NOW, application_id=None, section="Education")
+    assert add_pending(conn, "Start date month", NOW, section="Employment") != e
+    assert add_pending(conn, "Start date month", NOW, section="Education") == e
 
 
 def test_company_answer_wins_for_that_company(conn):

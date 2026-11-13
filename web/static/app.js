@@ -103,7 +103,7 @@ const STR = {
     kbEarlySum: n => `还有 ${n} 个问题没有答案，可以提前填；不填的话申请时遇到再问你`,
     kbSensitiveNote: '敏感问题：以后只会用你填的这个答案，不会让模型猜。', kbEarlyNote: '现在填好，以后申请表遇到就不用再问你。',
     kbYourAnswer: '你的回答', kbScopeAll: '以后都用这个答案', kbScopeCo: co => `只用于 ${co}`,
-    kbSaveContinue: '保存并继续申请', kbSave: '保存', kbLater: '申请时再问我', kbCancel: '取消', kbDelete: '删除', kbEdit: '编辑',
+    kbOnForm: '表上的说明', kbSection: '表上所在部分：', kbShowAll: '展开全文', kbShowLess: '收起', kbSaveContinue: '保存并继续申请', kbSave: '保存', kbLater: '申请时再问我', kbCancel: '取消', kbDelete: '删除', kbEdit: '编辑',
     kbSensitive: '敏感', kbCat: {fixed: '固定信息', standard: '通用', company: '公司专用'}, kbUsed: n => `，用过 ${n} 次`,
     kbFilter: {all: '全部', fixed: '固定信息', standard: '通用', company: '公司专用', sensitive: '敏感'},
     kbHQ: '问题', kbHA: '答案', kbHC: '分类', kbNone: '没有符合条件的答案。',
@@ -118,7 +118,9 @@ const STR = {
     pausedStatus: t => `已暂停（${t} 起）`, pausedTitle: 'agent 已暂停',
     pausedText: t => `${t} 起。继续之前不采集、不读邮件、不准备新申请。`,
     autoTag: {queued: n => (n ? `排队中（第 ${n} 个）` : '排队中'), preparing: () => '正在填写…', needs_answer: n => `等你回答 ${n}`,
-              needs_takeover: () => '需要接手', ready: () => '已填好'},
+              needs_takeover: () => '需要接手', ready: () => '已填好', applied: d => `✓ 已申请 ${d}`},
+    viewInApps: '在“我的申请”里查看', appliedBoxT: iso => `你 ${+iso.slice(5, 7)} 月 ${+iso.slice(8, 10)} 日已申请这个岗位`,
+    appliedVia: byEmail => (byEmail ? '从收到的确认邮件发现' : '你标记的'), appliedNow: x => `现在：${x}`, appliedWaiting: '已申请，等回复',
     kAnswer: '等你回答', kTakeover: '需要接手', kFilled: '已填好', kStopped: '自动准备停了',
     autoWaiting: (a, q) => `${a} 份自动申请在等你回答：${q} 个问题（几份都问的只问一次）`,
     autoWaitingSub: cos => `${cos}。回答后 agent 自动回去填上`, goAnswer: '去回答',
@@ -261,7 +263,7 @@ const STR = {
     kbEarlySum: n => `${n} more question${n === 1 ? ' has' : 's have'} no answer yet. Answer early, or be asked when an application meets ${n === 1 ? 'it' : 'them'}`,
     kbSensitiveNote: 'Sensitive: only the answer you give here will ever be used; the model never guesses.', kbEarlyNote: 'Answer now and forms will not have to ask you later.',
     kbYourAnswer: 'Your answer', kbScopeAll: 'Use for every application', kbScopeCo: co => `Only for ${co}`,
-    kbSaveContinue: 'Save and continue', kbSave: 'Save', kbLater: 'Ask me later', kbCancel: 'Cancel', kbDelete: 'Delete', kbEdit: 'Edit',
+    kbOnForm: 'On the form', kbSection: 'On the form under ', kbShowAll: 'Show all', kbShowLess: 'Show less', kbSaveContinue: 'Save and continue', kbSave: 'Save', kbLater: 'Ask me later', kbCancel: 'Cancel', kbDelete: 'Delete', kbEdit: 'Edit',
     kbSensitive: 'Sensitive', kbCat: {fixed: 'Fixed', standard: 'General', company: 'Company only'}, kbUsed: n => `, used ${n}×`,
     kbFilter: {all: 'All', fixed: 'Fixed', standard: 'General', company: 'Company only', sensitive: 'Sensitive'},
     kbHQ: 'Question', kbHA: 'Answer', kbHC: 'Kind', kbNone: 'No answers match.',
@@ -276,7 +278,9 @@ const STR = {
     pausedStatus: t => `Paused since ${t}`, pausedTitle: 'The agent is paused',
     pausedText: t => `Since ${t}. No collecting, no email checks, no new applications until you resume.`,
     autoTag: {queued: n => (n ? `In line (${n})` : 'In line'), preparing: () => 'Filling…', needs_answer: n => `Answer ${n}`,
-              needs_takeover: () => 'Needs you', ready: () => 'Filled'},
+              needs_takeover: () => 'Needs you', ready: () => 'Filled', applied: d => `✓ Applied ${d}`},
+    viewInApps: 'View in Applications', appliedBoxT: iso => `You applied to this job on ${md(iso)}`,
+    appliedVia: byEmail => (byEmail ? 'Found from the confirmation email' : 'Marked by you'), appliedNow: x => `Now: ${x}`, appliedWaiting: 'Applied, waiting to hear back',
     kAnswer: 'Answer', kTakeover: 'Take over', kFilled: 'Filled', kStopped: 'Stopped',
     autoWaiting: (a, q) => `${a} application${a === 1 ? ' is' : 's are'} waiting for answers: ${q} question${q === 1 ? '' : 's'} (asked once even when several applications ask)`,
     autoWaitingSub: cos => `${cos}. Answer once and the agent goes back and fills them in.`, goAnswer: 'Answer',
@@ -375,15 +379,16 @@ function sponsorCell(j) {
 }
 function jobRow(j, withButton) {
   const last = withButton ? `<button class="btn">${esc(S().view)}</button>` : `<span class="small">${j.new ? S().newToday : daysAgo(j.posted)}</span>`;
-  return `<div class="row click" data-id="${esc(j.id)}"><span class="co">${esc(j.company)}</span><span>${esc(j.title)}${autoTagHtml(j)}</span>`
+  const done = j.auto && j.auto.state === 'applied' ? ' applied' : '';       // already applied: stays listed, dimmed (D60)
+  return `<div class="row click${done}" data-id="${esc(j.id)}"><span class="co">${esc(j.company)}</span><span>${esc(j.title)}${autoTagHtml(j)}</span>`
     + `<span class="tag ${TAG[j.direction] || ''}">${esc(label(j.direction))}</span><span class="small">${esc(shortLoc(j.location))}</span>`
     + `<span class="score">${Math.round(j.score)}</span>${sponsorCell(j)}${last}</div>`;
 }
 function flash(msg) { alert(msg); }
-const AUTO_CLS = {queued: 't-gray', preparing: 't-cyan', needs_answer: 't-blue', needs_takeover: 't-red', ready: 't-green'};
+const AUTO_CLS = {queued: 't-gray', preparing: 't-cyan', needs_answer: 't-blue', needs_takeover: 't-red', ready: 't-green', applied: 't-gray'};
 function autoTagHtml(j) {           // where its auto application stands; other hiring systems say why in the panel
   const a = j.auto, s = S();
-  return a && s.autoTag[a.state] ? ` <span class="tag sm atag ${AUTO_CLS[a.state]}">${esc(s.autoTag[a.state](a.n))}</span>` : '';
+  return a && s.autoTag[a.state] ? ` <span class="tag sm atag ${AUTO_CLS[a.state]}">${esc(s.autoTag[a.state](a.state === 'applied' ? md(a.date) : a.n))}</span>` : '';
 }
 
 // ---------------------------------------------------------------- language
@@ -565,7 +570,10 @@ function renderDetail() {
   $('dFootManual').hidden = jobView !== 'manual';
   $('dFootAuto').hidden = jobView !== 'auto';
   const ab = $('dAuto'), ad = autoData;
-  ab.hidden = !ad || ad.state === 'done';
+  const applied = !!(j.application && j.application.applied);
+  ab.hidden = !ad || ad.state === 'done' || applied;
+  $('dManual').hidden = applied;
+  $('dInApps').hidden = !applied;
   $('dManual').classList.toggle('primary', ab.hidden);
   if (ad) {
     const b = s.autoBtn[ad.state] || s.autoBtn.idle;
@@ -583,6 +591,11 @@ function renderDetail() {
   if (jobView === 'auto') { renderAuto(); return; }
   const li = a => a.map(x => `<li>${esc(tr(x))}</li>`).join('');
   let h = '';
+  if (applied) {
+    const ap = j.application;
+    h += `<div class="applied-box"><b>${esc(s.appliedBoxT(ap.applied_at || ''))}</b><span class="small">${esc(s.appliedVia(ap.by_email))} · `
+      + `${esc(s.appliedNow(ap.status === 'submitted' ? s.appliedWaiting : s.status[ap.status] || ap.status))}</span></div>`;
+  }
   if (r.skip) h += `<p class="small" style="margin:0 0 16px;color:var(--err)">${esc(tr((r.cons || [])[0]) || '')}</p>`;
   if ((r.pros || []).length) h += `<h4>${esc(s.whyGood)}</h4><ul>${li(r.pros)}</ul>`;
   const cons = (r.cons || []).slice(r.skip ? 1 : 0);
@@ -653,6 +666,13 @@ async function openJob(id, view) {
   wrap.classList.add('open');
   schedulePoll();
 }
+$('dInApps').addEventListener('click', async () => {
+  const ap = openJobData && openJobData.application;
+  if (!ap) return;
+  closeAll();
+  go('apps');
+  try { await openAppPanel(ap.id); } catch (err) { flash(S().failed(err.message)); }
+});
 $('dManual').addEventListener('click', async () => {
   jobView = 'manual';
   renderDetail();
@@ -723,11 +743,27 @@ function qBox(q, company) {          // company: the job panel's company; none o
     + `<option value="company"${q.company_default ? ' selected' : ''}>${esc(s.kbScopeCo(co))}</option></select>` : '';
   const btn = inPanel ? '' : `<button class="btn primary" data-q-save>${esc(s.kbSaveContinue)}</button>`;
   const tag = q.sensitive ? `<span class="tag t-red sm">${esc(s.kbSensitive)}</span>` : '';
-  return `<div class="ask" data-q="${q.id}"><p class="q">${tag}${esc(q.question)}</p>`
+  const sec = q.section ? `<span class="sec">${esc(s.kbSection)}<b>${esc(q.section)}</b></span>` : '';
+  return `<div class="ask" data-q="${q.id}">${sec}<p class="q">${tag}${esc(q.question)}</p>`
     + (notes.length ? `<p class="from small">${esc(notes.join(' · '))}</p>` : '')
+    + qDesc(q.description)
     + `<div class="ctl">${qControl(q)}${scope}${btn}</div>`
     + (co && q.company_default ? `<p class="hint small">${esc(s.companyDefault)}</p>` : '') + '</div>';
 }
+function qDesc(d) {                 // the form's own explanation of the question; a long one cut to 3 lines
+  if (!d) return '';
+  const s = S(), long = d.length > DESC_LONG;
+  return `<div class="desc${long ? ' clamp' : ''}"><span class="lbl">${esc(s.kbOnForm)}</span><div class="txt">${esc(d)}</div>`
+    + (long ? `<a href="#" class="link showall" data-desc-more>${esc(s.kbShowAll)}</a>` : '') + '</div>';
+}
+const DESC_LONG = 600;
+document.addEventListener('click', e => {
+  const a = e.target.closest('[data-desc-more]');
+  if (!a) return;
+  e.preventDefault();
+  const box = a.closest('.desc'), open = box.classList.toggle('clamp');
+  a.textContent = open ? S().kbShowAll : S().kbShowLess;
+});
 function qBusy(root) { return [...root.querySelectorAll('[data-q]')].some(b => qValue(b)); }
 document.addEventListener('click', e => {
   const b = e.target.closest('.ynbtns button, .chips button');

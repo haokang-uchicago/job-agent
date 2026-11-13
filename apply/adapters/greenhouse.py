@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 
 from apply.adapters.base import Adapter, FormNotFound, strip_html
 from apply.form import Field, clean, to_field
-from collect.urls import normalize_url
+from collect.urls import board_guesses, normalize_url  # noqa: F401  (board_guesses re-exported)
 
 API = "https://boards-api{eu}.greenhouse.io/v1/boards/{board}/jobs/{id}?questions=true"
 EMBED = "https://job-boards{eu}.greenhouse.io/embed/job_app?for={board}&token={id}"
@@ -29,23 +29,6 @@ def board_and_id(url: str) -> tuple[str, str, bool] | None:
     u = normalize_url(url)
     m = re.match(r"https://boards(\.eu)?\.greenhouse\.io/([^/]+)/jobs/(\d+)", u)
     return (m.group(2), m.group(3), bool(m.group(1))) if m else None
-
-
-def board_guesses(job_url: str, company: str | None = None) -> list[str]:
-    """careers.aqr.com -> aqr; Red Ventures -> redventures, red; at most a handful."""
-    out: list[str] = []
-    host = (urlparse(job_url).hostname or "").lower().split(".")
-    for part in host[:-1]:
-        if part not in ("www", "careers", "jobs", "job", "boards", "apply", "work", "co", "com"):
-            out += [part, re.sub(r"^(with|join|careers?|jobs?)", "", part)]
-    if company:
-        words = re.findall(r"[a-z0-9]+", company.lower())
-        out += ["".join(words), words[0] if words else ""]
-    seen: list[str] = []
-    for g in out:
-        if g and len(g) > 1 and g not in seen:
-            seen.append(g)
-    return seen[:6]
 
 
 def _http_get_json(url: str) -> dict:

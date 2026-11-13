@@ -9,5 +9,4 @@ tasks:
   cover_letter:       {thinking: true}
   open_question:      {thinking: true}    # 申请表开放题
   outreach_note:      {thinking: true}    # LinkedIn 附言
-  resume_diff:        {thinking: true}    # 换了简历时和事实总表对比（D49）
 # 单个任务想换模型：在该任务下加 model: xxx

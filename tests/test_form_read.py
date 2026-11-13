@@ -178,6 +178,7 @@ def test_lever_with_its_question_definitions(ctx):
     keys = [f.key for f in form.fields]
     assert len(keys) == len(set(keys)) == 30
     assert form.get("name").label == "Full name" and form.get("name").required
+    assert form.get("location").widget == "combobox" and form.get("location").searchable     # type, then pick from Lever's list
     assert form.get("resume").kind == "file" and form.get("resume").required
     pron = form.get("pronouns")
     assert pron.kind == "multi_choice" and "They/them" in pron.options and not any(k.startswith("pronouns#") for k in keys)
@@ -191,6 +192,24 @@ def test_lever_with_its_question_definitions(ctx):
     consent = form.get("consent[marketing]")
     assert consent.kind == "checkbox" and consent.section == "Consent" and consent.label.startswith("I consent to the retention")
     assert values_untouched(pg) and ctx.request_guard.blocked == []
+
+
+@needs_chrome
+def test_lever_leaves_out_a_hidden_survey_until_it_is_shown(ctx):
+    pg = ctx.new_page()
+    serve(pg, (FX / "lever.html").read_text())
+    adapter = Lever()
+    sp = SafePage(pg, LEVER_URL)
+    data = adapter.open(sp, LEVER_URL)
+    hide = """on => { const i = document.querySelector('input[name^="surveysResponses"][name$="[baseTemplate]"]');
+                     i.closest('div.section').style.display = on ? 'none' : ''; }"""
+    pg.evaluate(hide, True)
+    form = adapter.read(sp, data)
+    assert not any(f.key.startswith("surveysResponses") for f in form.fields) and len(form.fields) < 30
+    assert any("not shown" in n for n in form.notes)
+    pg.evaluate(hide, False)                     # the location picked it: read again, it is there
+    form = adapter.read(sp, data)
+    assert any(f.label == "I identify my ethnicity as" for f in form.fields) and len(form.fields) == 30 and form.notes == []
 
 
 def ashby_page(pg, with_data: bool):

@@ -14,9 +14,9 @@ import os
 import platform
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from dataclasses import dataclass, field
 
-from agent.facts import Identity
+from pydantic import BaseModel, ConfigDict, field_validator
 
 FONT_FILES = {   # regular, bold, italic, bold italic
     "mac": ["/Applications/Microsoft Word.app/Contents/Resources/DFonts/" + f for f in
@@ -25,11 +25,39 @@ FONT_FILES = {   # regular, bold, italic, bold italic
                 ("cambria.ttc", "cambriab.ttf", "cambriai.ttf", "cambriaz.ttf")],
 }
 MARGIN_IN = 0.75
+
+
+@dataclass
+class Header:
+    """The sender's details at the top of the letter, from the knowledge base (D62)."""
+    name: str
+    location: str
+    email: str
+    phone: str | None = None
+    links: dict[str, str] = field(default_factory=dict)        # "linkedin", "github"
+
+
+HEADER_QUESTIONS = {"name": "Full name", "location": "City and state", "email": "Email", "phone": "Phone",
+                    "linkedin": "LinkedIn profile", "github": "GitHub profile"}
+
+
+def header_from_kb(conn) -> Header:
+    """The header from the user's fixed knowledge-base answers. Name, city and email are needed."""
+    from kb.store import find_exact
+    got = {k: (e.answer.strip() if (e := find_exact(conn, q)) else None) for k, q in HEADER_QUESTIONS.items()}
+    missing = [HEADER_QUESTIONS[k] for k in ("name", "location", "email") if not got[k]]
+    if missing:
+        raise LookupError(f"the knowledge base has no answer for: {', '.join(missing)} (needed for the letter header)")
+    phone = got["phone"]
+    if phone and phone.startswith("+1 "):
+        phone = phone[3:]                                       # a US letter shows (555) 010-0199
+    return Header(got["name"], got["location"], got["email"], phone,
+                  {k: got[k] for k in ("linkedin", "github") if got[k]})
 BODY_PT, CONTACT_PT, NAME_PT = 11, 9.5, 10
 
 
 class Letter(BaseModel):
-    """The letter's text. Header details come from the fact sheet, not from here."""
+    """The letter's text. Header details come from the knowledge base (Header), not from here."""
     model_config = ConfigDict(extra="forbid")
     company: str
     re: str                         # the role line: "Data Scientist Intern (Summer 2027)"
@@ -49,14 +77,14 @@ class Letter(BaseModel):
     @field_validator("paragraphs", mode="after")
     @classmethod
     def _typography(cls, v):
-        # the fact sheet writes "0.98 +/- 0.007"; a letter shows "0.98 ± 0.007" (same fact, as in the Stripe letter)
+        # a source may write "0.98 +/- 0.007"; a letter shows "0.98 ± 0.007" (same fact, as in the Stripe letter)
         return [p.replace(" +/- ", " ± ").replace("+/-", "±") for p in v]
 
     def words(self) -> int:
         return len(" ".join(self.paragraphs).split())
 
 
-def _contact(h: Identity) -> list[tuple[str, str | None]]:
+def _contact(h: Header) -> list[tuple[str, str | None]]:
     """[(text, link or None)] for the contact line."""
     items: list[tuple[str, str | None]] = [(h.location, None)]
     if h.phone:
@@ -70,7 +98,7 @@ def _contact(h: Identity) -> list[tuple[str, str | None]]:
 
 # ---------------------------------------------------------------- Word
 
-def render_docx(letter: Letter, header: Identity, path: Path) -> Path:
+def render_docx(letter: Letter, header: Header, path: Path) -> Path:
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml import OxmlElement
@@ -171,7 +199,7 @@ def _fonts() -> tuple[str, str]:
     return "Times-Roman", "Times-Bold"
 
 
-def render_pdf(letter: Letter, header: Identity, path: Path) -> Path:
+def render_pdf(letter: Letter, header: Header, path: Path) -> Path:
     from xml.sax.saxutils import escape
 
     from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY

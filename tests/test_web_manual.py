@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agent.config import load_config
-from agent.facts import load_facts
 from apply.folders import find_folder
 from collect.models import Job
 from collect.store import upsert_jobs
@@ -17,11 +16,10 @@ from kb.seed import Seed, import_seed
 from web.app import create_app
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_cover_letter import GOOD, JD, SOURCES, FakeLLM, draft  # noqa: E402
+from test_cover_letter import GOOD, JD, SOURCES, SRC, FakeLLM, draft  # noqa: E402
 
 ROOT = Path(__file__).parent.parent
 NOW = datetime(2026, 11, 10, 9, 0, tzinfo=ZoneInfo("America/Chicago"))
-FACTS = load_facts(ROOT / "profile" / "facts.example.yaml")
 
 
 @pytest.fixture
@@ -34,6 +32,7 @@ def env(tmp_path):
         c.execute("UPDATE jobs SET jd_text = ?, ats = 'greenhouse'", (JD,))
         import_seed(c, Seed.model_validate({"entries": [
             {"q": "Email", "a": "alex@example.edu", "cat": "fixed"}, {"q": "GPA", "a": "3.8", "cat": "fixed"},
+            {"q": "Full name", "a": "Alex Example", "cat": "fixed"}, {"q": "City and state", "a": "Chicago, IL", "cat": "fixed"},
             {"q": "Will you require visa sponsorship?", "a": "Yes", "cat": "standard", "sensitive": True, "confirmed": True},
             {"q": "Gender", "a": "Decline", "cat": "standard", "sensitive": True, "confirmed": True},
             {"q": "Which cohort?", "a": "Summer 2027", "cat": "standard"},
@@ -46,7 +45,7 @@ def env(tmp_path):
     llm = FakeLLM([draft(GOOD, SOURCES)])
     client = TestClient(create_app(load_config(), db_path=db, now=lambda: NOW, manual_options={
         "llm_factory": lambda: llm, "apps_root": tmp_path / "applications", "opener": opened.append,
-        "template_path": tpl, "facts_loader": lambda: FACTS}))
+        "template_path": tpl, "source_loader": lambda job: SRC}))
     return client, jid, tmp_path / "applications", opened, db
 
 
@@ -56,7 +55,7 @@ def test_manual_view_before_anything_is_written(env):
     assert m["apply_url"].startswith("https://boards.greenhouse.io") and m["ats"] == "Greenhouse"
     assert m["cover_letter"] is None and m["folder"] is None and not m["writing"]
     g = m["answers"]
-    assert [a["question"] for a in g["contact"]] == ["Email"] and [a["question"] for a in g["education"]] == ["GPA"]
+    assert [a["question"] for a in g["contact"]] == ["Email", "Full name", "City and state"] and [a["question"] for a in g["education"]] == ["GPA"]
     assert [a["question"] for a in g["authorization"]] == ["Will you require visa sponsorship?"] and g["authorization"][0]["sensitive"]
     assert [a["question"] for a in g["eeo"]] == ["Gender"] and [a["question"] for a in g["other"]] == ["Which cohort?"]
     assert all(a["question"] != "First location preference" for x in g.values() for a in x)   # company-only ones stay out

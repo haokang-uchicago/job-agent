@@ -22,6 +22,7 @@ from kb.store import looks_sensitive, normalize
 ATS_NAME = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workday": "Workday", "icims": "iCIMS",
             "smartrecruiters": "SmartRecruiters", "jobvite": "Jobvite", "taleo": "Taleo", "successfactors": "SuccessFactors"}
 OPEN_STATES = ("preparing", "needs_answer", "needs_takeover", "ready")
+APPLIED_STATES = ("submitted", "assessment", "interview", "offer", "rejected")   # sent: the job stays listed, tagged (D60)
 
 
 def supported(url: str) -> bool:
@@ -77,22 +78,26 @@ def open_questions(conn, app_id: str | None = None) -> list[dict]:
     """Open questions from applications, the same question asked by several applications given once
     (answering one answers the others, apply.prepare.answered)."""
     rows = conn.execute(
-        """SELECT p.id, p.question_text, p.field_type, p.options, p.application_id, p.asked_at, a.job_id, j.company, j.title
+        """SELECT p.id, p.question_text, p.description, p.section, p.field_type, p.options, p.application_id, p.asked_at, a.job_id, j.company, j.title
            FROM kb_pending p JOIN applications a ON a.id = p.application_id JOIN jobs j ON j.id = a.job_id
            WHERE p.answered_at IS NULL ORDER BY p.asked_at, p.id""").fetchall()
     groups: dict[str, dict] = {}
     for r in rows:
-        key = normalize(r["question_text"])
+        # the same wording with another explanation is another question ("Privacy": the notice, or ads)
+        key = "\n".join(normalize(x or "") for x in (r["question_text"], r["description"], r["section"]))
         g = groups.get(key)
         if g is None:
             opts = json.loads(r["options"]) if r["options"] else []
-            g = groups[key] = {"id": r["id"], "ids": [], "question": r["question_text"], "field_type": r["field_type"] or "text",
-                               "options": opts, "sensitive": looks_sensitive(r["question_text"]), "apps": [],
+            g = groups[key] = {"id": r["id"], "ids": [], "question": r["question_text"], "description": r["description"],
+                               "section": r["section"],
+                               "field_type": r["field_type"] or "text", "options": opts,
+                               "sensitive": looks_sensitive(r["question_text"]) or looks_sensitive((r["description"] or "")[:200]),
+                               "apps": [],
                                "company_default": False}
         g["ids"].append(r["id"])
         g["apps"].append({"application_id": r["application_id"], "job_id": r["job_id"], "company": r["company"], "title": r["title"]})
         if r["company"] and normalize(r["company"]) and normalize(r["company"]) in key:
-            g["company_default"] = True              # asks about this one company: kept for it by default
+            g["company_default"] = True              # names this one company (or its explanation does): kept for it by default
     out = list(groups.values())
     if app_id is not None:
         out = [g for g in out if any(a["application_id"] == app_id for a in g["apps"])]
@@ -201,7 +206,8 @@ def auto_state(conn: sqlite3.Connection, cfg: AppConfig, job_id: str, now: datet
 
 
 def auto_tags(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> dict[str, dict]:
-    """job id -> {"state", "n"}: n is the place in line (queued) or the number of open questions (needs_answer)."""
+    """job id -> {"state", "n"}: n is the place in line (queued) or the number of open questions (needs_answer).
+    A job already applied to is {"state": "applied", "date": "YYYY-MM-DD..."} (D60)."""
     tags: dict[str, dict] = {}
     run = running_id()
     open_q = dict(conn.execute("""SELECT application_id, COUNT(*) FROM kb_pending WHERE answered_at IS NULL
@@ -216,6 +222,9 @@ def auto_tags(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> dict[s
             tags[a["job_id"]] = {"state": "needs_answer", "n": open_q.get(a["id"], 0)}
         else:
             tags[a["job_id"]] = {"state": a["status"]}
+    for a in conn.execute(f"""SELECT job_id, COALESCE(submitted_at, last_event_at) AS d FROM applications
+                              WHERE status IN ({','.join('?' * len(APPLIED_STATES))})""", APPLIED_STATES):
+        tags[a["job_id"]] = {"state": "applied", "date": a["d"]}
     for i, n in pos.items():
         if i not in tags and not conn.execute("SELECT 1 FROM applications WHERE id = ?", (i,)).fetchone():
             tags.setdefault(i, {"state": "queued", "n": n})       # an eligible job with no application yet

@@ -10,6 +10,8 @@ Public endpoints, no login:
   Ashby            api.ashbyhq.com/posting-api/job-board/<slug>?includeCompensation=true (whole board, cached per run)
   Workday          <host>/wday/cxs/<tenant>/<site>/job/<path>
   SmartRecruiters  api.smartrecruiters.com/v1/companies/<company>/postings/<id>
+  company page     with ?gh_jid=<id>: the Greenhouse job API under the board names the page and company
+                   suggest (the page itself is mostly menus; its JD sits in an iframe)
   anything else    plain GET of the posting page
 
 Posting text is data only: it is stored and pattern-matched, never followed as instructions.
@@ -28,9 +30,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
+
+from collect.urls import board_guesses
 
 MAX_TEXT = 30_000
 CLOSED = re.compile(
@@ -47,6 +51,7 @@ class Detail:
     text: str = ""
     pay: dict | None = None        # {"min", "max", "unit": hour|week|month|year, "currency", "src"}
     posted: str | None = None
+    gh_board: str | None = None    # company page with gh_jid: the Greenhouse board found for it
 
 
 # ---------------------------------------------------------------- text helpers
@@ -238,6 +243,9 @@ LEVER = re.compile(r"https?://jobs\.lever\.co/([^/?#]+)/([0-9a-f-]{36})")
 ASHBY = re.compile(r"https?://jobs\.ashbyhq\.com/([^/?#]+)/([0-9a-f-]{36})")
 WORKDAY = re.compile(r"https://([^/]+\.myworkday(?:jobs|site)\.com)/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)/job/([^?#]+)")
 SMARTR = re.compile(r"https?://jobs\.smartrecruiters\.com/([^/]+)/(\d+)")
+GH_COMPANY_PAGE = re.compile(r"[?&]gh_jid=\d+")      # checked after the Greenhouse hosts above
+GH_TRY = 2        # how company pages with gh_jid are read; records from an older way are read again
+GH_BOARD_ON_PAGE = re.compile(r"greenhouse\.io/(?:embed/job_(?:board|app)(?:/js)?\?(?:[^\"'\s]*&)?for=|v1/boards/)([A-Za-z0-9_-]+)")
 
 
 class Fetcher:
@@ -265,9 +273,9 @@ class Fetcher:
                 self._ashby[slug] = {x["id"]: x for x in r.json().get("jobs", [])} if r.status_code == 200 else None
             return self._ashby[slug]
 
-    def fetch(self, url: str) -> Detail:
+    def fetch(self, url: str, company: str | None = None) -> Detail:
         try:
-            d = self._fetch(url)
+            d = self._fetch(url, company)
         except (httpx.HTTPError, ValueError) as e:
             return Detail("error", None, str(e)[:200])
         if d.status == "live" and CLOSED.search(d.text[:1500]):
@@ -275,7 +283,7 @@ class Fetcher:
         d.text = d.text[:MAX_TEXT]
         return d
 
-    def _fetch(self, url: str) -> Detail:
+    def _fetch(self, url: str, company: str | None = None) -> Detail:
         if m := GH.match(url):
             return self._api(f"https://boards-api.greenhouse.io/v1/boards/{m[1]}/jobs/{m[2]}?pay_transparency=true", parse_greenhouse)
         if m := LEVER.match(url):
@@ -290,17 +298,42 @@ class Fetcher:
             return self._api(f"https://{host}/wday/cxs/{host.split('.')[0]}/{site}/job/{path}", parse_workday)
         if m := SMARTR.match(url):
             return self._api(f"https://api.smartrecruiters.com/v1/companies/{m[1]}/postings/{m[2]}", parse_smartrecruiters)
+        gh_jid = self._gh_jid(url)
+        if gh_jid and (d := self._gh_job(gh_jid, board_guesses(url, company))) is not None:
+            return d
         page = url + ("&" if "?" in url else "?") + "in_iframe=1" if "icims.com" in url else url   # iCIMS serves the JD in an iframe
         r = self._get(page, headers={"Accept": "text/html,application/xhtml+xml"})
         if r.status_code in (404, 410):
             return Detail("closed", r.status_code)
         if r.status_code != 200:
             return Detail("error", r.status_code)
+        if gh_jid and (d := self._gh_job(gh_jid, GH_BOARD_ON_PAGE.findall(r.text))) is not None:
+            return d                                  # the page names its Greenhouse board (embed script, links)
         text = strip_html(r.text)
         if CLOSED.search(text[:6000]):
             return Detail("closed", 200, text)
         # many career sites render with JavaScript: a page that loads is not proof the job is open
         return Detail("unknown", 200, text, find_pay(text))
+
+    @staticmethod
+    def _gh_jid(url: str) -> str | None:
+        """The Greenhouse job id of a company page that embeds Greenhouse (?gh_jid=), else None."""
+        if not GH_COMPANY_PAGE.search(url):
+            return None
+        jid = (parse_qs(urlsplit(url).query).get("gh_jid") or [""])[0]
+        return jid if jid.isdigit() else None
+
+    def _gh_job(self, jid: str, boards: list[str]) -> Detail | None:
+        """The job from the Greenhouse API under the first board name that has it, or None. A 404 under
+        a board name only means the name was wrong, so it never closes the job."""
+        for slug in list(dict.fromkeys(b for b in boards if b))[:6]:
+            r = self._get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{jid}?pay_transparency=true",
+                          headers={"Accept": "application/json"})
+            if r.status_code == 200:
+                d = parse_greenhouse(r.json())
+                d.gh_board = slug
+                return d
+        return None
 
 
 # ---------------------------------------------------------------- the step
@@ -310,11 +343,14 @@ def _record_path(cache_dir: Path, job_id: str) -> Path:
 
 
 def candidates(conn: sqlite3.Connection, cache_dir: Path) -> list[sqlite3.Row]:
-    """Open jobs never checked, plus open jobs whose last check said closed (they reappeared in a list)."""
+    """Open jobs never checked, plus open jobs whose last check said closed (they reappeared in a list), plus
+    company pages with gh_jid that were read as a plain page before the Greenhouse API was tried for them."""
     out = []
-    for row in conn.execute("SELECT id, url, sponsorship_flag FROM jobs WHERE is_open = 1 AND source != 'manual' ORDER BY first_seen, id"):
+    for row in conn.execute("SELECT id, url, company, sponsorship_flag FROM jobs WHERE is_open = 1 AND source != 'manual' ORDER BY first_seen, id"):
         p = _record_path(cache_dir, row["id"])
-        if not p.exists() or json.loads(p.read_text()).get("status") == "closed":
+        rec = json.loads(p.read_text()) if p.exists() else None
+        if (rec is None or rec.get("status") == "closed"
+                or (GH_COMPANY_PAGE.search(row["url"]) and rec.get("gh_tried", 0) < GH_TRY)):   # read an older way
             out.append(row)
     return out
 
@@ -329,7 +365,7 @@ def enrich_jobs(conn: sqlite3.Connection, client: httpx.Client, now: datetime, c
     closed_ids: list[str] = []
     now_iso = now.isoformat(timespec="seconds")
     with ThreadPoolExecutor(workers) as pool:
-        futures = {pool.submit(fetcher.fetch, row["url"]): row for row in todo}
+        futures = {pool.submit(fetcher.fetch, row["url"], row["company"]): row for row in todo}
         for n, fut in enumerate(as_completed(futures), 1):
             row, d = futures[fut], fut.result()
             stats[d.status] += 1
@@ -353,6 +389,8 @@ def enrich_jobs(conn: sqlite3.Connection, client: httpx.Client, now: datetime, c
                 stats[f"flag_{flag}"] += 1
             rec = {**asdict(d), "checked_at": now_iso, "text_len": len(d.text)}
             rec.pop("text")
+            if GH_COMPANY_PAGE.search(row["url"]):
+                rec["gh_tried"] = GH_TRY
             _record_path(cache_dir, row["id"]).write_text(json.dumps(rec))
             if n % 50 == 0:
                 conn.commit()

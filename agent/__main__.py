@@ -15,11 +15,13 @@
     uv run python -m agent kb-import [--check]      # import profile/kb_seed.yaml into the knowledge base (--check: report only)
     uv run python -m agent kb-list        # print the knowledge base
     uv run python -m agent cover-letter <job id | company words>   # write a cover letter into applications/<job>/
-    uv run python -m agent resume-check   # compare changed resumes with the fact sheet now (D49; edits nothing)
+    uv run python -m agent resume-check   # note changed resumes now (D49 / D62; edits nothing)
     uv run python -m agent make-app       # build the "Job Agent" desktop app and put its shortcut on the Desktop (D57, Mac)
     uv run python -m agent prepare [<job id | company words>] [--show]   # prepare one job, or the whole queue now (never submits)
     uv run python -m agent form-fill <job id | company words> [--show] [--keep]   # fill a real form up to (never past) submit; screenshot
     uv run python -m agent form-read <job id | company words | url> [--show] [--json] [--answers]   # list a form's questions (and the answers it would give); fills nothing
+    uv run python -m agent accuracy-test [--count 60] [--resume-file PDF] [--continue RUN] [--pick-only] [--show]
+                                          # D40: fill forms of unrelated jobs up to (never past) submit; report in applications/_tests/
 """
 from __future__ import annotations
 
@@ -50,13 +52,6 @@ def cmd_check_config() -> int:
     s = cfg.schedule
     print(f"Schedule ({s.timezone}): collect {s.collect}, email {s.email_check}, summary {s.daily_summary}")
     print(f"DRY_RUN: {'ON' if env.dry_run else 'OFF'}   DeepSeek key: {'set' if env.deepseek_api_key else 'missing'}")
-    from agent.facts import FactsError, load_facts
-    try:
-        f = load_facts()
-        print(f"Facts (profile/facts.yaml): {len(f.items())} items, {len(f.index())} facts, last checked {f.updated}")
-    except FactsError as e:
-        print(f"Facts: {e}", file=sys.stderr)
-        return 1
     return 0
 
 
@@ -286,20 +281,18 @@ def cmd_resume_check() -> int:
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from agent.facts import load_facts
     from agent.resume_watch import check_resumes, reviews
     from db.database import connect
-    from llm.client import from_env
 
     cfg = load_config()
     init_db()
     conn = connect()
     try:
-        changed = check_resumes(conn, load_facts(), from_env(cfg.models), datetime.now(ZoneInfo(cfg.schedule.timezone)))
+        changed = check_resumes(conn, datetime.now(ZoneInfo(cfg.schedule.timezone)))
         open_reviews = reviews(conn)
     finally:
         conn.close()
-    print(f"Changed resumes compared now: {', '.join(changed) or 'none'}")
+    print(f"Changed resumes since the last check: {', '.join(changed) or 'none'}")
     for rv in open_reviews:
         n = sum(i["status"] == "open" for i in rv["items"])
         print(f"  {rv['file']}: {n} difference(s) waiting on the dashboard (Today)")
@@ -310,7 +303,6 @@ def cmd_cover_letter(query: str) -> int:
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from agent.facts import load_facts
     from db.database import connect
     from docs_gen.cover_letter import write_cover_letter
     from llm.client import from_env
@@ -334,7 +326,7 @@ def cmd_cover_letter(query: str) -> int:
         from agent.paths import ROOT
         resume = ROOT / d.resume if d and d.resume else None
         print(f"Writing a cover letter for {row['company']} - {row['title']} ({row['id'][:10]}) ...", flush=True)
-        r = write_cover_letter(conn, from_env(cfg.models), load_facts(), row["id"],
+        r = write_cover_letter(conn, from_env(cfg.models), row["id"],
                                datetime.now(ZoneInfo(cfg.schedule.timezone)), resume=resume)
     finally:
         conn.close()
@@ -374,7 +366,7 @@ def cmd_form_read(query: str, show: bool, as_json: bool, answers: bool = False) 
             print(f"no open job matches {query!r}", file=sys.stderr)
             return 1
         url, name, company = row["url"], f"{row['company']} - {row['title']}", row["company"]
-        job = {k: row[k] for k in ("company", "title", "job_type", "jd_text")}
+        job = {k: row[k] for k in ("company", "title", "job_type", "jd_text", "direction")}
     print(f"Reading the form of {name} ({'window' if show else 'background'}; nothing is filled) ...", flush=True)
     with browser(visible=show) as ctx:
         sp = SafePage(ctx.new_page(), url)
@@ -454,7 +446,6 @@ def cmd_prepare(query: str | None, show: bool | None) -> int:
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from agent.facts import load_facts
     from apply.adapters import adapter_for
     from apply.browser import browser
     from apply.prepare import eligible_jobs, prepare, run_queue, start_application
@@ -467,7 +458,7 @@ def cmd_prepare(query: str | None, show: bool | None) -> int:
     now = lambda: datetime.now(tz)                    # noqa: E731
     conn = connect()
     try:
-        llm, facts = from_env(cfg.models), load_facts()
+        llm = from_env(cfg.models)
         if query:
             row = _find_job(conn, query)
             if row is None:
@@ -480,11 +471,11 @@ def cmd_prepare(query: str | None, show: bool | None) -> int:
             app_id = start_application(conn, row, now())
             vis = cfg.preferences.application.fill_visible if show is None else show
             with browser(visible=vis) as ctx:
-                results = [{**prepare(conn, app_id, ctx, llm, facts, cfg, now()), "application_id": app_id}]
+                results = [{**prepare(conn, app_id, ctx, llm, cfg, now()), "application_id": app_id}]
         else:
             print(f"{len(eligible_jobs(conn, cfg, now()))} new job(s) to prepare, plus any application whose questions were answered ...",
                   flush=True)
-            results = run_queue(conn, cfg, now, llm, facts, visible=show)
+            results = run_queue(conn, cfg, now, llm, visible=show)
     finally:
         conn.close()
     for r in results:
@@ -506,7 +497,7 @@ def cmd_form_fill(query: str, show: bool, keep: bool) -> int:
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from agent.facts import load_facts
+    from docs_gen.resume_source import read_resume
     from agent.paths import ROOT
     from apply.adapters import FormNotFound, adapter_for
     from apply.answers import option_chooser, plan_answers
@@ -539,7 +530,7 @@ def cmd_form_fill(query: str, show: bool, keep: bool) -> int:
         files = upload_copies(folder, name.answer if name else None,
                               {"resume": folder / "resume.pdf", "cover_letter": folder / "cover_letter.pdf"})
         job = {k: row[k] for k in ("company", "title", "job_type", "jd_text")}
-        llm, facts = from_env(cfg.models), load_facts()
+        llm = from_env(cfg.models)
         print(f"Filling {row['company']} - {row['title']} ({'window' if show else 'background'}; it will not submit) ...", flush=True)
         t = time.time()
         with browser(visible=show) as ctx:
@@ -550,9 +541,10 @@ def cmd_form_fill(query: str, show: bool, keep: bool) -> int:
                 print(f"Could not open the form: {e}", file=sys.stderr)
                 return 1
             form = adapter.read(sp, data)
-            plan = plan_answers(form, conn, llm, job, facts)
+            source = read_resume(folder / "resume.pdf")
+            plan = plan_answers(form, conn, llm, job, source)
             form, plan, rep = fill_form(sp, form, plan, files, reread=lambda: adapter.read(sp, data),
-                                        planner=lambda f: plan_answers(f, conn, llm, job, facts), chooser=option_chooser(llm))
+                                        planner=lambda f: plan_answers(f, conn, llm, job, source), chooser=option_chooser(llm))
             print(f"Done in {time.time() - t:.0f} s. Still on the form: {sp.page.url}")
             for f in rep.filled:
                 got = " / ".join(f.got) if isinstance(f.got, list) else (f.got or "")
@@ -574,11 +566,96 @@ def cmd_form_fill(query: str, show: bool, keep: bool) -> int:
     return 0
 
 
+def cmd_accuracy_test(count: int, resume_file: str | None, cont: str | None, pick_only: bool, show: bool, seed: int,
+                      limit: int | None = None) -> int:
+    """D40: unrelated jobs on the three systems, filled up to (never past) submit, one report."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime
+    from pathlib import Path
+    from zoneinfo import ZoneInfo
+
+    from agent.paths import DATA_DIR, ROOT
+    from apply import accuracy as acc
+    from apply.adapters import adapter_for
+    from apply.browser import browser
+    from apply.folders import TESTS_DIR
+    from collect.enrich import Fetcher, HostLimiter
+    from collect.http import make_client
+    from collect.pipeline import _known_from_db
+    from collect.sources.boards import fetch_board
+    from db.database import connect
+    from llm.client import from_env
+
+    cfg = load_config()
+    init_db()
+    tz = ZoneInfo(cfg.schedule.timezone)
+    conn = connect()
+    client = make_client()
+    try:
+        if cont:
+            run_dir = Path(cont) if Path(cont).is_absolute() else TESTS_DIR / cont
+            picks = acc.load_picks(run_dir)
+            print(f"Continuing {run_dir} ({len(picks)} jobs)", flush=True)
+        else:
+            resume = Path(resume_file).expanduser() if resume_file else None
+            if resume is None:
+                d = cfg.directions.get("DE")
+                resume = ROOT / d.resume if d and d.resume else None
+            if resume is None or not resume.exists():
+                print(f"no resume file at {resume}", file=sys.stderr)
+                return 1
+            boards = cfg.sources.company_boards
+            tasks = [(ats, s) for ats in acc.SYSTEMS for s in getattr(boards, ats)]
+            print(f"Reading {len(tasks)} job boards ...", flush=True)
+            with ThreadPoolExecutor(8) as ex:
+                postings = [p for res in ex.map(lambda t: fetch_board(client, *t), tasks) if res for p in res]
+            names, _ = _known_from_db(conn)
+            cands = acc.candidates(postings, names, acc.all_direction_rules(cfg), lambda u: adapter_for(u) is not None)
+            done = {c.url for p in TESTS_DIR.glob("*/picks.json") for c in acc.load_picks(p.parent)}
+            picks = acc.pick(cands, per_ats=count // len(acc.SYSTEMS), seed=seed, skip=done)
+            print(f"{len(postings)} postings, {len(cands)} unrelated US ones; picked {len(picks)}"
+                  + (f" (skipping {len(done)} tested before)" if done else ""), flush=True)
+            run_dir = acc.new_run(datetime.now(tz))
+            acc.save_picks(run_dir, picks, resume)
+            acc.log(conn, datetime.now(tz), "accuracy_test_start", {"run": run_dir.name, "jobs": len(picks), "resume": resume.name})
+            for i, c in enumerate(picks, 1):
+                print(f"  {i:2d}. {c.ats:10s} {c.function:11s} {c.company} - {c.title}")
+        if pick_only:
+            print(f"Picked only; run it with: accuracy-test --continue {run_dir.name}")
+            return 0
+        llm = from_env(cfg.models)
+        todo = [(i, c) for i, c in enumerate(picks, 1) if not (acc.job_folder(run_dir, i, c) / "result.json").exists()]
+        if limit:                                     # a few first, one per system
+            from itertools import zip_longest
+            by = [[t for t in todo if t[1].ats == a] for a in acc.SYSTEMS]
+            todo = [t for row in zip_longest(*by) for t in row if t][:limit]
+        print(f"Filling {len(todo)} form(s) ({'window' if show else 'background'}; nothing is submitted) ...", flush=True)
+        fetcher = Fetcher(client, HostLimiter(1.0))
+        with browser(visible=show, profile_dir=DATA_DIR / "browser-profile-test") as ctx:
+            for i, c in todo:
+                jd = acc.fetch_jd(client, fetcher, c)
+                res = acc.run_one(ctx, c, acc.job_folder(run_dir, i, c), run_dir / "resume.pdf", conn, llm, jd)
+                x = res["summary"]
+                acc.log(conn, datetime.now(tz), "accuracy_test_filled",
+                        {"run": run_dir.name, "company": c.company, "title": c.title, "url": c.url, "status": res["status"],
+                         "blocked_submits": x.get("blocked_submits")})
+                acc.write_report(run_dir, len(picks), datetime.now(tz))
+                line = (f"{x['answered']}/{x['questions']} filled, {x['ask']} would ask you, read back {x['read_ok']}/{x['filled']}"
+                        + (f", stuck: {x['stuck']}" if x["stuck"] else "")) if res["status"] == "filled" else res.get("reason", "")
+                print(f"  {i:2d}. {c.company} - {c.title[:50]}: {res['status']} ({res['seconds']} s) {line}", flush=True)
+        print(f"Report: {acc.write_report(run_dir, len(picks), datetime.now(tz))}")
+    finally:
+        client.close()
+        conn.close()
+    return 0
+
+
 def _print_answers(form, job: dict) -> int:
     """What the agent would answer (task form_match / open_question); saves nothing, fills nothing."""
     import time
 
-    from agent.facts import load_facts
+    from docs_gen.resume_source import read_resume
+    from agent.paths import ROOT
     from apply.answers import plan_answers
     from db.database import connect
     from llm.client import from_env
@@ -587,7 +664,9 @@ def _print_answers(form, job: dict) -> int:
     conn = connect()
     try:
         t = time.time()
-        plan = plan_answers(form, conn, from_env(cfg.models), job, load_facts())
+        d = cfg.directions.get(job["direction"]) if job.get("direction") else None
+        resume = ROOT / d.resume if d and d.resume and (ROOT / d.resume).exists() else None
+        plan = plan_answers(form, conn, from_env(cfg.models), job, read_resume(resume))
     finally:
         conn.close()
     mark = {"ok": "✓", "ask": "?", "blank": "-"}
@@ -752,7 +831,7 @@ def main(argv: list[str] | None = None) -> int:
     mp.add_argument("--classify", action="store_true", help="also label each email with the model (still changes nothing)")
     sub.add_parser("mail-eval", help="run the made-up test emails through the live classifier")
     sub.add_parser("mail-check", help="check new mail once now: update applications, label job mail, archive rejections")
-    sub.add_parser("resume-check", help="compare changed resumes with the fact sheet now (edits nothing)")
+    sub.add_parser("resume-check", help="note changed resumes now (edits nothing)")
     cl = sub.add_parser("cover-letter", help="write a cover letter for one job into applications/")
     cl.add_argument("query", help="a job id (or its start), or words from the company and title")
     ac = sub.add_parser("app-check", help="check this process can write the database, logs and applications/ (desktop app)")
@@ -772,6 +851,14 @@ def main(argv: list[str] | None = None) -> int:
     fr.add_argument("--show", action="store_true", help="open a window you can watch (default: in the background)")
     fr.add_argument("--json", action="store_true", help="print the whole reading as JSON")
     fr.add_argument("--answers", action="store_true", help="also show what the agent would answer (asks the model; saves nothing)")
+    at = sub.add_parser("accuracy-test", help="D40: fill forms of unrelated jobs up to, never past, submit; write a report")
+    at.add_argument("--count", type=int, default=60, help="how many jobs, split evenly over Greenhouse, Lever, Ashby")
+    at.add_argument("--resume-file", help="the resume PDF to upload (default: the DE resume)")
+    at.add_argument("--continue", dest="cont", help="finish an earlier run (its folder name under applications/_tests/)")
+    at.add_argument("--pick-only", action="store_true", help="only pick the jobs and list them")
+    at.add_argument("--show", action="store_true", help="open a window you can watch (default: in the background)")
+    at.add_argument("--seed", type=int, default=0)
+    at.add_argument("--limit", type=int, help="fill only this many now (spread over the systems); --continue for the rest")
     ki = sub.add_parser("kb-import", help="import profile/kb_seed.yaml into the knowledge base")
     ki.add_argument("--check", action="store_true", help="only report what would be imported")
     sub.add_parser("kb-list", help="print the knowledge base")
@@ -802,6 +889,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_form_fill(args.query, args.show, args.keep)
     if args.cmd == "form-read":
         return cmd_form_read(args.query, args.show, args.json, args.answers)
+    if args.cmd == "accuracy-test":
+        return cmd_accuracy_test(args.count, args.resume_file, args.cont, args.pick_only, args.show, args.seed, args.limit)
     if args.cmd == "kb-import":
         return cmd_kb_import(args.check)
     if args.cmd == "kb-list":

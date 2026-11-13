@@ -10,7 +10,7 @@ Order, per question:
    option is on the form, and for sensitive questions that the answer says what the user's entry
    says (`kb_semantic`);
 4. required free-text questions about the candidate's work or interest are written by the model
-   from the fact sheet and the job (task open_question, `generated`), numbers checked;
+   from the resume sent with this application (D61) and the job (task open_question, `generated`), numbers checked;
 5. what is left: required -> the user is asked (kb_pending, application needs_answer);
    optional -> left blank and listed (D54).
 
@@ -28,7 +28,7 @@ from typing import Literal
 from pydantic import BaseModel, Field as PField
 
 from apply.form import Field, Form
-from kb.store import Entry, add_pending, all_entries, find_exact, looks_sensitive, normalize
+from kb.store import Entry, add_pending, all_entries, find_exact, kb_wording, looks_sensitive, normalize
 from llm.client import LLMError, load_prompt
 
 Source = Literal["kb_exact", "kb_semantic", "generated", "file", "none"]
@@ -58,6 +58,7 @@ class Answer(BaseModel):
     problems: list[str] = PField(default_factory=list)  # what the user should look at
     note: str = ""
     picked: str | None = None                 # filled in by the filler: the picker option it clicked
+    kb_answer: str | None = None              # the knowledge-base answer behind it, with its notes (for the option chooser)
 
 
 class Plan(BaseModel):
@@ -148,8 +149,9 @@ def kb_for(conn: sqlite3.Connection, company: str | None) -> list[Entry]:
 
 # ---------------------------------------------------------------- the plan
 
-def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, facts=None) -> Plan:
-    """`job`: company, title, job_type ("intern" | "new_grad"), jd_text. `facts`: the fact sheet (for open questions)."""
+def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=None) -> Plan:
+    """`job`: company, title, job_type ("intern" | "new_grad"), jd_text. `source`: the resume uploaded with
+    this application, read as a ResumeSource (D61): open questions may only use what it says."""
     company = job.get("company")
     entries = {e.id: e for e in kb_for(conn, company)}
     answers: dict[str, Answer] = {}
@@ -165,7 +167,9 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, facts=Non
             else:
                 a.status, a.note = ("ask", "a file only you can give") if f.required else ("blank", "optional file")
             continue
-        hit = find_exact(conn, f.label, company)
+        # saved with its part of the form ("Start date month (Education)"), else by the wording alone
+        hit = (find_exact(conn, kb_wording(f.label, f.section), company, f.description)
+               or find_exact(conn, f.label, company, f.description))
         if hit and not f.searchable:
             if f.kind == "multi_choice" and f.options:
                 parts = [x for x in re.split(r"\s*;\s*", hit.answer) if x]       # "Mandarin; Cantonese"
@@ -202,7 +206,7 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, facts=Non
             if problem:
                 _unanswered(a, f, problem)
     if open_fields:
-        _write_open(llm, job, facts, open_fields, answers)
+        _write_open(llm, job, source, open_fields, answers)
     return Plan(answers=[answers[f.key] for f in form.fields])
 
 
@@ -211,21 +215,45 @@ def _unanswered(a: Answer, f: Field, why: str) -> None:
     a.status, a.note = ("ask", why) if f.required else ("blank", why)
 
 
+STOP = {"the", "of", "and", "in", "at", "a", "an", "for", "to", "or"}
+
+
+def shortlist(options: list[str], answers: list[str], n: int = OPTIONS_SENT) -> list[str]:
+    """A list too long to send (Palantir: 3,301 schools, "University of Chicago" far past the first 80):
+    the options closest in words to the knowledge base answers, plus the list's last few ("Other -
+    School Not Listed"), in the form's order."""
+    if len(options) <= n:
+        return options
+    keys = [k for k in (set(normalize(x).split()) - STOP for x in answers) if k]
+
+    def score(o: str) -> float:
+        w = set(normalize(o).split()) - STOP
+        return max((len(w & k) / len(w | k) for k in keys), default=0.0) if w else 0.0
+    ranked = sorted(range(len(options) - 5), key=lambda i: -score(options[i]))
+    keep = set(ranked[:n - 5]) | set(range(len(options) - 5, len(options)))
+    return [o for i, o in enumerate(options) if i in keep]
+
+
 def _match(llm, job: dict, items: list[tuple[Field, Entry | None]], entries: dict[int, Entry]) -> dict[str, Match]:
     qs = []
+    known = [e.answer for e in entries.values() if not PRIVATE.search(e.question)]
     for f, hit in items:
         q = {"key": f.key, "label": f.label, "kind": f.kind, "required": f.required, "sensitive": is_sensitive(f)}
         if f.description:
             q["description"] = f.description[:300]
+        if f.section:
+            q["section"] = f.section
         if f.options:
-            q["options"] = f.options[:OPTIONS_SENT]
+            q["options"] = shortlist(f.options, known)
+            if len(f.options) > OPTIONS_SENT:
+                q["options_note"] = f"{len(q['options'])} of {len(f.options)} options: the ones closest to the knowledge base answers"
         if f.searchable:
             q["searchable"] = True
         if hit:
             q["hint"] = hit.id
         qs.append(q)
     kb = [{"id": e.id, "question": e.question, "answer": WITHHELD if PRIVATE.search(e.question) else e.answer}
-          for e in entries.values()]
+          | ({"description": e.description[:300]} if e.description else {}) for e in entries.values()]
     data = (f"=== JOB ===\nCompany: {job.get('company')}\nTitle: {job.get('title')}\n"
             f"Type: {'internship' if job.get('job_type') == 'intern' else 'full-time new grad'}\n"
             f"=== QUESTIONS ===\n{json.dumps(qs, ensure_ascii=False)}\n"
@@ -265,36 +293,40 @@ def _accept(a: Answer, f: Field, m: Match | None, entries: dict[int, Entry]) -> 
         if not (m.value or "").strip():
             return "the model gave no value"
         a.value = m.value.strip()
+        # typed into a search box: the user's full answer, not the model's shortening of it ("Chicago" for
+        # "Chicago, Illinois, United States" picked Chicago, Belize); an answer with a note in brackets stays as the model put it
+        if f.searchable and "(" not in e.answer and normalize(e.answer).startswith(normalize(a.value) + " "):
+            a.value = e.answer
         if a.sensitive and f.kind in ("text", "long_text") and normalize(a.value) not in normalize(e.answer):
             a.value = e.answer                       # a sensitive text answer is the user's own words, not a rewording
     if a.sensitive and not all(agrees(v, e.answer) for v in ([a.value] if a.value else a.values)):
         a.value, a.values = None, []
         return f"the chosen option does not say what your answer says ('{e.answer}')"
     a.kb_id, a.source, a.confidence = e.id, "kb_semantic", m.confidence
+    a.kb_answer = e.answer
     if a.sensitive:
         a.problems.append(f"matched to your answer to '{e.question}'")
     return None
 
 
-def _write_open(llm, job: dict, facts, fields: list[Field], answers: dict[str, Answer]) -> None:
-    from docs_gen.cover_letter import facts_for_model
+def _write_open(llm, job: dict, source, fields: list[Field], answers: dict[str, Answer]) -> None:
     from docs_gen.factcheck import FORBIDDEN, numbers
-    if facts is None:
+    if source is None:
         for f in fields:
-            _unanswered(answers[f.key], f, "an open question (no fact sheet loaded)")
+            _unanswered(answers[f.key], f, "an open question (no resume for this job)")
         return
     qs = [{"key": f.key, "label": f.label, **({"description": f.description[:400]} if f.description else {}),
            **({"max_chars": f.max_length} if f.max_length and f.max_length < 5000 else {})} for f in fields]
     jd = (job.get("jd_text") or "(no job description captured)")[:9000]
     data = (f"=== JOB ===\nCompany: {job.get('company')}\nTitle: {job.get('title')}\n\n{jd}\n"
-            f"=== FACTS ===\n{facts_for_model(facts)}\n=== QUESTIONS ===\n{json.dumps(qs, ensure_ascii=False)}\n")
+            f"=== RESUME ===\n{source.for_model()}\n=== QUESTIONS ===\n{json.dumps(qs, ensure_ascii=False)}\n")
     try:
         out = llm.ask("open_question", load_prompt("open_question"), data, WrittenOut, max_tokens=8000)
         got = {w.key: w for w in out.answers}
     except LLMError:
         got = {}
-    known = facts.numbers() | numbers(jd)
-    ids = facts.index()
+    known = source.numbers() | numbers(jd)
+    ids = source.index()
     for f in fields:
         a, w = answers[f.key], got.get(f.key)
         if w is None or not w.answer.strip():
@@ -303,14 +335,14 @@ def _write_open(llm, job: dict, facts, fields: list[Field], answers: dict[str, A
         a.value, a.sources, a.source, a.confidence = w.answer.strip(), w.sources, "generated", None
         unknown = sorted(n for n in numbers(a.value) - known if not re.fullmatch(r"20\d\d", n))
         if unknown:
-            a.problems.append(f"numbers not in the fact sheet or the posting: {', '.join(unknown)}")
-        if bad := [s for s in w.sources if s not in ids]:
-            a.problems.append(f"cites facts that do not exist: {', '.join(bad)}")
+            a.problems.append(f"numbers not in the resume or the posting: {', '.join(unknown)}")
+        if bad := [s for s in w.sources if s.strip().lower() not in ids]:
+            a.problems.append(f"cites resume lines that do not exist: {', '.join(bad)}")
         if m := FORBIDDEN.search(a.value):
             a.problems.append(f"mentions {m.group(0)!r}")
         if f.max_length and len(a.value) > f.max_length:
             a.problems.append(f"{len(a.value)} characters, the form allows {f.max_length}")
-        a.problems.insert(0, "written by the model from your fact sheet")
+        a.problems.insert(0, "written by the model from your resume")
 
 
 # ---------------------------------------------------------------- saving
@@ -324,13 +356,15 @@ def save_plan(conn: sqlite3.Connection, application_id: str, form: Form, plan: P
     for a in plan.answers:
         f = fields[a.key]
         options = json.dumps(f.options, ensure_ascii=False) if f.options else None
-        answer = json.dumps(a.values, ensure_ascii=False) if a.values else a.value
+        # what is on the page: the option the filler clicked when it differs from the planned text
+        answer = json.dumps(a.values, ensure_ascii=False) if a.values else (a.picked or a.value)
         conn.execute("INSERT INTO form_answers (application_id, page, question_text, field_type, options, answer, source, "
                      "kb_id, sensitive, confidence) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
                      (application_id, a.label, a.kind, options, answer if a.status == "ok" else None,
                       a.source if a.status == "ok" else None, a.kb_id, int(a.sensitive), a.confidence))
         if a.status == "ask":
-            pending.append(add_pending(conn, a.label, now, application_id=application_id, field_type=a.kind, options=options))
+            pending.append(add_pending(conn, a.label, now, application_id=application_id, field_type=a.kind, options=options,
+                                       description=f.description, section=f.section))
     return pending
 
 
