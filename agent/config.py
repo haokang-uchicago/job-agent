@@ -157,6 +157,8 @@ class ApplicationPrefs(_Strict):
     follow_up_after_days: int | None = None            # pending (DESIGN section 12)
     auto_prepare_min_score: float | None = Field(default=None, ge=0, le=100)   # D56: none = every eligible new job
     daily_prepare_limit: int | None = Field(default=None, gt=0)               # D56: none = no daily limit; else the best N a day
+    auto_prepare_directions: list[str] | None = None   # D63: none = every direction; else only these (e.g. [AI_E])
+    auto_prepare_old_jobs: bool = False                # D63: also jobs from before the baseline (D4 is new jobs only)
     fill_visible: bool = True                          # D52: a window you can watch; false = in the background
     cover_letter_needs_look: bool = True               # §7.2 step 7: a written cover letter makes the review "look"
 

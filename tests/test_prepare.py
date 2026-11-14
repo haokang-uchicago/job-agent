@@ -23,6 +23,8 @@ FACTS = None                     # kept for the tests that import it: there is n
 TZ = ZoneInfo("America/Chicago")
 NOW = datetime(2026, 11, 10, 9, 0, tzinfo=TZ)
 CFG = load_config()
+CFG.preferences.application.auto_prepare_directions = None      # the defaults (D63), whatever preferences.yaml says
+CFG.preferences.application.auto_prepare_old_jobs = False
 
 
 @pytest.fixture
@@ -61,6 +63,21 @@ def test_eligible_jobs_best_first_and_filtered(conn):
     cfg.preferences.application.daily_prepare_limit = 2
     P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = 'b'").fetchone(), NOW)     # one already today
     assert [r["id"] for r in P.eligible_jobs(conn, cfg, NOW)] == ["g"]
+
+
+def test_only_some_directions_and_older_jobs_too(conn):
+    """D63: auto-prepare only AI E for now, including jobs from before the baseline."""
+    job(conn, "new_ds", 90)
+    job(conn, "new_ai", 70, direction="AI_E")
+    job(conn, "old_ai", 80, direction="AI_E", first_seen=NOW - timedelta(days=3))
+    job(conn, "old_ds", 85, first_seen=NOW - timedelta(days=3))
+    cfg = CFG.model_copy(deep=True)
+    cfg.preferences.application.auto_prepare_directions = ["AI_E"]
+    assert [r["id"] for r in P.eligible_jobs(conn, cfg, NOW)] == ["new_ai"]
+    cfg.preferences.application.auto_prepare_old_jobs = True
+    assert [r["id"] for r in P.eligible_jobs(conn, cfg, NOW)] == ["old_ai", "new_ai"]
+    cfg.preferences.application.auto_prepare_directions = None
+    assert [r["id"] for r in P.eligible_jobs(conn, cfg, NOW)] == ["new_ds", "old_ds", "old_ai", "new_ai"]
 
 
 # ---------------------------------------------------------------- one application, with fakes
@@ -144,6 +161,7 @@ def test_needs_answer_then_ready_after_the_answer(conn, tmp_path, fakes):
     app = P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = 'a'").fetchone(), NOW)
     r = run(conn, tmp_path, fakes, app)
     assert r["status"] == "needs_answer" and r["ask"] == 1
+    assert [w["q"] for w in r["why"] if w["status"] == "ask"] == ["How did you hear about us?"]
     a = conn.execute("SELECT * FROM applications WHERE id = ?", (app,)).fetchone()
     assert a["status"] == "needs_answer" and a["resume_variant"] == "DS" and a["content_hash"] is None
     p = conn.execute("SELECT * FROM kb_pending WHERE application_id = ?", (app,)).fetchone()
@@ -152,8 +170,9 @@ def test_needs_answer_then_ready_after_the_answer(conn, tmp_path, fakes):
     assert [tuple(x) for x in rows] == [("First Name", "Alex"), ("Resume/CV", "resume"), ("How did you hear about us?", None)]
     kinds = sorted(d["kind"] for d in conn.execute("SELECT kind FROM documents WHERE application_id = ?", (app,)))
     assert kinds == ["cover_letter", "resume", "screenshot"]
-    assert fakes["files"]["resume"].name == "Alex_Example_Resume.pdf"                          # named for the recruiter
-    assert fakes["files"]["cover_letter"].name == "Alex_Example_Cover_Letter.pdf"
+    assert fakes["files"]["resume"].name == "Alex_Example_Resume_Acme.pdf"                     # named for the recruiter, with the company (D64)
+    assert fakes["files"]["cover_letter"].name == "Alex_Example_Cover_Letter_Acme.pdf"
+    assert fakes["files"]["resume"].parent.name.startswith("2026-11-10_Acme")                  # in the job's folder itself
 
     # the same question waits on a second application; answering one answers both and resumes both
     job(conn, "b", 70, company="Beta")
@@ -241,3 +260,30 @@ def test_i_applied_on_a_prepared_job_marks_it_submitted(conn, tmp_path, fakes):
     a = conn.execute("SELECT status, submitted_at FROM applications WHERE id = ?", (app,)).fetchone()
     assert r["application_id"] == app and a["status"] == "submitted" and a["submitted_at"]
     assert conn.execute("SELECT COUNT(*) FROM kb_pending WHERE application_id = ? AND answered_at IS NULL", (app,)).fetchone()[0] == 0
+
+
+def test_the_resume_is_tailored_once_and_its_changes_make_it_a_look(conn, tmp_path, fakes):
+    """D64: tailoring is decided once per job; the tailored file is what is uploaded and what the letter uses."""
+    from docs_gen.tailor import Tailored
+    job(conn, "a", 80, company="Acme")
+    calls = []
+
+    def fake_tailor(llm, jobd, resume, folder, full_name):
+        calls.append(jobd["company"])
+        out = folder / "Alex_Example_Resume_Acme.pdf"
+        out.write_bytes(b"%PDF tailored")
+        (folder / "tailor.json").write_text(json.dumps({"tailored": True, "file": out.name}))
+        return Tailored(out, None, True, "RAG was low", ["Skills: RAG first"])
+    fakes["heard"] = "kb"
+    app = P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = 'a'").fetchone(), NOW)
+    r = P.prepare(conn, app, FakeCtx(), llm=None, cfg=CFG, now=NOW, apps_root=tmp_path / "apps",
+                  write_letter=fakes["letter"], tailor=fake_tailor)
+    folder = fakes["files"]["resume"].parent
+    assert calls == ["Acme"] and (folder / "resume.pdf").read_bytes() == b"%PDF tailored"
+    assert fakes["files"]["resume"].read_bytes() == b"%PDF tailored"
+    assert r["status"] == "ready" and r["review_level"] == "look"                              # the user looks at the changes
+    acts = [x["action"] for x in conn.execute("SELECT action FROM action_log WHERE application_id = ?", (app,))]
+    assert "resume_tailored" in acts
+    P.prepare(conn, app, FakeCtx(), llm=None, cfg=CFG, now=NOW, apps_root=tmp_path / "apps",
+              write_letter=fakes["letter"], tailor=fake_tailor)
+    assert calls == ["Acme"]                                                                    # not decided again on a refill

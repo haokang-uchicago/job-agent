@@ -194,7 +194,13 @@ def cmd_run(port: int) -> int:
     finally:
         log.info("stopping")
         agent.scheduler.shutdown(wait=False)
-    return 0
+    # A task still running (a collection takes over an hour) would keep the program alive after the
+    # dashboard is gone, and a second start would then run beside it. Leave now: an unfinished
+    # collection runs again at the next start, an application being filled is prepared again.
+    import logging
+    import os
+    logging.shutdown()
+    os._exit(0)
 
 
 def cmd_web(port: int) -> int:

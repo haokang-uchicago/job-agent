@@ -168,6 +168,35 @@ def test_sensitive_rules(conn, match, why):
     assert plan.get("q").status == "ask" and why in plan.get("q").note
 
 
+def test_now_or_future_is_not_answered_no_from_an_entry_about_now(conn):
+    """Nuro, 2026-11-13: "now, or in the future" answered "No" from the entry about now only."""
+    now_id = IDS["Will you NOW require visa sponsorship? (asked separately from the future)"]
+    later_id = IDS["Will you require visa sponsorship IN THE FUTURE? (asked separately from now)"]
+    q = "Do you now, or will you in the future, require sponsorship for employment?"
+    form = Form(ats="lever", url="u", fields=[F("a", q, kind="choice", widget="radio", options=["Yes", "No"]),
+                                              F("b", q + " (b)", kind="choice", widget="radio", options=["Yes", "No"]),
+                                              F("c", "Do you require sponsorship now?", kind="choice", widget="radio", options=["Yes", "No"])])
+    plan = plan_answers(form, conn, FakeLLM(form_match={"matches": [
+        {"key": "a", "kb_id": now_id, "value": "No", "confidence": 0.95},
+        {"key": "b", "kb_id": later_id, "value": "Yes", "confidence": 0.95},
+        {"key": "c", "kb_id": now_id, "value": "No", "confidence": 0.95}]}), JOB, FACTS)
+    assert plan.get("a").status == "ask" and "asks about the future too" in plan.get("a").note
+    assert plan.get("b").value == "Yes" and plan.get("c").value == "No"       # the future entry, and a question about now only
+
+
+@pytest.mark.parametrize("label,entry,values,refused", [
+    ("Will you now or in the future require sponsorship?", "Will you need sponsorship for this internship itself?", ["No"], True),
+    ("Will you now or ever require sponsorship?", "Do you NOW require sponsorship?", ["I will not require sponsorship"], True),
+    ("Will you now or in the future require sponsorship?", "Do you NOW require sponsorship?", ["Yes, I require sponsorship"], False),
+    ("Will you now or in the future require sponsorship?", "Will you require sponsorship IN THE FUTURE?", ["No"], False),
+    ("Do you currently require sponsorship?", "Do you NOW require sponsorship?", ["No"], False),
+    ("Are you authorized to work in the future?", "Are you authorized to work?", ["No"], False),   # not about sponsorship
+])
+def test_now_entry_for_later(label, entry, values, refused):
+    from apply.answers import now_entry_for_later
+    assert now_entry_for_later(label, entry, values) is refused
+
+
 def test_sensitive_text_keeps_the_users_words(conn):
     form = Form(ats="lever", url="u", fields=[F("v", "Work authorization status")])
     kb = IDS["Are you legally authorized to work in the United States?"]

@@ -102,6 +102,7 @@ class FakeLLM:
 
     def ask(self, task, instructions, data, schema, max_tokens=4000):
         self.calls.append((task, instructions, data))
+        FakeLLM.last_data = data
         return schema.model_validate(self.drafts.pop(0))
 
 
@@ -195,3 +196,35 @@ def test_header_comes_from_the_knowledge_base(tmp_path):
         h = header_from_kb(c)
     assert (h.name, h.location, h.email, h.phone) == ("Alex Example", "Chicago, IL", "alex@example.edu", "(555) 010-0199")
     assert h.links == {"linkedin": "https://www.linkedin.com/in/alex-example"}
+
+
+def test_school_year_from_the_knowledge_base(tmp_path):
+    from docs_gen.cover_letter import school_year
+    from kb.store import upsert
+    db = tmp_path / "agent.db"
+    init_db(db)
+    with closing(connect(db)) as c:
+        assert school_year(c, NOW) is None                                   # no start date: the letter leaves it out
+        upsert(c, "fixed", "Education start month / date", "September 2026", NOW)
+        assert school_year(c, NOW) == "first-year"
+        assert school_year(c, datetime(2027, 9, 1, tzinfo=NOW.tzinfo)) == "second-year"
+        assert school_year(c, datetime(2026, 8, 1, tzinfo=NOW.tzinfo)) is None
+
+
+def test_layout_follows_the_uchicago_guidance(env):
+    """D48: left-aligned header (name, city, phone, email, date), recipient, salutation, body,
+    Sincerely and the name; no "Re:" line and no links; one page."""
+    from pypdf import PdfReader
+    db, jid, tpl, apps = env
+    with closing(connect(db)) as c:
+        r = write_cover_letter(c, FakeLLM([draft(GOOD, SOURCES)]), jid, NOW, template_path=tpl, apps_root=apps,
+                               source=SRC, header=HEADER)
+    lines = [x.strip() for x in PdfReader(str(r.pdf)).pages[0].extract_text().splitlines() if x.strip()]
+    assert lines[:5] == ["Alex Example", "Chicago, IL", "(555) 010-0199", "alex@example.edu", "November 10, 2026"]
+    assert lines[5:8] == ["Acme Analytics University Recruiting", "Acme Analytics", "Dear Acme Analytics Recruiting Team,"]
+    assert lines[-2:] == ["Sincerely,", "Alex Example"] and not any(x.startswith("Re:") or "linkedin" in x for x in lines)
+    assert r.pages == 1
+    from docx import Document
+    d = Document(str(r.docx))
+    assert [p.text for p in d.paragraphs[:5]] == lines[:5] and d.sections[0].left_margin.inches == 1.0
+    assert "=== SCHOOL_YEAR ===" in FakeLLM.last_data

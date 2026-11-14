@@ -5,6 +5,8 @@ no application yet, a form an adapter can fill (phase 4: Greenhouse, Lever, Ashb
 "citizenship required", and for full-time roles not "explicitly no sponsorship" (D8, D24:
 internships stay, CPT). Best score first; `application.auto_prepare_min_score` and
 `daily_prepare_limit` in preferences.yaml are off unless the user sets them.
+`auto_prepare_directions` limits it to some directions and `auto_prepare_old_jobs` lets jobs from
+before the baseline in too (D63).
 
 One application, in order:
   preparing -> cover letter (if not written yet) -> resume and letter copied for upload -> open the
@@ -98,9 +100,13 @@ def eligible_jobs(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> li
     rows = conn.execute(
         """SELECT j.* FROM jobs j LEFT JOIN applications a ON a.job_id = j.id
            WHERE j.is_open = 1 AND j.dismissed = 0 AND a.id IS NULL AND j.direction IS NOT NULL AND j.score IS NOT NULL
-             AND j.first_seen > ? ORDER BY j.score DESC, j.first_seen DESC""", (base.isoformat(timespec="seconds"),)).fetchall()
+             AND (j.first_seen > ? OR ?) ORDER BY j.score DESC, j.first_seen DESC""",
+        (base.isoformat(timespec="seconds"), 1 if prefs.auto_prepare_old_jobs else 0)).fetchall()
+    dirs = set(prefs.auto_prepare_directions) if prefs.auto_prepare_directions is not None else None
     out = []
     for r in rows:
+        if dirs is not None and r["direction"] not in dirs:
+            continue
         if r["sponsorship_flag"] == "citizenship_required":
             continue
         if r["sponsorship_flag"] == "explicitly_no" and r["job_type"] != "intern" and cfg.preferences.work_authorization.skip_explicit_no_sponsorship:
@@ -162,7 +168,7 @@ def _documents(conn, app_id: str, now: datetime, items: list[tuple[str, Path]]) 
 
 
 def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, cfg: AppConfig, now: datetime,
-            apps_root: Path = APPS_DIR, write_letter=None) -> dict:
+            apps_root: Path = APPS_DIR, write_letter=None, tailor=None) -> dict:
     """Prepare one application in an open guarded browser context. Returns a summary; the status is saved."""
     app = conn.execute("SELECT * FROM applications WHERE id = ?", (app_id,)).fetchone()
     job = conn.execute("SELECT * FROM jobs WHERE id = ?", (app["job_id"],)).fetchone()
@@ -171,12 +177,12 @@ def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, cfg: AppConfig, now
     conn.commit()
     PROGRESS[app_id] = {"step": "start"}
     try:
-        return _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_letter)
+        return _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_letter, tailor)
     finally:
         PROGRESS.pop(app_id, None)
 
 
-def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_letter) -> dict:
+def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_letter, tailor) -> dict:
     from apply.adapters import FormNotFound, adapter_for
     from apply.answers import option_chooser, plan_answers, save_plan
     from apply.browser import SafePage
@@ -208,6 +214,27 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
     resume = ROOT / d.resume if d and d.resume and (ROOT / d.resume).exists() else None
     if resume is None:
         return takeover(f"no resume set for the direction {job['direction']!r}")
+    name = find_exact(conn, "Full name")
+    full_name = name.answer if name else None
+    tailor_note = None
+    if (rec := folder / "tailor.json").exists():          # decided once per job, like the letter
+        used = folder / json.loads(rec.read_text(encoding="utf-8"))["file"]
+        resume = used if used.exists() else resume
+    else:
+        if tailor is None and llm is not None:
+            from docs_gen.tailor import tailor_resume as tailor
+        if tailor is not None and full_name:
+            step("resume")
+            try:
+                t = tailor(llm, jobd, resume, folder, full_name)
+                resume = t.pdf
+                if t.tailored:
+                    tailor_note = "resume tailored for this job: " + "; ".join(t.changes)[:300]
+                _log(conn, now, "resume_tailored" if t.tailored else "resume_as_is", app_id,
+                     {"file": t.pdf.name, "reason": t.reason, "changes": t.changes, "dropped": t.dropped, "note": t.note})
+            except Exception as e:                        # the original resume is always good enough
+                log.warning("tailoring failed for %s: %s", job["company"], e)
+    conn.commit()
     copy_resume(folder, resume)
     letter_note = None
     if not (folder / "cover_letter.pdf").exists():
@@ -222,9 +249,10 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
         except Exception as e:                        # the form may not need one; if it does, the fill says so
             letter_note = f"cover letter not written: {type(e).__name__}: {e}"[:300]
     conn.commit()                                     # model calls log their usage on their own connection: never
-    name = find_exact(conn, "Full name")              # hold a write open while the model is asked
-    files = upload_copies(folder, name.answer if name else None,
-                          {"resume": folder / "resume.pdf", "cover_letter": folder / "cover_letter.pdf"})
+                                                      # hold a write open while the model is asked
+    files = upload_copies(folder, full_name, {"resume": folder / "resume.pdf", "cover_letter": folder / "cover_letter.pdf"},
+                          company=job["company"])
+    upload_copies(folder, full_name, {"cover_letter": folder / "cover_letter.docx"}, company=job["company"])   # for the user
 
     adapter = adapter_for(job["url"])
     page = ctx.new_page()
@@ -258,7 +286,9 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
     summary = {"form": form.url, "questions": len(form.fields), "answered": sum(a.status == "ok" for a in plan.answers),
                "ask": len(asked), "blank": sum(a.status == "blank" for a in plan.answers), "stuck": stuck,
                "page_filled": rep.page_filled, "new_fields": rep.new_fields, "blocked_submits": rep.blocked_submit_log,
-               "pending": pending, "letter": letter_note}
+               "pending": pending, "letter": letter_note,
+               # why each question went to the user or was left blank (shown later on the answer page, D65)
+               "why": [{"q": a.label[:160], "status": a.status, "why": a.note} for a in plan.answers if a.status in ("ask", "blank")]}
     ts = now.isoformat(timespec="seconds")
     if pending:
         _set_status(conn, app_id, now, "needs_answer", prepared_at=ts, takeover_reason=None)
@@ -268,7 +298,7 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
         return {**takeover("required questions could not be filled: " + "; ".join(stuck)[:400], summary), **summary}
     else:
         level = plan.review_level(cfg.preferences.application.cover_letter_needs_look)
-        if rep.page_filled or letter_note:
+        if rep.page_filled or letter_note or tailor_note:
             level = "look"
         _set_status(conn, app_id, now, "ready", review_level=level, content_hash=content_hash(form.url, plan, files),
                     prepared_at=ts, takeover_reason=None)

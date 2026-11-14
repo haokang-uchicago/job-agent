@@ -41,6 +41,10 @@ OPTIONS_SENT = 80
 # contact details never go to the model: it only picks the entry, the program copies the answer
 PRIVATE = re.compile(r"e-?mail|phone|address|street|zip|postal|linkedin|github|website|portfolio|url", re.I)
 WITHHELD = "(private: the program fills this in)"
+# "now or in the future": a "No" needs an entry about the future, not one about now or this internship only
+SPONSOR = re.compile(r"sponsor", re.I)
+LATER = re.compile(r"\bfuture\b|\bever\b|any\s*time|at any point", re.I)
+NEG = re.compile(r"\b(no|not|don'?t|won'?t|never)\b", re.I)
 
 
 class Answer(BaseModel):
@@ -134,6 +138,25 @@ def pick_option(answer: str, options: list[str]) -> str | None:
 def _yes_no(s: str) -> str | None:
     m = re.match(r"\s*(yes|no)\b", s or "", re.I)
     return m.group(1).lower() if m else None
+
+
+def _about_later(question: str) -> bool:
+    """Asks about the future too; the entry's own notes in brackets ("(asked separately from the future)") do not count."""
+    return bool(LATER.search(re.sub(r"\([^)]*\)", " ", question or "")))
+
+
+def _says_no(value: str) -> bool:
+    yn = _yes_no(value)
+    return yn == "no" if yn else bool(NEG.search(value or ""))
+
+
+def now_entry_for_later(label: str, entry_question: str, values: list[str]) -> bool:
+    """A sponsorship question about now or the future answered "No" from an entry about now only (Nuro,
+    2026-11-13: "Do you now, or will you in the future, require sponsorship?" got "No" from "Will you need
+    sponsorship for this internship itself?"). Needing it now means needing it now or later, so a "Yes" from
+    such an entry stands; a "No" does not follow from it."""
+    return (bool(SPONSOR.search(label)) and _about_later(label) and not _about_later(entry_question)
+            and any(_says_no(v) for v in values if v))
 
 
 def agrees(value: str, entry_answer: str) -> bool:
@@ -299,6 +322,9 @@ def _accept(a: Answer, f: Field, m: Match | None, entries: dict[int, Entry]) -> 
             a.value = e.answer
         if a.sensitive and f.kind in ("text", "long_text") and normalize(a.value) not in normalize(e.answer):
             a.value = e.answer                       # a sensitive text answer is the user's own words, not a rewording
+    if a.sensitive and now_entry_for_later(f.label, e.question, [a.value] if a.value else a.values):
+        a.value, a.values = None, []
+        return f"the question asks about the future too, but '{e.question}' only answers for now"
     if a.sensitive and not all(agrees(v, e.answer) for v in ([a.value] if a.value else a.values)):
         a.value, a.values = None, []
         return f"the chosen option does not say what your answer says ('{e.answer}')"

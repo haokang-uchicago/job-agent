@@ -70,6 +70,23 @@ def letter_date(now: datetime) -> str:
     return f"{now:%B} {now.day}, {now.year}"
 
 
+MONTHS = {m: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august",
+                                      "september", "october", "november", "december"), 1)}
+YEARS = ("first-year", "second-year", "third-year")
+
+
+def school_year(conn: sqlite3.Connection, now: datetime) -> str | None:
+    """"first-year" etc. from the knowledge base's program start ("September 2026"), or None."""
+    from kb.store import find_exact
+    import re
+    e = find_exact(conn, "Education start month / date")
+    m = re.search(r"([A-Za-z]+)\s+(\d{4})", e.answer) if e else None
+    if not m or m.group(1).lower() not in MONTHS:
+        return None
+    months = (now.year - int(m.group(2))) * 12 + now.month - MONTHS[m.group(1).lower()]
+    return YEARS[months // 12] if 0 <= months < 12 * len(YEARS) else None
+
+
 def _ask(llm, data: str, feedback: list[str] | None) -> Draft:
     instructions = load_prompt("cover_letter")
     if feedback:
@@ -95,7 +112,9 @@ def write_cover_letter(conn: sqlite3.Connection, llm, job_id: str, now: datetime
         source = ResumeSource.from_pdf(resume)
     header = header or header_from_kb(conn)
     date = letter_date(now)
+    year = school_year(conn, now)
     data = (f"=== JOB ===\n{job_for_model(job)}\n\n=== RESUME ===\n{source.for_model()}\n"
+            f"=== SCHOOL_YEAR ===\n{year or '(not known: leave the year out)'}\n"
             f"=== TEMPLATE ===\n{template_path.read_text(encoding='utf-8')}\n\n=== LETTER_DATE ===\n{date}\n")
     job_text = f"{job['title']} {job['company']} {job['jd_text'] or ''}"
 

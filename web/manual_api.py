@@ -87,6 +87,13 @@ def make_router(cfg: AppConfig, db_path: Path, now: Callable[[], datetime], llm_
             d = None
         return ROOT / d.resume if d and d.resume and (ROOT / d.resume).exists() else None
 
+    def used_resume(job_id: str, job) -> Path | None:
+        """The resume this job's application uses (tailored for it, D64), else the direction's."""
+        folder = find_folder(job_id, apps_root)
+        if folder and (folder / "resume.pdf").exists():
+            return folder / "resume.pdf"
+        return resume_path(job)
+
     @r.get("/api/jobs/{job_id}/manual")
     def manual(job_id: str) -> dict:
         conn = db()
@@ -141,7 +148,7 @@ def make_router(cfg: AppConfig, db_path: Path, now: Callable[[], datetime], llm_
             try:
                 job = job_or_404(conn, job_id)
                 res = write_cover_letter(conn, (llm_factory or _llm(cfg))(), job_id, now(),
-                                         resume=resume_path(job), template_path=template_path or TEMPLATE_PATH,
+                                         resume=used_resume(job_id, job), template_path=template_path or TEMPLATE_PATH,
                                          apps_root=apps_root, source=source_loader(job) if source_loader else None)
                 conn.execute("INSERT INTO action_log (ts, actor, action, detail) VALUES (?, 'user', 'cover_letter', ?)",
                              (now().isoformat(timespec="seconds"),
