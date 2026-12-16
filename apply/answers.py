@@ -45,6 +45,9 @@ WITHHELD = "(private: the program fills this in)"
 SPONSOR = re.compile(r"sponsor", re.I)
 LATER = re.compile(r"\bfuture\b|\bever\b|any\s*time|at any point", re.I)
 NEG = re.compile(r"\b(no|not|don'?t|won'?t|never)\b", re.I)
+# "for any employer", "without restriction", "without sponsorship", "independently": narrower than "authorized to work"
+QUALIFIED = re.compile(r"any\s+employer|without\s+(?:any\s+)?restrictions?|without\s+(?:\S+\s+){0,3}sponsorship|"
+                       r"independently|time\s+limit", re.I)
 
 
 class Answer(BaseModel):
@@ -157,6 +160,30 @@ def now_entry_for_later(label: str, entry_question: str, values: list[str]) -> b
     such an entry stands; a "No" does not follow from it."""
     return (bool(SPONSOR.search(label)) and _about_later(label) and not _about_later(entry_question)
             and any(_says_no(v) for v in values if v))
+
+
+def _narrowing(text: str) -> set[str]:
+    kinds = set()
+    for m in QUALIFIED.finditer(text or ""):
+        w = m.group(0).lower()
+        kinds.add("any employer" if "employer" in w else "sponsorship" if "sponsor" in w else "restriction")
+    return kinds
+
+
+def narrow_entry(label: str, entries: dict[int, Entry]) -> Entry | None:
+    """The one entry asked the same narrow way as this question ("for any employer" -> the user's entry about
+    any employer), when the model pointed at a plainer one."""
+    want = _narrowing(label)
+    hits = [e for e in entries.values() if want and want <= _narrowing(e.question)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def plain_entry_for_qualified(label: str, entry_question: str) -> bool:
+    """A work-authorization question narrowed by "any employer / without restriction / without sponsorship"
+    answered from an entry that only says whether the user may work (Sola, 2026-11-13: "authorized to work
+    for any employer?" got "Yes" from "Are you legally authorized to work in the United States?"). Only an
+    entry asked the same narrow way answers it."""
+    return bool(QUALIFIED.search(label)) and not QUALIFIED.search(entry_question)
 
 
 def agrees(value: str, entry_answer: str) -> bool:
@@ -290,6 +317,14 @@ def _match(llm, job: dict, items: list[tuple[Field, Entry | None]], entries: dic
 
 def _accept(a: Answer, f: Field, m: Match | None, entries: dict[int, Entry]) -> str | None:
     """Fill `a` from the model's match if it passes every check; else say why not ("open" for an open question)."""
+    # "for any employer / without restriction / without sponsorship": the user's entry asked the same narrow way
+    # decides, whatever the model pointed at (it tends to pick the plainer "authorized to work" entry)
+    narrow = narrow_entry(f.label, entries) if a.sensitive and f.kind in ("choice", "checkbox") and f.options else None
+    opt = narrow and pick_option(narrow.answer, f.options)
+    if opt:
+        a.value, a.values, a.kb_id, a.source, a.confidence, a.kb_answer = opt, [], narrow.id, "kb_semantic", 1.0, narrow.answer
+        a.problems.append(f"matched to your answer to '{narrow.question}'")
+        return None
     if m is None:
         return "no answer from the model"
     if m.open and m.kb_id is None:
@@ -322,6 +357,9 @@ def _accept(a: Answer, f: Field, m: Match | None, entries: dict[int, Entry]) -> 
             a.value = e.answer
         if a.sensitive and f.kind in ("text", "long_text") and normalize(a.value) not in normalize(e.answer):
             a.value = e.answer                       # a sensitive text answer is the user's own words, not a rewording
+    if a.sensitive and plain_entry_for_qualified(f.label, e.question):
+        a.value, a.values = None, []
+        return f"the question asks something narrower than '{e.question}' answers"
     if a.sensitive and now_entry_for_later(f.label, e.question, [a.value] if a.value else a.values):
         a.value, a.values = None, []
         return f"the question asks about the future too, but '{e.question}' only answers for now"

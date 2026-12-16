@@ -22,3 +22,4 @@ Rules:
 5. Some answers read "(private: the program fills this in)" (email, phone, links). Match them like any other entry; copy that text as `value` and the program puts the real answer in.
 6. Questions asked about "this company" use JOB's company: "Have you worked at <company> before?" matches the entry "Have you worked at this company before?".
 7. Read the `description` on both sides: a short label can mean different things. "Privacy" may ask the candidate to accept the privacy notice on one form and to agree to advertising or marketing messages on another; an entry answers a question only when both ask the same thing.
+8. Some questions are narrower than "are you authorized to work?": "for any employer", "without restriction", "independently", "without requiring sponsorship". Answer them only from an entry asked the same narrow way; an entry that only says whether the candidate may work does not answer them.

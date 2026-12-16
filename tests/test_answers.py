@@ -197,6 +197,39 @@ def test_now_entry_for_later(label, entry, values, refused):
     assert now_entry_for_later(label, entry, values) is refused
 
 
+@pytest.mark.parametrize("label,entry,refused", [
+    ("Are you legally authorized to work in the United States for any employer?", "Are you legally authorized to work in the United States?", True),
+    ("Are you authorized to work without restriction in the US?", "Are you legally authorized to work in the United States?", True),
+    ("Are you authorized to work in the US without requiring visa sponsorship now or in the future?", "Are you legally authorized to work in the United States?", True),
+    ("Are you independently authorized to work in the United States without restrictions or time limitations?", "Are you legally authorized to work in the United States?", True),
+    ("Are you authorized to work for any employer in the US?", "Are you authorized to work for any employer in the United States?", False),
+    ("Are you legally authorized to work in this country?", "Are you legally authorized to work in the United States?", False),
+    ("Will you now or in the future require sponsorship?", "Will you now or in the future require visa sponsorship (e.g. H-1B)?", False),
+])
+def test_plain_entry_for_qualified(label, entry, refused):
+    from apply.answers import plain_entry_for_qualified
+    assert plain_entry_for_qualified(label, entry) is refused
+
+
+def test_any_employer_is_not_answered_from_authorized_to_work(conn):
+    """Sola, 2026-11-13: "for any employer" got "Yes" from the plain authorized-to-work entry."""
+    form = Form(ats="ashby", url="u", fields=[F("q", "Are you legally authorized to work in the United States for any employer?",
+                                                kind="choice", widget="yesno", options=["Yes", "No"])])
+    plan = plan_answers(form, conn, FakeLLM(form_match={"matches": [
+        {"key": "q", "kb_id": IDS["Are you legally authorized to work in the United States?"], "value": "Yes", "confidence": 0.95}]}), JOB, FACTS)
+    assert plan.get("q").status == "ask" and "narrower" in plan.get("q").note
+
+
+def test_any_employer_falls_back_to_the_users_any_employer_entry(conn):
+    kb = upsert(conn, "standard", "Are you authorized to work for any employer in the United States?", "No (F-1: CPT for one employer)", NOW)
+    form = Form(ats="ashby", url="u", fields=[F("q", "Are you legally authorized to work in the United States for any employer?",
+                                                kind="choice", widget="yesno", options=["Yes", "No"])])
+    plan = plan_answers(form, conn, FakeLLM(form_match={"matches": [
+        {"key": "q", "kb_id": IDS["Are you legally authorized to work in the United States?"], "value": "Yes", "confidence": 0.6}]}), JOB, FACTS)
+    q = plan.get("q")
+    assert q.status == "ok" and q.value == "No" and q.kb_id == kb and q.problems      # still flagged for a look
+
+
 def test_sensitive_text_keeps_the_users_words(conn):
     form = Form(ats="lever", url="u", fields=[F("v", "Work authorization status")])
     kb = IDS["Are you legally authorized to work in the United States?"]
