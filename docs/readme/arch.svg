@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10z" class="af"/></marker>
+    <marker id="ap" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="#8a3ffc"/></marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="#24a148"/></marker>
+    <style>
+      .bg{fill:#fff}.box{fill:#f4f4f8;stroke:#d8d8e0}.agent{fill:#f7f5ff;stroke:#c9b6f5;stroke-width:1.5}
+      .m{fill:#fff;stroke:#d0d0dc}.data{fill:#eef4ff;stroke:#a6c8ff}
+      .h{fill:#161616;font-weight:700;font-size:14px;letter-spacing:.6px}.t{fill:#161616;font-weight:650;font-size:14.5px}
+      .d{fill:#525252;font-size:12px}.c{fill:#6f6f6f;font-size:11.5px;font-style:italic}
+      .ln{stroke:#a8a8b3;stroke-width:1.6;fill:none}.af{fill:#a8a8b3}
+      .llm{stroke:#8a3ffc;stroke-width:1.6;fill:none;stroke-dasharray:4 4}
+      .go{stroke:#24a148;stroke-width:2.2;fill:none}
+      @media (prefers-color-scheme: dark){
+        .bg{fill:#0d1117}.box{fill:#161b22;stroke:#30363d}.agent{fill:#15121f;stroke:#4b3a78}
+        .m{fill:#0d1117;stroke:#30363d}.data{fill:#0f1a2e;stroke:#1f4b99}
+        .h,.t{fill:#f0f3f6}.d{fill:#9da7b3}.c{fill:#8b949e}.ln{stroke:#545d68}.af{fill:#545d68}
+      }
+    </style>
+  </defs>
+  <rect width="1200" height="560" rx="18" class="bg"/>
+
+  <!-- sources -->
+  <text x="40" y="50" class="h">SOURCES</text>
+  <g transform="translate(40,66)">
+    <rect width="190" height="64" rx="10" class="box"/><text x="14" y="27" class="t">ATS job APIs</text><text x="14" y="46" class="d">Greenhouse · Lever · Ashby</text>
+    <rect y="78" width="190" height="64" rx="10" class="box"/><text x="14" y="105" class="t">Workday</text><text x="14" y="124" class="d">company career sites</text>
+    <rect y="156" width="190" height="64" rx="10" class="box"/><text x="14" y="183" class="t">Community lists</text><text x="14" y="202" class="d">new-grad &amp; intern repos</text>
+    <rect y="300" width="190" height="64" rx="10" class="box"/><text x="14" y="327" class="t">Gmail</text><text x="14" y="346" class="d">read + labels only</text>
+  </g>
+
+  <!-- agent -->
+  <rect x="290" y="30" width="600" height="500" rx="16" class="agent"/>
+  <text x="314" y="58" class="h">THE AGENT · on your laptop · APScheduler</text>
+  <g transform="translate(314,78)">
+    <rect width="170" height="86" rx="10" class="m"/><text x="14" y="28" class="t">collect/</text><text x="14" y="48" class="d">fetch · dedupe</text><text x="14" y="66" class="d">score · filter</text>
+    <rect x="190" width="170" height="86" rx="10" class="m"/><text x="204" y="28" class="t">apply/ + docs_gen/</text><text x="204" y="48" class="d">tailor resume · letter</text><text x="204" y="66" class="d">read &amp; fill the form</text>
+    <rect x="380" width="172" height="86" rx="10" class="m" style="stroke:#24a148;stroke-width:2"/><text x="394" y="28" class="t">apply/submit.py</text><text x="394" y="48" class="d">5 checks, then click</text><text x="394" y="66" class="d">the only way to submit</text>
+    <rect y="298" width="170" height="86" rx="10" class="m"/><text x="14" y="326" class="t">mail/</text><text x="14" y="346" class="d">classify emails</text><text x="14" y="364" class="d">update status · label</text>
+  </g>
+  <g transform="translate(504,226)">
+    <rect width="170" height="70" rx="10" class="data"/><text x="14" y="28" class="t">Knowledge base</text><text x="14" y="48" class="d">your confirmed answers</text>
+    <rect x="190" width="172" height="70" rx="10" class="data"/><text x="204" y="28" class="t">SQLite</text><text x="204" y="48" class="d">jobs · apps · action log</text>
+  </g>
+  <g transform="translate(504,376)">
+    <rect width="362" height="88" rx="10" class="m" style="stroke:#8a3ffc;stroke-dasharray:5 4;stroke-width:1.6"/>
+    <text x="14" y="28" class="t">LLM · text in, JSON out</text>
+    <text x="14" y="48" class="d">match questions · suggest &amp; polish answers</text>
+    <text x="14" y="66" class="d">write letters · classify email. No clicks, no tools.</text>
+  </g>
+
+  <!-- right side -->
+  <text x="940" y="50" class="h">YOU</text>
+  <g transform="translate(940,66)">
+    <rect width="220" height="110" rx="10" class="box"/><text x="14" y="28" class="t">Dashboard</text><text x="14" y="48" class="d">localhost · light &amp; dark</text><text x="14" y="66" class="d">Today · Jobs · Applications</text><text x="14" y="84" class="d">Answers · Approve</text>
+  </g>
+  <text x="940" y="260" class="h">THE WEB</text>
+  <g transform="translate(940,276)">
+    <rect width="220" height="86" rx="10" class="box"/><text x="14" y="28" class="t">Company application</text><text x="14" y="48" class="d">opened in Chrome</text><text x="14" y="66" class="d">via Playwright</text>
+  </g>
+
+  <!-- edges -->
+  <g class="ln" marker-end="url(#a)">
+    <path d="M230 98 C260 98 270 121 310 121"/><path d="M230 176 C260 176 270 130 310 128"/><path d="M230 254 C270 254 270 140 310 136"/>
+    <path d="M230 398 H310"/>
+    <path d="M484 121 H500"/>
+    <path d="M420 164 C420 350 700 345 750 300"/>
+    <path d="M589 164 V222"/>
+    <path d="M674 164 C674 200 760 200 780 222"/>
+    <path d="M470 376 C520 345 800 350 822 300"/>
+    <path d="M940 120 H870" />
+  </g>
+  <g class="llm" marker-end="url(#ap)"><path d="M664 164 C684 185 684 200 684 230 V372"/><path d="M484 420 H500"/></g>
+  <path d="M866 125 C900 160 910 300 936 318" class="go" marker-end="url(#ag)"/>
+  <text x="878" y="230" class="c" transform="rotate(68 878 230)">after your approval</text>
+  <text x="884" y="112" class="c">approve</text>
+</svg>

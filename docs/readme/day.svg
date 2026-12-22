@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="arf"/></marker>
+    <style>
+      .bg{fill:#ffffff}.lane{fill:#f4f4f8}.lane2{fill:#f3effe}
+      .h{fill:#161616;font-weight:700;font-size:15px;letter-spacing:.5px}
+      .t{fill:#161616;font-weight:650;font-size:15px}.d{fill:#525252;font-size:12.5px}
+      .time{fill:#0f62fe;font-weight:700;font-size:12px;letter-spacing:.5px}
+      .card{fill:#fff;stroke:#d8d8e0}.cardu{fill:#fff;stroke:#c9b6f5}
+      .ln{stroke:#a8a8b3;stroke-width:1.6;fill:none}.arf{fill:#a8a8b3}
+      .dash{stroke:#8a3ffc;stroke-width:1.6;fill:none;stroke-dasharray:5 5}
+      @media (prefers-color-scheme: dark){
+        .bg{fill:#0d1117}.lane{fill:#161b22}.lane2{fill:#1d1730}
+        .h,.t{fill:#f0f3f6}.d{fill:#9da7b3}.time{fill:#78a9ff}
+        .card{fill:#0d1117;stroke:#30363d}.cardu{fill:#0d1117;stroke:#4b3a78}
+        .ln{stroke:#545d68}.arf{fill:#545d68}.dash{stroke:#a56eff}
+      }
+    </style>
+  </defs>
+  <rect width="1200" height="520" rx="18" class="bg"/>
+  <rect x="20" y="20" width="1160" height="250" rx="14" class="lane"/>
+  <rect x="20" y="290" width="1160" height="210" rx="14" class="lane2"/>
+  <text x="44" y="52" class="h">THE AGENT · in the background</text>
+  <text x="44" y="322" class="h">YOU · only when a decision is needed</text>
+
+  <!-- agent cards -->
+  <g transform="translate(44,78)">
+    <rect width="200" height="160" rx="10" class="card"/>
+    <text x="16" y="28" class="time">07:00 DAILY</text>
+    <text x="16" y="54" class="t">Collect jobs</text>
+    <text x="16" y="78" class="d">Greenhouse · Lever · Ashby</text>
+    <text x="16" y="96" class="d">Workday · community lists</text>
+    <text x="16" y="114" class="d">200+ company boards</text>
+    <text x="16" y="140" class="d">New jobs only, deduped</text>
+  </g>
+  <g transform="translate(272,78)">
+    <rect width="200" height="160" rx="10" class="card"/>
+    <text x="16" y="28" class="time">RIGHT AFTER</text>
+    <text x="16" y="54" class="t">Score &amp; filter</text>
+    <text x="16" y="78" class="d">Direction match (AI E, DS…)</text>
+    <text x="16" y="96" class="d">H-1B sponsorship history</text>
+    <text x="16" y="114" class="d">Location, pay, job type</text>
+    <text x="16" y="140" class="d">Skips "no sponsorship"</text>
+  </g>
+  <g transform="translate(500,78)">
+    <rect width="300" height="160" rx="10" class="card"/>
+    <text x="16" y="28" class="time">FOR EVERY MATCH</text>
+    <text x="16" y="54" class="t">Prepare the application</text>
+    <text x="16" y="78" class="d">Tailor the resume to the job description</text>
+    <text x="16" y="96" class="d">Write a cover letter, fact-checked</text>
+    <text x="16" y="114" class="d">Open the real form in Chrome, read each field</text>
+    <text x="16" y="132" class="d">Answer from your knowledge base</text>
+    <text x="16" y="150" class="d">Stop one step before Submit</text>
+  </g>
+  <g transform="translate(828,78)">
+    <rect width="150" height="160" rx="10" class="card"/>
+    <text x="16" y="28" class="time">AFTER YOU OK</text>
+    <text x="16" y="54" class="t">Submit</text>
+    <text x="16" y="78" class="d">Refill from saved</text>
+    <text x="16" y="96" class="d">answers, pass 5</text>
+    <text x="16" y="114" class="d">checks, click,</text>
+    <text x="16" y="132" class="d">screenshot proof</text>
+  </g>
+  <g transform="translate(1006,78)">
+    <rect width="150" height="160" rx="10" class="card"/>
+    <text x="16" y="28" class="time">09:00 · 15:00</text>
+    <text x="16" y="54" class="t">Read Gmail</text>
+    <text x="16" y="78" class="d">Confirmation,</text>
+    <text x="16" y="96" class="d">rejection, interview,</text>
+    <text x="16" y="114" class="d">assessment → status</text>
+    <text x="16" y="132" class="d">updates by itself</text>
+  </g>
+  <g class="ln" marker-end="url(#ar)"><path d="M244 158 H268"/><path d="M472 158 H496"/><path d="M800 158 H824"/><path d="M978 158 H1002"/></g>
+
+  <!-- you cards -->
+  <g transform="translate(500,346)">
+    <rect width="300" height="130" rx="10" class="cardu"/>
+    <text x="16" y="30" class="t">Answer new questions</text>
+    <text x="16" y="54" class="d">Pick from suggested answers, each with</text>
+    <text x="16" y="72" class="d">its reasoning. Answered once, reused forever.</text>
+    <text x="16" y="96" class="d">Write your own? One click to polish it.</text>
+    <text x="16" y="114" class="d">Sensitive ones (visa, pay) are never guessed.</text>
+  </g>
+  <g transform="translate(828,346)">
+    <rect width="150" height="130" rx="10" class="cardu"/>
+    <text x="16" y="30" class="t">Approve</text>
+    <text x="16" y="54" class="d">See every answer,</text>
+    <text x="16" y="72" class="d">edit any of them,</text>
+    <text x="16" y="90" class="d">approve a batch</text>
+    <text x="16" y="108" class="d">in one click</text>
+  </g>
+  <g transform="translate(1006,346)">
+    <rect width="150" height="130" rx="10" class="cardu"/>
+    <text x="16" y="30" class="t">Interview</text>
+    <text x="16" y="54" class="d">Everything that</text>
+    <text x="16" y="72" class="d">needs you shows</text>
+    <text x="16" y="90" class="d">up on one Today</text>
+    <text x="16" y="108" class="d">page, with due dates</text>
+  </g>
+  <g transform="translate(44,346)">
+    <text x="0" y="30" class="t">Nothing to do most days.</text>
+    <text x="0" y="56" class="d">The agent works through every matching job on its own.</text>
+    <text x="0" y="76" class="d">It comes to you only for a question it can't answer,</text>
+    <text x="0" y="96" class="d">an approval, or a captcha it won't touch.</text>
+  </g>
+  <g class="dash" marker-end="url(#ar)"><path d="M650 238 V342"/><path d="M903 342 V242"/><path d="M1081 238 V342"/></g>
+</svg>

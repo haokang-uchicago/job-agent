@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/><stop offset="0.55" stop-color="#141b3a"/><stop offset="1" stop-color="#2a1250"/>
+    </linearGradient>
+    <linearGradient id="line" gradientUnits="userSpaceOnUse" x1="130" y1="0" x2="1070" y2="0">
+      <stop offset="0" stop-color="#4589ff"/><stop offset="0.5" stop-color="#a56eff"/><stop offset="1" stop-color="#42be65"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.85" cy="0.1" r="0.6"><stop offset="0" stop-color="#a56eff" stop-opacity="0.35"/><stop offset="1" stop-color="#a56eff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="glow2" cx="0.05" cy="0.95" r="0.5"><stop offset="0" stop-color="#4589ff" stop-opacity="0.3"/><stop offset="1" stop-color="#4589ff" stop-opacity="0"/></radialGradient>
+    <filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
+    <style>
+      .t{fill:#fff;font-weight:700;font-size:64px;letter-spacing:-1px}
+      .s{fill:#c6c9e0;font-size:23px}
+      .k{fill:#fff;font-size:17px;font-weight:600}
+      .d{fill:#a8acc8;font-size:13.5px}
+      .pill{fill:#ffffff14;stroke:#ffffff2e}
+      .pt{fill:#e0e2f2;font-size:14px;font-weight:500}
+      @keyframes flow{to{stroke-dashoffset:-40}}
+      .dash{stroke-dasharray:6 14;animation:flow 1.6s linear infinite}
+      @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
+      .p{animation:pulse 2.4s ease-in-out infinite}
+    </style>
+  </defs>
+  <rect width="1200" height="460" rx="22" fill="url(#bg)"/>
+  <rect width="1200" height="460" rx="22" fill="url(#glow)"/>
+  <rect width="1200" height="460" rx="22" fill="url(#glow2)"/>
+
+  <text x="64" y="112" class="t">job-agent</text>
+  <text x="64" y="156" class="s">Your job search, on autopilot. You stay in charge.</text>
+  <text x="64" y="188" class="d" font-size="16">Finds new jobs every morning, fills out every application, and submits only after you say yes.</text>
+
+  <!-- pipeline -->
+  <line x1="130" y1="300" x2="1070" y2="300" stroke="url(#line)" stroke-width="4" stroke-linecap="round" opacity="0.35"/>
+  <line x1="130" y1="300" x2="1070" y2="300" stroke="url(#line)" stroke-width="4" stroke-linecap="round" class="dash"/>
+
+  <g transform="translate(130,300)">
+    <circle r="40" fill="#4589ff" opacity="0.25" filter="url(#soft)" class="p"/>
+    <circle r="32" fill="#0f62fe"/>
+    <g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><circle cx="-3" cy="-3" r="10"/><line x1="5" y1="5" x2="13" y2="13"/></g>
+    <text y="64" text-anchor="middle" class="k">Collect</text>
+    <text y="84" text-anchor="middle" class="d">every day 07:00</text>
+  </g>
+  <g transform="translate(365,300)">
+    <circle r="32" fill="#6929c4"/>
+    <g fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"><rect x="-11" y="-14" width="22" height="28" rx="3"/><line x1="-5" y1="-5" x2="5" y2="-5"/><line x1="-5" y1="2" x2="5" y2="2"/><line x1="-5" y1="9" x2="1" y2="9"/></g>
+    <text y="64" text-anchor="middle" class="k">Prepare</text>
+    <text y="84" text-anchor="middle" class="d">resume · letter · form</text>
+  </g>
+  <g transform="translate(600,300)">
+    <circle r="44" fill="#ffffff" opacity="0.16" filter="url(#soft)" class="p"/>
+    <circle r="36" fill="#fff"/>
+    <path d="M-12 1 l8 8 l16 -18" fill="none" stroke="#6929c4" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text y="68" text-anchor="middle" class="k">You approve</text>
+    <text y="88" text-anchor="middle" class="d">one click, batch</text>
+  </g>
+  <g transform="translate(835,300)">
+    <circle r="32" fill="#198038"/>
+    <g fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M-12 2 L13 -11 L5 13 L0 3 Z"/><line x1="0" y1="3" x2="13" y2="-11"/></g>
+    <text y="64" text-anchor="middle" class="k">Submit</text>
+    <text y="84" text-anchor="middle" class="d">after 5 safety checks</text>
+  </g>
+  <g transform="translate(1070,300)">
+    <circle r="32" fill="#007d79"/>
+    <g fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"><rect x="-14" y="-10" width="28" height="20" rx="3"/><path d="M-14 -8 L0 3 L14 -8"/></g>
+    <text y="64" text-anchor="middle" class="k">Track</text>
+    <text y="84" text-anchor="middle" class="d">reads Gmail 2× a day</text>
+  </g>
+
+  <!-- tech pills -->
+  <g transform="translate(700,62)">
+    <rect width="118" height="32" rx="16" class="pill"/><text x="59" y="21" text-anchor="middle" class="pt">Python 3.11+</text>
+    <rect x="128" width="94" height="32" rx="16" class="pill"/><text x="175" y="21" text-anchor="middle" class="pt">FastAPI</text>
+    <rect x="232" width="106" height="32" rx="16" class="pill"/><text x="285" y="21" text-anchor="middle" class="pt">Playwright</text>
+    <rect x="348" width="82" height="32" rx="16" class="pill"/><text x="389" y="21" text-anchor="middle" class="pt">SQLite</text>
+    <rect x="64" y="42" width="112" height="32" rx="16" class="pill"/><text x="120" y="63" text-anchor="middle" class="pt">LLM: text only</text>
+    <rect x="186" y="42" width="112" height="32" rx="16" class="pill"/><text x="242" y="63" text-anchor="middle" class="pt">Runs locally</text>
+    <rect x="308" y="42" width="122" height="32" rx="16" class="pill"/><text x="369" y="63" text-anchor="middle" class="pt">550 tests ✓</text>
+  </g>
+</svg>
