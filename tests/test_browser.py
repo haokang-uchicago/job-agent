@@ -69,3 +69,15 @@ def test_banner_and_screenshot(page):
     assert "请不要点这个窗口" in sp.page.inner_text("#__agentBanner")
     shot = sp.screenshot("form page")
     assert shot.name == "01_form-page.png" and shot.stat().st_size > 1000
+
+
+def test_screenshots_do_not_overwrite_earlier_ones(tmp_path):
+    from apply.browser import SafePage
+    (tmp_path / "01_filled.png").write_bytes(b"x")
+    (tmp_path / "02_before_submit.png").write_bytes(b"x")
+
+    class P:
+        def screenshot(self, path, full_page=True):
+            Path(path).write_bytes(b"png")
+    sp = SafePage(P(), "https://jobs.ashbyhq.com/acme/1", shots_dir=tmp_path)
+    assert sp.screenshot("submitted").name == "03_submitted.png"

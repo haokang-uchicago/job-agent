@@ -89,7 +89,23 @@ CREATE TABLE IF NOT EXISTS kb_pending (
   options        TEXT,
   asked_at       TEXT NOT NULL,
   answered_at    TEXT,
-  kb_id          INTEGER REFERENCES kb_entries(id)
+  kb_id          INTEGER REFERENCES kb_entries(id),
+  suggestion     TEXT                      -- D65: the recommended answers to pick from (JSON, apply/suggest.py)
+);
+
+-- D65: another wording of a question that knowledge-base entries answer, confirmed by the user once.
+-- The answer follows its entries: it is used as it is only while every entry in `basis` still says what it
+-- said when the user confirmed it; after an edit the question is worked out again.
+CREATE TABLE IF NOT EXISTS kb_aliases (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  kb_id       INTEGER NOT NULL REFERENCES kb_entries(id) ON DELETE CASCADE,   -- the main entry it came from
+  company     TEXT,                        -- set when the user kept it for this company only
+  question    TEXT NOT NULL,
+  description TEXT,
+  section     TEXT,
+  answer      TEXT NOT NULL,               -- the answer the user confirmed for this wording
+  basis       TEXT NOT NULL,               -- JSON {entry id: that entry's answer when confirmed}
+  created_at  TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS documents (

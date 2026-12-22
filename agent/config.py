@@ -160,6 +160,7 @@ class ApplicationPrefs(_Strict):
     auto_prepare_directions: list[str] | None = None   # D63: none = every direction; else only these (e.g. [AI_E])
     auto_prepare_old_jobs: bool = False                # D63: also jobs from before the baseline (D4 is new jobs only)
     fill_visible: bool = True                          # D52: a window you can watch; false = in the background
+    auto_submit_ats: list[str] | None = None           # D71: approved ones the agent submits by itself; none = every system
     cover_letter_needs_look: bool = True               # §7.2 step 7: a written cover letter makes the review "look"
 
 

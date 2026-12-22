@@ -1,8 +1,9 @@
 """Decide the answer to every question of a form (DESIGN §7.2 steps 5 and 7, D7, D54).
 
 Order, per question:
-1. files: the resume, and the cover letter (always attached, even when optional); any other file
-   (transcript, portfolio) is the user's to give when required, left out when optional;
+1. files: the resume, and the cover letter (always attached, even when optional), and the user's
+   unofficial transcript when the question asks for a transcript (D75); any other file (portfolio,
+   work sample) is the user's to give when required, left out when optional;
 2. the knowledge base, same wording (`kb_exact`): used as it is when the form takes text, or when
    the answer is plainly one of the options ("Yes (F-1 ...)" -> "Yes");
 3. everything else goes to the model in one call (task form_match): it may only point at a
@@ -28,14 +29,20 @@ from typing import Literal
 from pydantic import BaseModel, Field as PField
 
 from apply.form import Field, Form
-from kb.store import Entry, add_pending, all_entries, find_exact, kb_wording, looks_sensitive, normalize
+from kb.store import Entry, add_pending, all_entries, find_alias, find_exact, kb_wording, looks_sensitive, normalize
 from llm.client import LLMError, load_prompt
 
-Source = Literal["kb_exact", "kb_semantic", "generated", "file", "none"]
+Source = Literal["kb_exact", "kb_semantic", "generated", "file", "rule", "none"]
 Status = Literal["ok", "ask", "blank"]
 SENSITIVE_SECTIONS = re.compile(r"eeo|diversity|demographic|survey|self.?identif|consent|voluntary", re.I)
+def transcript_path():
+    from apply.folders import TRANSCRIPT
+    return TRANSCRIPT
+
+
 RESUME = re.compile(r"resume|\bcv\b|curriculum vitae", re.I)
 COVER = re.compile(r"cover\s*letter", re.I)
+TRANSCRIPT_Q = re.compile(r"transcript", re.I)
 MIN_CONF, MIN_CONF_SENSITIVE = 0.75, 0.85
 OPTIONS_SENT = 80
 # contact details never go to the model: it only picks the entry, the program copies the answer
@@ -48,6 +55,53 @@ NEG = re.compile(r"\b(no|not|don'?t|won'?t|never)\b", re.I)
 # "for any employer", "without restriction", "without sponsorship", "independently": narrower than "authorized to work"
 QUALIFIED = re.compile(r"any\s+employer|without\s+(?:any\s+)?restrictions?|without\s+(?:\S+\s+){0,3}sponsorship|"
                        r"independently|time\s+limit", re.I)
+
+
+# The user's standing rules (D68, 2026-12-20): a required consent, acknowledgement or terms question is
+# agreed to without asking; a required demographic question the knowledge base does not answer gets the
+# form's "decline to answer" option. Optional ones stay blank (D54): marketing, sharing with partners.
+CONSENT = re.compile(r"\bagree\b|arbitration agreement|consent|acknowledg|\baccept\b|certif|attest|terms|condition|privacy|policy|notice|arbitration|"
+                     r"i (?:have )?read|i understand|confirm (?:that|i)|truthful|accurate|electronic signature|"
+                     r"authori[sz]e .{0,60}(?:verify|check|contact|process|share|retain|store|record)", re.I)
+NOT_CONSENT = re.compile(r"sponsor|visa|authori[sz]ed to work|work authori|legally (?:authori|eligible|able|permitted|allowed)|citizen|clearance|salary|compensation|"
+                         r"criminal|convict|felony|misdemeanor|years of age|\b18\b|related to|relative|employed by|"
+                         r"worked (?:at|for)|previously|export|u\.?s\.? person|eligib|relocat|travel|on-?site|commute|"
+                         r"start date|graduat|degree|gpa|non-?compete|notice period", re.I)
+AFFIRM = re.compile(r"^\s*(?:yes\b|i\s+(?:\w+\s+)?(?:agree|acknowledge|accept|consent|confirm|certify|understand|have read|"
+                    r"authori[sz]e|attest)|agree|accept|acknowledge|consent|confirm|understood|ok\b|okay\b)", re.I)
+DEMOGRAPHIC = re.compile(r"gender|\bsex\b|\brace\b|ethnic|hispanic|latin[oax]|veteran|disabilit|sexual orientation|"
+                         r"transgender|pronoun|lgbt", re.I)
+DECLINE = re.compile(r"decline|prefer not|not to (?:answer|say|disclose|self)|don'?t wish|do not wish|choose not|"
+                     r"rather not|not wish to", re.I)
+
+
+# a question about a fact ("Do you have any agreement with your employer?") is not an agreement to make
+FACT_QUESTION = re.compile(r"^\s*(?:do|have|are|were|did|is|was|will|would|can|could|has)\s+you\b"
+                           r"(?!.{0,40}(?:\bagree\b|consent|\baccept\b|acknowledg|certify|understand|\bread\b))", re.I)
+
+
+def consent_option(f: Field) -> str | None:
+    """The option that agrees, for a required consent / acknowledgement / terms question (D68)."""
+    if not f.required or f.kind not in ("choice", "checkbox") or not f.options:
+        return None
+    text = " ".join(x for x in (f.label, f.description[:400], f.section or "") if x)
+    if not CONSENT.search(text) or NOT_CONSENT.search(f.label) or FACT_QUESTION.search(f.label):
+        return None
+    if f.kind == "checkbox" and len(f.options) == 1:
+        return f.options[0]                          # ticking the one box is agreeing
+    ok = [o for o in f.options if AFFIRM.search(o) and not NEG.search(o) and not re.search(r"disagree|decline", o, re.I)]
+    return ok[0] if ok else None
+
+
+def decline_option(f: Field) -> str | None:
+    """A required demographic question the knowledge base does not answer: the form's "decline" option (D68)."""
+    if not f.required or f.kind not in ("choice", "multi_choice") or not f.options:
+        return None
+    text = " ".join(x for x in (f.label, f.section or "") if x)
+    if not (DEMOGRAPHIC.search(text) or SENSITIVE_SECTIONS.search(f.section or "") and DEMOGRAPHIC.search(" ".join(f.options))):
+        return None
+    ok = [o for o in f.options if DECLINE.search(o)]
+    return ok[0] if ok else None
 
 
 class Answer(BaseModel):
@@ -214,12 +268,18 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=No
                 a.value, a.source = "resume", "file"
             elif COVER.search(f.label) or f.key == "cover_letter":
                 a.value, a.source = "cover_letter", "file"
+            elif TRANSCRIPT_Q.search(f.label) and transcript_path().exists():
+                a.value, a.source = "transcript", "file"
             else:
                 a.status, a.note = ("ask", "a file only you can give") if f.required else ("blank", "optional file")
             continue
         # saved with its part of the form ("Start date month (Education)"), else by the wording alone
         hit = (find_exact(conn, kb_wording(f.label, f.section), company, f.description)
                or find_exact(conn, f.label, company, f.description))
+        if hit is None:                              # another wording the user confirmed once (D65)
+            al = find_alias(conn, f.label, company, f.description, f.section)
+            if al:
+                hit = Entry(al.kb_id, "alias", al.company, al.question, al.answer, a.sensitive, 0)
         if hit and not f.searchable:
             if f.kind == "multi_choice" and f.options:
                 parts = [x for x in re.split(r"\s*;\s*", hit.answer) if x]       # "Mandarin; Cantonese"
@@ -237,6 +297,11 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=No
             elif f.kind not in ("choice", "multi_choice", "checkbox", "date", "number"):
                 a.value, a.source, a.kb_id, a.confidence = hit.answer, "kb_exact", hit.id, 1.0
                 continue
+        opt = consent_option(f)
+        if opt:                                      # the user's rule: required agreements are agreed to (D68)
+            a.value, a.values, a.source, a.confidence = opt, [], "rule", 1.0
+            a.note = "required agreement: agreed by your rule"
+            continue
         to_model.append((f, hit))
 
     open_fields: list[Field] = []
@@ -254,6 +319,12 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=No
                            else "sensitive: only your own answer can go here" if a.sensitive
                            else "the model called it open, but the form does not take free text here")
             if problem:
+                opt = decline_option(f)
+                if opt:                              # the user's rule: a demographic question not in the knowledge base (D68)
+                    a.value, a.values = (None, [opt]) if f.kind == "multi_choice" else (opt, [])
+                    a.source, a.kb_id, a.confidence = "rule", None, 1.0
+                    a.note = "demographic question not in your answers: declined by your rule"
+                    continue
                 _unanswered(a, f, problem)
     if open_fields:
         _write_open(llm, job, source, open_fields, answers)

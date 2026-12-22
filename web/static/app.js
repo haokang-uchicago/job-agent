@@ -127,6 +127,30 @@ const STR = {
     takeoverWhy: {form: '打不开申请表，agent 停下了', broke: '填的时候页面出了问题，agent 停下了', stuck: '有必填题填不上，agent 停下了',
                   resume: '这个方向还没设简历', other: 'agent 停下了'},
     takeoverSub: why => `${why}。材料都准备好了，可以手动申请`,
+    apTitle: '已填好，等你批准', apSub: '每份下面写着 agent 改了什么、写了什么；其他题都是按你知识库里的原答案填的，不用看。',
+    apDryT: '演练模式开着。', apDryD: '现在批准，agent 会重新打开网页、按存好的答案填好、核对公司和职位，然后只截图，不点提交。',
+    apAll: '全选', apSort: '按匹配分排序', apMix: (n, i, g) => `${n} 份 · 实习 ${i} · 应届 ${g}`,
+    apFootHint: '按匹配分从高到低提交，一份大约 3 分钟；提交时 Chrome 窗口会弹出来', apSel: n => `已选 ${n} 份`, apGo: n => `批准选中的 ${n} 份`,
+    apConfirm: n => `批准这 ${n} 份？\n\n批准后如果某份申请的内容又改了（比如你改了答案、agent 重填），这份的批准会自动作废，要重新批准。`,
+    apNone: '现在没有已填好、等你批准的申请。', apMore: '展开 ▾', apLess: '收起 ▴', apScore: n => `匹配 ${Math.round(n)}`,
+    apIntern: '实习', apGrad: '应届', apTailor: n => `简历微调 ${n} 处`, apLetter: 'cover letter', apWritten: n => `agent 写的回答 ${n}`,
+    apSens: n => `敏感题 ${n}：按你的答案`, apBlank: n => `${n} 道选填题留空`, apVoid: '改过，批准已作废',
+    apTailorT: n => `简历：微调了 ${n} 处`, apTailorHint: '（只换用词和顺序，事实和数字没动）', apWrittenT: n => `agent 写的回答（${n} 道）`,
+    apSensT: n => `敏感题（${n} 道，按你知识库的答案）`, apKb: id => `依据：知识库第 ${id} 条`, apShowAll: '展开全文',
+    apAllT: '全部答案', apAllHint: n => `${n} 题，按表上的顺序；鼠标移到一题上会出现“改”，改了只影响这份申请，除非你勾“也存进知识库”`, apChg: '改', apMine: '你改的', apByAgent: 'agent 写的', apBlankA: '（留空）', apFileA: '（文件，在这份申请里换）', apSaveKb: '也存进知识库，以后的申请都用这个答案', apSave: '保存', apCancel: '取消', apPickOne: '先选一个', apSaved: '已改好', apSavedVoid: '已改好；这份之前的批准作废了，要重新勾选批准',
+    plAsk: '让 AI 润色', plBusy: 'AI 润色中…', plAfter: 'AI 润色后', plNote: '只改了措辞和顺序，没加新事实；绿色是改写较多的地方', plHint: '提醒（AI 没替你加）：', plUse: '用这个', plAgain: '再润色一次', plKeep: '保留我写的', plEmpty: '先写点什么，再让 AI 润色',
+    apResume: '打开这份简历 PDF', apLetterPdf: '打开 cover letter', apShot: '看填好时的截图', apRest: n => `其他 ${n} 题按知识库原答案`, apEdit: '要改？去这份申请',
+    apHandN: n => `${n} 份`, apHandT: '要你自己点提交', apHandHint: '这些网站提交时有人机验证，agent 不自己点。一次打开一份，大约 1–2 分钟填好',
+    apHandOpen: '打开填好的表', apHandQueued: n => (n > 1 ? `排队中，前面还有 ${n - 1} 份` : '排队中，马上开始填'),
+    apHandFilling: '正在填写…，Chrome 窗口会弹出来', apHandWaiting: '已填好，在弹出的 Chrome 窗口里检查，然后点提交。',
+    apHandWaitingSub: '交上后这里会自动变成“已提交”。', apHandAgain: '窗口找不到？再打开一次', apHandCancel: '不交了，关掉',
+    apHandDone: t => `已提交 ${t}（你点的）`, apHandClosed: '上次关掉了，没交', apHandStopped: '没打开成：',
+    apHandBlocked: '上次自动提交被验证拦下，没交上', apHandRefused: '打不开：',
+    apRecentT: '已批准的', apRecentHint: '提交完的会出现在“我的申请”；交不了的放到“要你接手”，写明原因',
+    apQueued: n => `已批准 · 排第 ${n}`, apByHand: '已批准 · 这个系统有人机验证，agent 不自动交', apSubmitting: '正在提交…', apSubmitted: t => `已提交 ${t}`, apDryRun: '演练完成：填好并核对了，没点提交',
+    apStopped: '没提交，已放到“要你接手”', apRefused: '没提交：批准后内容改过，要重新批准', apSeeIt: '去看看',
+    apDone: (a, s) => `已批准 ${a} 份` + (s ? `；${s} 份内容刚变过，没批准，请刷新后再看` : ''),
+    kApprove: '等你批准', approveRow: n => `${n} 份已填好，等你批准`, goApprove: '去批准', toApprove: '去批准提交',
     filledOne: '已填好，停在提交前一步', filledRow: n => `${n} 份已填好，停在提交前一步`,
     lookN: n => (n ? `有 ${n} 项需要你看一眼` : '全是知识库原答案'),
     stoppedRow: '自动准备停了：连续 3 份都需要接手',
@@ -151,17 +175,23 @@ const STR = {
     stepAsk: '回答新问题', stepAskN: n => `回答 ${n} 个新问题`, askOnly: '表单里有知识库答不了的题才需要', askNone: '没有要你回答的',
     askHint: '回答会存进知识库。全部答完 agent 会重新打开申请页填上。',
     stepSubmit: '你检查后提交', submitNo: '没有你的批准不会提交',
-    submitNow: '停在提交前一步。检查和提交在阶段 5 加上；现在是演练模式，不会提交。',
+    submitNow: '停在提交前一步。在“批准”页勾选并批准后，agent 才会提交。',
     takeoverNote: '简历、cover letter 和用到的答案都在这份申请的文件夹里，手动申请很快。连续 3 份需要接手，agent 会暂停自动准备并提醒你。',
     stopShot: '停下时的页面（点开放大）', filledShot: (i, n) => (n > 1 ? `第 ${i} 页，共 ${n} 页 · 点开放大` : '点开放大'), shotTitle: '填好的页面截图',
     lookT: '需要你看一眼', restSum: n => `另外 ${n} 项是知识库原答案和文件（一字不差）`,
-    src: {cover_letter: 'agent 写的', generated: 'agent 写的', kb_semantic: '相近答案', page_filled: '页面自己填的'},
+    src: {cover_letter: 'agent 写的', generated: 'agent 写的', kb_semantic: '相近答案', page_filled: '页面自己填的', rule: '按你的规则'},
     whyLetter: '每个事实都在事实总表里找到出处。设置里可以让 cover letter 不再单独触发“看一眼”',
     whySemantic: kb => `你记录的是“${kb}”`, whySemanticSame: '用的是知识库里意思相同的另一条答案',
     whyPage: '不是 agent 填的，是页面自动填上的。在知识库里加上答案，下次就对了',
     fileName: {resume: '简历', cover_letter: 'Cover letter'},
     chooseOpt: '从表单选项里选…', anyOpts: '可多选', alsoAsk: n => `另外 ${n} 份申请也在问这题`,
     sensitiveNote: '敏感类问题 agent 不猜，只用你给的答案', companyDefault: '问的是某一家公司：默认只用于这家',
+    sgPickFirst: '先选一个回答（或者写你自己的），再点保存', sgWhat: '在问什么', sgBest: '最推荐', sgMeaning: '意思：', sgBasis: '依据：', sgOwn: '都不合适，我自己写',
+    sgPersonal: '这是你的个人选择，agent 不标推荐，也不替你选', sgUnknown: '这道 agent 猜不出来，要你自己写',
+    sgGroupPick: 'agent 排好了推荐回答，点一个就行', sgGroupPickHint: '第一个是最推荐的，已经默认选中；点“保存并继续申请”就保存，并接着填那份申请',
+    sgGroupOwn: '只有你知道', sgGroupOwnHint: '知识库和简历里都没有，agent 推不出来',
+    sgAcceptAll: n => `不敏感的 ${n} 道都用“最推荐”？敏感的仍要一道一道选。`, sgAcceptBtn: n => `${n} 道全部用最推荐`,
+    sgConfirmAll: n => `把这 ${n} 道都按“最推荐”保存？保存后会接着填对应的申请。`,
     saveAll: '保存这些答案并继续', startNow: '现在开始', startFirst: '排在最前，马上开始', filling: '正在填写…',
     toManual: '改为手动申请', retry: '再试一次', refill: '重新填写', submitP5: '检查并提交（阶段 5）', answerSome: '先回答至少一题',
     leftN: n => `已保存。还有 ${n} 题没回答，答完 agent 才会继续。`,
@@ -287,6 +317,30 @@ const STR = {
     takeoverWhy: {form: 'The form would not open, so the agent stopped', broke: 'The page broke while filling, so the agent stopped',
                   stuck: 'Some required questions could not be filled', resume: 'No resume is set for this direction', other: 'The agent stopped'},
     takeoverSub: why => `${why}. Your materials are ready for a manual application.`,
+    apTitle: 'Filled, waiting for your approval', apSub: 'Each one lists what the agent changed or wrote; every other answer is your own knowledge-base answer.',
+    apDryT: 'Dry run is on.', apDryD: 'Approving now makes the agent open the form again, fill it from the saved answers, check the company and title, and take a screenshot. It does not click submit.',
+    apAll: 'Select all', apSort: 'Best match first', apMix: (n, i, g) => `${n} · ${i} internships · ${g} new grad`,
+    apFootHint: 'Submitted best match first, about 3 minutes each; a Chrome window opens while it submits', apSel: n => `${n} selected`, apGo: n => `Approve ${n} selected`,
+    apConfirm: n => `Approve these ${n}?\n\nIf an application changes after you approve it (you edit an answer, the agent fills it again), its approval no longer counts and it needs approving again.`,
+    apNone: 'Nothing is filled and waiting for approval right now.', apMore: 'More ▾', apLess: 'Less ▴', apScore: n => `Match ${Math.round(n)}`,
+    apIntern: 'Internship', apGrad: 'New grad', apTailor: n => `Resume tailored: ${n}`, apLetter: 'cover letter', apWritten: n => `Written by the agent: ${n}`,
+    apSens: n => `Sensitive: ${n}, your answers`, apBlank: n => `${n} optional left blank`, apVoid: 'Changed, approval void',
+    apTailorT: n => `Resume: ${n} changes`, apTailorHint: '(wording and order only; facts and numbers unchanged)', apWrittenT: n => `Written by the agent (${n})`,
+    apSensT: n => `Sensitive questions (${n}, your knowledge-base answers)`, apKb: id => `From entry ${id}`, apShowAll: 'Show all',
+    apAllT: 'All answers', apAllHint: n => `${n} questions, in the form's order. Hover one to change it; a change only affects this application unless you tick “also save to the knowledge base”`, apChg: 'change', apMine: 'yours', apByAgent: 'by the agent', apBlankA: '(left blank)', apFileA: '(a file; change it in the application)', apSaveKb: 'Also save to the knowledge base, for every later application', apSave: 'Save', apCancel: 'Cancel', apPickOne: 'Pick one first', apSaved: 'Changed', apSavedVoid: 'Changed. The earlier approval of this one is void; approve it again',
+    plAsk: 'Polish with AI', plBusy: 'Polishing…', plAfter: 'Polished by AI', plNote: 'Wording and order only, no new facts; green marks bigger rewrites', plHint: 'You could add (the AI did not): ', plUse: 'Use this', plAgain: 'Try again', plKeep: 'Keep mine', plEmpty: 'Write something first, then polish it',
+    apResume: 'Open this resume (PDF)', apLetterPdf: 'Open the cover letter', apShot: 'See the filled form', apRest: n => `${n} more, your own answers`, apEdit: 'Change something? Open it',
+    apHandN: n => `${n}`, apHandT: 'You click submit', apHandHint: 'These sites have a captcha at submit, so the agent does not click. One at a time, about 1–2 minutes to fill',
+    apHandOpen: 'Open the filled form', apHandQueued: n => (n > 1 ? `In line, ${n - 1} before it` : 'In line, starting now'),
+    apHandFilling: 'Filling… a Chrome window opens', apHandWaiting: 'Filled. Check it in the Chrome window, then click submit.',
+    apHandWaitingSub: 'Once it goes in, this turns into “Submitted”.', apHandAgain: 'Lost the window? Open it again', apHandCancel: 'Not now, close it',
+    apHandDone: t => `Submitted ${t} (by you)`, apHandClosed: 'Closed last time, not submitted', apHandStopped: 'Could not open: ',
+    apHandBlocked: 'Last automatic submit was stopped by a captcha, not sent', apHandRefused: 'Cannot open: ',
+    apRecentT: 'Approved', apRecentHint: 'Submitted ones move to My applications; ones that could not be submitted go to Take over, with the reason',
+    apQueued: n => `Approved · #${n} in line`, apByHand: 'Approved · this system has a captcha, the agent does not submit it', apSubmitting: 'Submitting…', apSubmitted: t => `Submitted ${t}`, apDryRun: 'Dry run done: filled and checked, not submitted',
+    apStopped: 'Not submitted: moved to Take over', apRefused: 'Not submitted: it changed after approval, approve again', apSeeIt: 'Look',
+    apDone: (a, s) => `${a} approved` + (s ? `; ${s} changed just now and were not approved, refresh and look again` : ''),
+    kApprove: 'Approve', approveRow: n => `${n} applications are filled and waiting for your approval`, goApprove: 'Approve', toApprove: 'Go to approve',
     filledOne: 'Filled, stopped before submit', filledRow: n => `${n} applications are filled, stopped before submit`,
     lookN: n => (n ? `${n} thing${n === 1 ? '' : 's'} worth a look` : 'all your saved answers, word for word'),
     stoppedRow: 'Auto-preparing stopped: 3 applications in a row needed you',
@@ -313,18 +367,25 @@ const STR = {
     askOnly: 'Only if the form asks something your answers do not cover', askNone: 'Nothing to answer',
     askHint: 'Your answers go into your saved answers. When all are answered the agent reopens the page and fills them in.',
     stepSubmit: 'You check, then it is submitted', submitNo: 'Nothing is submitted without your approval',
-    submitNow: 'Stopped before submit. Checking and submitting come in phase 5; this is a dry run, so nothing can be submitted yet.',
+    submitNow: 'Stopped before submit. The agent submits it only after you approve it on the approval page.',
     takeoverNote: 'Your resume, cover letter and the answers it used are in this application\'s folder, so applying yourself is quick. Three takeovers in a row pause auto-preparing and tell you.',
     stopShot: 'Where it stopped (click to enlarge)', filledShot: (i, n) => (n > 1 ? `Page ${i} of ${n} · click to enlarge` : 'Click to enlarge'),
     shotTitle: 'Screenshot of the filled page',
     lookT: 'Worth a look', restSum: n => `${n} more from your saved answers and files (word for word)`,
-    src: {cover_letter: 'Written by the agent', generated: 'Written by the agent', kb_semantic: 'Close match', page_filled: 'Filled by the page'},
+    src: {cover_letter: 'Written by the agent', generated: 'Written by the agent', kb_semantic: 'Close match', page_filled: 'Filled by the page', rule: 'By your rule'},
     whyLetter: 'Every fact was found in your fact sheet. Settings can stop the cover letter alone from asking for a look.',
     whySemantic: kb => `Your saved answer is “${kb}”`, whySemanticSame: 'From another saved answer that means the same',
     whyPage: 'The agent did not fill this; the page did. Add your answer to fix it next time.',
     fileName: {resume: 'Resume', cover_letter: 'Cover letter'},
     chooseOpt: 'Choose from the form\'s options…', anyOpts: 'Choose any', alsoAsk: n => `${n} more application${n === 1 ? ' asks' : 's ask'} this too`,
     sensitiveNote: 'Sensitive: the agent never guesses these', companyDefault: 'Asks about one company: saved for it only by default',
+    sgPickFirst: 'Pick an answer (or write your own) first, then save', sgWhat: 'What it asks', sgBest: 'Recommended', sgMeaning: 'Means: ', sgBasis: 'Because: ', sgOwn: 'None of these, I\'ll write my own',
+    sgPersonal: 'Your own choice: the agent recommends nothing and does not choose for you', sgUnknown: 'The agent cannot work this out: please answer it',
+    sgGroupPick: 'Recommended answers ready: pick one', sgGroupPickHint: 'The first is recommended and already picked; "Save and continue" saves it and goes on with that application',
+    sgGroupOwn: 'Only you know', sgGroupOwnHint: 'Not in your knowledge base or resume, so the agent cannot work it out',
+    sgAcceptAll: n => `Use the recommended answer for all ${n} questions that are not sensitive? Sensitive ones are still picked one by one.`,
+    sgAcceptBtn: n => `Use recommended for all ${n}`,
+    sgConfirmAll: n => `Save the recommended answer for these ${n} questions? The applications then continue.`,
     saveAll: 'Save these answers and continue', startNow: 'Start now', startFirst: 'First in line, starting soon', filling: 'Filling…',
     toManual: 'Apply myself instead', retry: 'Try again', refill: 'Fill again', submitP5: 'Check and submit (phase 5)', answerSome: 'Answer at least one question first',
     leftN: n => `Saved. ${n} question${n === 1 ? ' is' : 's are'} still open; the agent continues once all are answered.`,
@@ -412,6 +473,7 @@ function go(id) {
   document.querySelectorAll('section.page').forEach(p => p.classList.toggle('on', p.id === id));
   document.querySelectorAll('nav button').forEach(b => b.dataset.page === id ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   window.scrollTo(0, 0);
+  if (id === 'approve') loadApprove();
 }
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => go(b.dataset.page)));
 document.addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) go(g.dataset.goto); });
@@ -461,13 +523,8 @@ function autoRows() {
     + `<div class="small">${esc(s.autoWaitingSub(coList(a.waiting.companies)))}</div></div><button class="btn primary" data-goto="kb">${esc(s.goAnswer)}</button></div>`);
   for (const t of a.takeover) rows.push(`<div class="row"><span class="tag t-red">${esc(s.kTakeover)}</span><div><span class="co">${esc(t.company)}</span> ${esc(t.title)}`
     + `<div class="small">${esc(s.takeoverSub(s.takeoverWhy[t.code] || s.takeoverWhy.other))}</div></div><button class="btn" data-auto-job="${esc(t.job_id)}">${esc(s.view)}</button></div>`);
-  if (a.ready.length > 3) {
-    rows.push(`<div class="row"><span class="tag t-green">${esc(s.kFilled)}</span><div>${esc(s.filledRow(a.ready.length))}`
-      + `<div class="small">${esc(coList(a.ready.map(r => r.company)))}</div></div><button class="btn" data-goto="apps">${esc(s.view)}</button></div>`);
-  } else {
-    for (const r of a.ready) rows.push(`<div class="row"><span class="tag t-green">${esc(s.kFilled)}</span><div><span class="co">${esc(r.company)}</span> ${esc(r.title)}`
-      + `<div class="small">${esc(s.filledOne)} · ${esc(s.lookN(r.look))}</div></div><button class="btn" data-auto-job="${esc(r.job_id)}">${esc(s.view)}</button></div>`);
-  }
+  if (a.ready.length) rows.push(`<div class="row"><span class="tag t-green">${esc(s.kApprove)}</span><div>${esc(s.approveRow(a.ready.length))}`
+    + `<div class="small">${esc(coList(a.ready.map(r => r.company)))}</div></div><button class="btn primary" data-goto="approve">${esc(s.goApprove)}</button></div>`);
   return rows;
 }
 function todoRows() {
@@ -711,19 +768,47 @@ $('dApplied').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- 自动申请 view (phase 4 step ⑥)
 let autoData = null, autoTimer = null;
-function qControl(q) {
+function qPick(q, noOwn) {          // D65: a few recommended answers, best first, plus "write my own"
+  const s = S(), sg = q.suggestion, name = `pick${q.id}`;
+  const items = sg.candidates.map((c, i) => {
+    const on = sg.best === i;
+    return `<label${on ? ' class="on"' : ''}><input type="radio" name="${name}" data-v="${esc(c.answer)}"${on ? ' checked' : ''}>`
+      + `<span><span class="a">${esc(c.answer)}</span>${on ? `<span class="tag t-green sm best">${esc(s.sgBest)}</span>` : ''}`
+      + (c.meaning_zh ? `<span class="mean">${esc(s.sgMeaning)}${esc(c.meaning_zh)}</span>` : '')
+      + (c.basis_zh ? `<span class="by">${esc(s.sgBasis)}${esc(c.basis_zh)}</span>` : '')
+      + (c.warn_zh ? `<span class="warn">${esc(c.warn_zh)}</span>` : '') + '</span></label>';
+  }).join('');
+  if (noOwn) return `<div class="pick" data-ctl="pick">${items}</div>`;
+  return `<div class="pick" data-ctl="pick">${items}<label class="own"><input type="radio" name="${name}" data-own>`
+    + `<span><span class="a">${esc(s.sgOwn)}</span><span class="ownctl">${qControl(q, true)}</span></span></label></div>`;
+}
+function hasPick(q) { return !!(q.suggestion && (q.suggestion.candidates || []).length); }
+function qControl(q, plain) {
+  if (!plain && hasPick(q)) return qPick(q);
   const s = S(), o = q.options || [];
+  // a short list of the form's own options with nothing recommended: the same cards, nothing picked yet
+  if (!plain && o.length && o.length <= 12 && q.field_type !== 'multi_choice')
+    return qPick({...q, suggestion: {best: null, candidates: o.map(x => ({answer: x}))}}, true);
   if (o.length && q.field_type === 'multi_choice')
     return `<div class="chips" data-ctl="multi">${o.map(x => `<button type="button" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
   if (o.length && o.length <= 4)
     return `<div class="ynbtns" data-ctl="one">${o.map(x => `<button type="button" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
   if (o.length)
     return `<select class="opts" data-ctl="select"><option value="">${esc(s.chooseOpt)}</option>${o.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select>`;
+  if (canPolish(q.field_type, o, q.sensitive)) return `<div class="own-text"><textarea class="opts" data-ctl="text" rows="${q.field_type === 'long_text' ? 5 : 2}" placeholder="${esc(s.kbYourAnswer)}"></textarea>`
+    + `<div class="pl-slot"></div><div class="pl-btn"><button type="button" class="btn ai" data-q-polish>${esc(s.plAsk)}</button></div></div>`;
   return `<input type="text" class="opts" data-ctl="text" placeholder="${esc(s.kbYourAnswer)}">`;
 }
 function qValue(box) {
-  const c = box.querySelector('[data-ctl]');
+  let c = box.querySelector('[data-ctl]');
   if (!c) return '';
+  if (c.dataset.ctl === 'pick') {
+    const r = c.querySelector('input[type=radio]:checked');
+    if (!r) return '';
+    if (!r.hasAttribute('data-own')) return r.dataset.v;
+    c = r.closest('label').querySelector('.ownctl [data-ctl]');
+    if (!c) return '';
+  }
   if (c.dataset.ctl === 'multi') return [...c.querySelectorAll('button.on')].map(b => b.dataset.v).join('; ');
   if (c.dataset.ctl === 'one') { const b = c.querySelector('button.on'); return b ? b.dataset.v : ''; }
   return c.value.trim();
@@ -744,10 +829,16 @@ function qBox(q, company) {          // company: the job panel's company; none o
   const btn = inPanel ? '' : `<button class="btn primary" data-q-save>${esc(s.kbSaveContinue)}</button>`;
   const tag = q.sensitive ? `<span class="tag t-red sm">${esc(s.kbSensitive)}</span>` : '';
   const sec = q.section ? `<span class="sec">${esc(s.kbSection)}<b>${esc(q.section)}</b></span>` : '';
-  return `<div class="ask" data-q="${q.id}">${sec}<p class="q">${tag}${esc(q.question)}</p>`
+  const sg = q.suggestion, pick = hasPick(q);
+  const zh = sg && sg.explain_zh ? `<p class="zh"><span class="lbl">${esc(s.sgWhat)}</span>${esc(sg.explain_zh)}</p>` : '';
+  const hint = sg && sg.personal ? `<p class="hint small">${esc(s.sgPersonal)}</p>`
+    : sg && !pick ? `<p class="hint small">${esc(s.sgUnknown)}</p>` : '';
+  const a0 = (q.apps || [])[0] || {};
+  return `<div class="ask" data-q="${q.id}" data-q-text="${esc(q.question)}" data-q-co="${esc(co || a0.company || '')}" data-q-title="${esc((q.apps || []).length === 1 ? a0.title || '' : '')}">${sec}<p class="q">${tag}${esc(q.question)}</p>`
     + (notes.length ? `<p class="from small">${esc(notes.join(' · '))}</p>` : '')
-    + qDesc(q.description)
-    + `<div class="ctl">${qControl(q)}${scope}${btn}</div>`
+    + qDesc(q.description) + zh + hint
+    + (pick || ((q.options || []).length && (q.options || []).length <= 12 && q.field_type !== 'multi_choice')
+      ? `${qControl(q)}<div class="ctl foot">${scope}${btn}</div>` : `<div class="ctl">${qControl(q)}${scope}${btn}</div>`)
     + (co && q.company_default ? `<p class="hint small">${esc(s.companyDefault)}</p>` : '') + '</div>';
 }
 function qDesc(d) {                 // the form's own explanation of the question; a long one cut to 3 lines
@@ -764,7 +855,34 @@ document.addEventListener('click', e => {
   const box = a.closest('.desc'), open = box.classList.toggle('clamp');
   a.textContent = open ? S().kbShowAll : S().kbShowLess;
 });
-function qBusy(root) { return [...root.querySelectorAll('[data-q]')].some(b => qValue(b)); }
+function qBusy(root) {               // the user is answering: do not redraw under them
+  return [...root.querySelectorAll('[data-q]')].some(b => b.dataset.touched || (!b.querySelector('[data-ctl=pick]') && qValue(b)));
+}
+document.addEventListener('change', e => {
+  const g = e.target.closest('.pick');
+  if (!g) return;
+  g.querySelectorAll(':scope > label').forEach(l => l.classList.toggle('on', l.querySelector(':scope > input').checked));
+  const box = g.closest('[data-q]');
+  if (box) box.dataset.touched = '1';
+});
+document.addEventListener('input', e => { const box = e.target.closest('[data-q]'); if (box) box.dataset.touched = '1'; });
+document.addEventListener('click', async e => {     // D74: "polish with AI" under the user's own text, wherever the question shows
+  const own = e.target.closest('.own-text'), b = e.target.closest('[data-q-polish],[data-pl-again],[data-pl-use],[data-pl-keep]');
+  if (!own || !b) return;
+  e.preventDefault(); e.stopPropagation();
+  const s = S(), card = own.closest('[data-q]'), ta = own.querySelector('textarea'), slot = own.querySelector('.pl-slot');
+  const lab = own.closest('label'), radio = lab && lab.querySelector('input[type=radio]');
+  if (radio) radio.checked = true;
+  if (card) card.dataset.touched = '1';
+  if (b.matches('[data-pl-use]')) { ta.value = own._polish.text; slot.innerHTML = ''; own._polish = null; ta.focus(); return; }
+  if (b.matches('[data-pl-keep]')) { slot.innerHTML = ''; own._polish = null; return; }
+  if (!ta.value.trim()) { flash(s.plEmpty); ta.focus(); return; }
+  slot.innerHTML = polishBox({busy: true});
+  try {
+    own._polish = await askPolish(card ? card.dataset.qText : '', ta.value, card && card.dataset.qCo, card && card.dataset.qTitle);
+    slot.innerHTML = polishBox(own._polish);
+  } catch (err) { slot.innerHTML = ''; flash(s.failed(err.message)); }
+}, true);
 document.addEventListener('click', e => {
   const b = e.target.closest('.ynbtns button, .chips button');
   if (!b) return;
@@ -852,7 +970,7 @@ function renderAuto() {
     preparing: `<button class="btn primary grow" disabled>${esc(s.filling)}</button>`,
     needs_answer: `<button class="btn primary grow" data-auto-act="answers">${esc(s.saveAll)}</button>${manual}`,
     needs_takeover: `<button class="btn primary grow" data-auto-act="manual">${esc(s.manualApply)}</button><button class="btn grow" data-auto-act="start">${esc(s.retry)}</button>`,
-    ready: `<button class="btn primary grow" disabled>${esc(s.submitP5)}</button><button class="btn grow" data-auto-act="start">${esc(s.refill)}</button>`
+    ready: `<button class="btn primary grow" data-auto-act="approve">${esc(s.toApprove)}</button><button class="btn grow" data-auto-act="start">${esc(s.refill)}</button>`
       + `<button class="link" data-auto-act="manual">${esc(s.manualApply)}</button>`,
   }[st] || '';
 }
@@ -877,6 +995,7 @@ $('dFootAuto').addEventListener('click', async e => {
   if (!b || !openJobData) return;
   const s = S(), id = openJobData.id, act = b.dataset.autoAct;
   if (act === 'manual') { $('dManual').click(); return; }
+  if (act === 'approve') { closeAll(); go('approve'); return; }
   try {
     if (act === 'start') {
       const r = document.querySelector('input[name=autoVis]:checked');
@@ -1101,11 +1220,19 @@ function renderKb() {
   $('kbSub').textContent = s.kbSub(es.length);
   const apps = kbData.from_applications, early = kbData.early;
   $('kbAskCount').textContent = apps.length || '';
-  // grouped: the same question from several applications once, with the form's own options
-  const first = apps.slice(0, 8).map(q => qBox(q)).join(''), more = apps.slice(8);
-  $('kbFromApps').innerHTML = apps.length ? first + (more.length ? `<details class="closed"><summary>${esc(s.kbMore(more.length))}</summary>`
-    + `<div style="padding:8px">${more.map(q => qBox(q)).join('')}</div></details>` : '')
-    : `<div class="empty-row list">${esc(s.kbNoAsk)}</div>`;
+  // grouped: the same question from several applications once, with the form's own options;
+  // questions with recommended answers first (D65), then the ones only the user can answer
+  const qList = qs => qs.slice(0, 8).map(q => qBox(q)).join('') + (qs.length > 8 ? `<details class="closed"><summary>${esc(s.kbMore(qs.length - 8))}</summary>`
+    + `<div style="padding:8px">${qs.slice(8).map(q => qBox(q)).join('')}</div></details>` : '');
+  const picks = apps.filter(hasPick), own = apps.filter(q => !hasPick(q));
+  const easy = picks.filter(q => !q.sensitive && q.suggestion.best !== null && q.suggestion.best !== undefined && !q.suggestion.personal);
+  const head = (t, h) => `<div class="grouphead"><h4>${esc(t)}</h4><p class="small">${esc(h)}</p></div>`;
+  $('kbFromApps').innerHTML = !apps.length ? `<div class="empty-row list">${esc(s.kbNoAsk)}</div>`
+    : (picks.length ? head(s.sgGroupPick, s.sgGroupPickHint)
+      + (easy.length > 1 ? `<div class="allok"><span class="small">${esc(s.sgAcceptAll(easy.length))}</span>`
+        + `<button class="btn" data-accept-best="${easy.map(q => q.id).join(',')}">${esc(s.sgAcceptBtn(easy.length))}</button></div>` : '')
+      + qList(picks) : '')
+    + (own.length ? (picks.length ? head(s.sgGroupOwn, s.sgGroupOwnHint) : '') + qList(own) : '');
   $('kbEarlyBox').hidden = !early.length;
   $('kbEarlySum').textContent = s.kbEarlySum(early.length);
   $('kbEarly').innerHTML = early.map(askHtml).join('');
@@ -1137,10 +1264,17 @@ document.getElementById('kb').addEventListener('click', async e => {
       await post(`/api/kb/${row.dataset.kb}/delete`);
       kbEditing = null; await reloadKb(); return;
     }
+    const ab = e.target.closest('[data-accept-best]');
+    if (ab) {
+      const ids = ab.dataset.acceptBest.split(',').map(Number);
+      if (!confirm(s.sgConfirmAll(ids.length))) return;
+      await post('/api/kb/pending/accept-best', {ids});
+      await reloadKb(); refresh(false); return;
+    }
     const qb = e.target.closest('[data-q]');
     if (qb && e.target.closest('[data-q-save]')) {
       const answer = qValue(qb);
-      if (!answer) { (qb.querySelector('input, select') || qb).focus(); return; }
+      if (!answer) { flash(s.sgPickFirst); (qb.querySelector('input:not([type=radio]), select') || qb).focus(); return; }
       const sc = qb.querySelector('[data-scope]');
       await post(`/api/kb/pending/${qb.dataset.q}/answer`, {answer, scope: sc ? sc.value : 'all'});
       await reloadKb(); refresh(false); return;
@@ -1257,6 +1391,7 @@ function renderAll(force) {
   if (wrap.classList.contains('open') && !(jobView === 'auto' && busy('dBody'))) renderDetail();
   if (awrap.classList.contains('open')) renderAppDetail();
   if ($('rvWrap').classList.contains('open') && (force || !busy('rvBody'))) renderReview();
+  if ($('approve').classList.contains('on')) renderApprove();
 }
 async function refresh(force) {
   try {
@@ -1271,6 +1406,261 @@ async function refresh(force) {
   }
   renderAll(force);
 }
+
+// ---------------------------------------------------------------- batch approve (D69)
+let apData = null, apTimer = null;
+const apOff = new Set(), apOpen = new Set(), apFull = new Set();
+let apEditing = null;          // {id, val, kb}: the one answer being changed on the approve page (D73)
+async function loadApprove() {
+  try { apData = await api('/api/approve'); } catch (err) { flash(S().failed(err.message)); return; }
+  if (apEditing && !apEditAnswer(apEditing.id)) apEditing = null;      // that application left the list
+  if (!apEditing || !$('apList').contains(document.activeElement)) renderApprove();   // don't redraw under your typing
+  clearTimeout(apTimer);
+  if ($('approve').classList.contains('on') && (apData.recent.some(r => r.state === 'queued' || r.state === 'submitting')
+      || (apData.by_hand || []).some(h => ['queued', 'filling', 'waiting'].includes(h.handoff))))
+    apTimer = setTimeout(loadApprove, 5000);
+}
+function apChips(it) {
+  const s = S(), c = [`<span class="tag sm">${esc(it.job_type === 'intern' ? s.apIntern : s.apGrad)}</span>`];
+  if (it.tailored.length) c.push(`<span class="tag t-purple sm">${esc(s.apTailor(it.tailored.length))}</span>`);
+  if (it.letter) c.push(`<span class="tag t-blue sm">${esc(s.apLetter)}</span>`);
+  if (it.written.length) c.push(`<span class="tag t-purple sm">${esc(s.apWritten(it.written.length))}</span>`);
+  if (it.sensitive.length) c.push(`<span class="tag sm">${esc(s.apSens(it.sensitive.length))}</span>`);
+  if (it.blank) c.push(`<span class="tag sm">${esc(s.apBlank(it.blank))}</span>`);
+  if (it.approval === 'void') c.push(`<span class="tag t-red sm">${esc(s.apVoid)}</span>`);
+  return c.join('');
+}
+function apBody(it) {
+  const s = S(), id = it.application_id, h = [];
+  const file = n => `/api/jobs/${encodeURIComponent(it.job_id)}/file/${n}`;
+  if (it.tailored.length) h.push(`<h4>${esc(s.apTailorT(it.tailored.length))} <span class="small">${esc(s.apTailorHint)}</span></h4><ul>`
+    + it.tailored.map(x => `<li>${esc(x)}</li>`).join('') + '</ul>');
+  if (it.written.length) h.push(`<h4>${esc(s.apWrittenT(it.written.length))}</h4>` + it.written.map((x, i) => {
+    const key = id + ':' + i, full = apFull.has(key);
+    return `<div class="qa2${full ? '' : ' clip'}"><div class="qq">${esc(x.question)}</div><div class="aa">${esc(x.answer)}</div>`
+      + (full ? '' : `<button class="link small" data-ap-full="${esc(key)}">${esc(s.apShowAll)}</button>`) + '</div>';
+  }).join(''));
+  if (it.sensitive.length) h.push(`<h4>${esc(s.apSensT(it.sensitive.length))}</h4><ul>` + it.sensitive.map(x =>
+    `<li>${esc(x.question)} → <b>${esc(x.answer)}</b>${x.kb_id ? ` <span class="small">${esc(s.apKb(x.kb_id))}</span>` : ''}</li>`).join('') + '</ul>');
+  if (it.answers && it.answers.length) h.push(`<h4>${esc(s.apAllT)} <span class="small">${esc(s.apAllHint(it.answers.length))}</span></h4>`
+    + `<div class="all-a">${it.answers.map(apAnswerRow).join('')}</div>`);
+  const links = [`<a href="${file('resume.pdf')}" target="_blank" rel="noopener">${esc(s.apResume)}</a>`];
+  if (it.letter) links.push(`<a href="${file('cover_letter.pdf')}" target="_blank" rel="noopener">${esc(s.apLetterPdf)}</a>`);
+  if (it.screenshots) links.push(`<a href="/api/applications/${encodeURIComponent(id)}/screenshots/${it.screenshots - 1}" target="_blank" rel="noopener">${esc(s.apShot)}</a>`);
+  links.push(`<button data-auto-job="${esc(it.job_id)}">${esc(s.apEdit)}</button>`);
+  h.push(`<div class="links">${links.join('')}</div>`);
+  return `<div class="ap-body">${h.join('')}</div>`;
+}
+function canPolish(kind, options, sensitive) { return !sensitive && !(options || []).length && (kind === 'text' || kind === 'long_text'); }
+function polishBox(p) {              // D74: the AI's rewrite next to the user's own text; nothing replaced until "use this"
+  const s = S();
+  if (p.busy) return `<div class="polish"><div class="h small">${esc(s.plBusy)}</div></div>`;
+  const t = (p.segments || [[p.text, false]]).map(([x, c]) => c ? `<ins>${esc(x)}</ins>` : esc(x)).join('');
+  return `<div class="polish"><div class="h"><span class="tag t-purple sm">${esc(s.plAfter)}</span><span class="small">${esc(s.plNote)}</span></div>`
+    + `<div class="t">${t}</div>` + (p.hint_zh ? `<div class="small pl-hint">${esc(s.plHint)}${esc(p.hint_zh)}</div>` : '')
+    + `<div class="row"><button type="button" class="btn primary" data-pl-use>${esc(s.plUse)}</button><button type="button" class="btn" data-pl-again>${esc(s.plAgain)}</button>`
+    + `<button type="button" class="btn" data-pl-keep>${esc(s.plKeep)}</button></div></div>`;
+}
+async function askPolish(question, text, company, title) {
+  return post('/api/polish', {question, text, company: company || null, title: title || null});
+}
+function apEditItem(id) {
+  for (const it of (apData ? apData.items : [])) if ((it.answers || []).some(a => a.id === id)) return it;
+  return null;
+}
+function apAnswerText(a) {
+  const s = S();
+  if (a.kind === 'file') return `<span class="small">${esc(a.answer || s.apFileA)}</span>`;
+  if (a.answer == null || a.answer === '' || (Array.isArray(a.answer) && !a.answer.length)) return `<span class="small">${esc(s.apBlankA)}</span>`;
+  return esc(Array.isArray(a.answer) ? a.answer.join(', ') : a.answer);
+}
+function apAnswerRow(a) {
+  const s = S(), tag = a.source === 'user' ? ` <span class="tag t-green sm">${esc(s.apMine)}</span>`
+    : a.source === 'generated' ? ` <span class="tag t-purple sm">${esc(s.apByAgent)}</span>` : '';
+  if (apEditing && apEditing.id === a.id) return `<div class="r edit"><span class="q">${esc(a.question)}</span><div>${apEditor(a)}</div></div>`;
+  const chg = a.editable ? ` <button class="chg" data-ae-open="${a.id}">${esc(s.apChg)}</button>` : '';
+  return `<div class="r${a.source === 'generated' ? ' agent' : ''}"><span class="q">${esc(a.question)}</span><span class="a">${apAnswerText(a)}${tag}${chg}</span></div>`;
+}
+function apEditor(a) {
+  const s = S(), v = apEditing.val, name = 'ae' + a.id;
+  let field;
+  if ((a.kind === 'choice' || a.kind === 'checkbox') && a.options.length) {
+    field = `<div class="pick">` + a.options.map(o => `<label class="${v === o ? 'on' : ''}"><input type="radio" name="${name}" data-ae-val value="${esc(o)}"${v === o ? ' checked' : ''}><span><span class="a">${esc(o)}</span></span></label>`).join('') + '</div>';
+  } else if (a.kind === 'multi_choice' && a.options.length) {
+    field = `<div class="pick">` + a.options.map(o => { const on = v.includes(o);
+      return `<label class="${on ? 'on' : ''}"><input type="checkbox" data-ae-multi value="${esc(o)}"${on ? ' checked' : ''}><span><span class="a">${esc(o)}</span></span></label>`; }).join('') + '</div>';
+  } else {
+    const long = a.kind === 'long_text' || String(v).length > 80;
+    field = long ? `<textarea class="ae-text" rows="6" data-ae-val>${esc(v)}</textarea>`
+      : `<input class="ae-text" type="text" data-ae-val value="${esc(v)}">`;
+  }
+  const ai = canPolish(a.kind, a.options, a.sensitive);
+  return field + (ai && apEditing.polish ? polishBox(apEditing.polish) : '')
+    + `<label class="small ae-kb"><input type="checkbox" data-ae-kb${apEditing.kb ? ' checked' : ''}> ${esc(s.apSaveKb)}</label>`
+    + `<div class="ae-btns"><button class="btn primary" data-ae-save>${esc(s.apSave)}</button><button class="btn" data-ae-cancel>${esc(s.apCancel)}</button>`
+    + (ai ? `<span class="grow"></span><button class="btn ai" data-ae-polish${apEditing.polish && apEditing.polish.busy ? ' disabled' : ''}>${esc(s.plAsk)}</button>` : '') + '</div>';
+}
+function apEditAnswer(id) {
+  for (const it of (apData ? apData.items : [])) for (const a of (it.answers || [])) if (a.id === id) return a;
+  return null;
+}
+function apRecentRow(r) {
+  const s = S();
+  const st = {queued: [esc(s.apQueued(r.position)), ''], by_hand: [esc(s.apByHand), ''], submitting: [esc(s.apSubmitting), ''],
+    submitted: [esc(s.apSubmitted(whenShort(r.submitted_at))), 'okc'], dry_run: [esc(s.apDryRun), ''],
+    stopped: [esc(s.apStopped), 'errc'], refused: [esc(s.apRefused), 'errc']}[r.state] || [esc(r.state), ''];
+  const mark = {submitted: '<span class="okc">✓</span>', submitting: '<span>●</span>', stopped: '<span class="errc">!</span>', refused: '<span class="errc">!</span>'}[r.state] || '<span></span>';
+  const why = r.state === 'stopped' && r.reason ? `<div class="small errc" style="margin-top:4px">${esc(r.reason)}</div>` : '';
+  const act = r.state === 'stopped' ? `<button class="more" data-auto-job="${esc(r.job_id)}">${esc(s.apSeeIt)}</button>` : `<span class="st ${st[1]}">${st[0]}</span>`;
+  return `<div class="ap"><div class="ap-row">${mark}<div><div class="name">${esc(r.company)} · <span class="title">${esc(r.title)}</span></div>`
+    + (r.state === 'stopped' ? `<div class="small errc" style="margin-top:4px">${st[0]}</div>` : '') + `${why}</div><div class="meta">${act}</div></div></div>`;
+}
+function apHandRow(h) {
+  const s = S(), id = esc(h.application_id), sub = [h.ats ? h.ats[0].toUpperCase() + h.ats.slice(1) : '', h.score ? s.apScore(Math.round(h.score)) : '']
+    .filter(Boolean).join(' · ');
+  let mark = '<span></span>', line = '', act = '';
+  if (h.handoff === 'submitted') {
+    mark = '<span class="okc">✓</span>'; act = `<span class="st okc">${esc(s.apHandDone(whenShort(h.submitted_at)))}</span>`;
+  } else if (h.handoff === 'waiting') {
+    mark = '<span>●</span>';
+    line = `<div class="small" style="margin-top:4px"><b>${esc(s.apHandWaiting)}</b> ${esc(s.apHandWaitingSub)}</div>`;
+    act = `<button class="more" data-hand-again="${id}">${esc(s.apHandAgain)}</button><button class="more" data-hand-cancel="${id}">${esc(s.apHandCancel)}</button>`;
+  } else if (h.handoff === 'filling') {
+    mark = '<span>●</span>'; act = `<span class="st">${esc(s.apHandFilling)}</span>`;
+  } else if (h.handoff === 'queued') {
+    mark = '<span>●</span>'; act = `<span class="st">${esc(s.apHandQueued(h.position || 1))}</span><button class="more" data-hand-cancel="${id}">${esc(s.apHandCancel)}</button>`;
+  } else {
+    const note = h.handoff === 'stopped' ? `<span class="errc">${esc(s.apHandStopped + (h.reason || ''))}</span>`
+      : h.handoff === 'refused' ? `<span class="errc">${esc(s.apHandRefused + (h.reason || ''))}</span>`
+      : h.handoff === 'closed' ? esc(s.apHandClosed) : h.blocked_before ? esc(s.apHandBlocked) : '';
+    line = note ? `<div class="small" style="margin-top:4px">${note}</div>` : '';
+    act = `<button class="btn primary" data-hand-open="${id}">${esc(s.apHandOpen)}</button>`;
+  }
+  return `<div class="ap"><div class="ap-row">${mark}<div><div class="name">${esc(h.company)} · <span class="title">${esc(h.title)}</span></div>`
+    + `<div class="small" style="margin-top:4px;color:var(--text-2)">${esc(sub)}</div>${line}</div><div class="meta">${act}</div></div></div>`;
+}
+function renderApprove() {
+  if (!apData) return;
+  const hands = apData.by_hand || [];
+  $('apHandBlock').hidden = !hands.length;
+  $('apHandCount').textContent = hands.filter(h => h.handoff !== 'submitted').length ? S().apHandN(hands.filter(h => h.handoff !== 'submitted').length) : '';
+  $('apHand').innerHTML = hands.map(apHandRow).join('');
+  const s = S(), items = apData.items.filter(it => it.approval !== 'approved');
+  $('apDry').hidden = !apData.dry_run;
+  $('apCount').textContent = items.length ? String(items.length) : '';
+  $('apRecentBlock').hidden = !apData.recent.length;
+  $('apRecent').innerHTML = apData.recent.map(apRecentRow).join('');
+  $('apBar').hidden = $('apFoot').hidden = !items.length;
+  if (!items.length) { $('apList').innerHTML = `<div class="ap-empty">${esc(s.apNone)}</div>`; return; }
+  $('apMix').textContent = s.apMix(items.length, items.filter(x => x.job_type === 'intern').length, items.filter(x => x.job_type !== 'intern').length);
+  $('apList').innerHTML = items.map(it => {
+    const id = it.application_id, on = !apOff.has(id), open = apOpen.has(id);
+    return `<div class="ap${on ? '' : ' off'}" data-ap="${esc(id)}"><div class="ap-row"><input type="checkbox" data-ap-pick${on ? ' checked' : ''}>`
+      + `<div><div class="name">${esc(it.company)} · <span class="title">${esc(it.title)}</span></div><div class="chips">${apChips(it)}</div></div>`
+      + `<div class="meta"><span class="score">${esc(s.apScore(it.score || 0))}</span><button class="more" data-ap-open>${esc(open ? s.apLess : s.apMore)}</button></div></div>`
+      + (open ? apBody(it) : '') + '</div>';
+  }).join('');
+  apCounts();
+}
+function apSelected() { return apData ? apData.items.filter(it => it.approval !== 'approved' && !apOff.has(it.application_id)).map(it => it.application_id) : []; }
+function apCounts() {
+  const s = S(), n = apSelected().length, total = apData.items.filter(it => it.approval !== 'approved').length;
+  $('apSel').textContent = s.apSel(n);
+  $('apGo').textContent = s.apGo(n);
+  $('apGo').disabled = !n;
+  $('apAll').checked = n === total;
+  $('apAll').indeterminate = n > 0 && n < total;
+}
+$('apHand').addEventListener('click', async e => {
+  const o = e.target.closest('[data-hand-open],[data-hand-again],[data-hand-cancel]');
+  if (!o) return;
+  try {
+    if (o.dataset.handCancel) await post('/api/handoff/cancel', {id: o.dataset.handCancel});
+    else await post('/api/handoff', {id: o.dataset.handOpen || o.dataset.handAgain, again: !!o.dataset.handAgain});
+  } catch (err) { flash(S().failed(err.message)); }
+  loadApprove();
+});
+$('apList').addEventListener('input', e => {
+  if (apEditing && e.target.matches('textarea[data-ae-val],input[type=text][data-ae-val]')) apEditing.val = e.target.value;
+});
+$('apList').addEventListener('change', e => {
+  if (!apEditing) return;
+  const t = e.target;
+  if (t.matches('input[type=radio][data-ae-val]')) {
+    apEditing.val = t.value;
+    t.closest('.pick').querySelectorAll('label').forEach(l => l.classList.toggle('on', l.contains(t)));
+  } else if (t.matches('[data-ae-multi]')) {
+    apEditing.val = t.checked ? [...new Set([...apEditing.val, t.value])] : apEditing.val.filter(x => x !== t.value);
+    t.closest('label').classList.toggle('on', t.checked);
+  } else if (t.matches('[data-ae-kb]')) apEditing.kb = t.checked;
+});
+$('apList').addEventListener('change', e => {
+  const box = e.target.closest('[data-ap-pick]');
+  if (!box) return;
+  const row = box.closest('[data-ap]'), id = row.dataset.ap;
+  box.checked ? apOff.delete(id) : apOff.add(id);
+  row.classList.toggle('off', !box.checked);
+  apCounts();
+});
+$('apList').addEventListener('click', async e => {
+  const job = e.target.closest('[data-auto-job]');
+  if (job) {                                   // open this application here; say so if it fails instead of doing nothing
+    e.preventDefault(); e.stopPropagation();
+    try { await openJob(job.dataset.autoJob, 'auto'); } catch (err) { flash(S().failed(err.message)); }
+    return;
+  }
+  const ao = e.target.closest('[data-ae-open]');
+  if (ao) {
+    const a = apEditAnswer(Number(ao.dataset.aeOpen));
+    if (a) apEditing = {id: a.id, kb: false, val: Array.isArray(a.answer) ? [...a.answer] : a.kind === 'multi_choice' ? [] : (a.answer ?? '')};
+    renderApprove();
+    return;
+  }
+  if (apEditing && e.target.closest('[data-ae-polish],[data-pl-again]')) {
+    const s = S(), a = apEditAnswer(apEditing.id), it = apEditItem(apEditing.id), ed = apEditing;
+    if (!String(ed.val).trim()) { flash(s.plEmpty); return; }
+    ed.polish = {busy: true}; renderApprove();
+    try { ed.polish = await askPolish(a.question, ed.val, it && it.company, it && it.title); }
+    catch (err) { ed.polish = null; flash(s.failed(err.message)); }
+    if (apEditing === ed) renderApprove();
+    return;
+  }
+  if (apEditing && e.target.closest('[data-pl-use]')) { apEditing.val = apEditing.polish.text; apEditing.polish = null; renderApprove(); return; }
+  if (apEditing && e.target.closest('[data-pl-keep]')) { apEditing.polish = null; renderApprove(); return; }
+  if (e.target.closest('[data-ae-cancel]')) { apEditing = null; renderApprove(); return; }
+  if (e.target.closest('[data-ae-save]')) {
+    const s = S(), v = apEditing.val;
+    if (Array.isArray(v) ? !v.length : !String(v).trim()) { flash(s.apPickOne); return; }
+    try {
+      const r = await post('/api/answer', {id: apEditing.id, answer: v, save_kb: apEditing.kb});
+      apEditing = null;
+      flash(r.voided ? s.apSavedVoid : s.apSaved);
+      await loadApprove();
+    } catch (err) { flash(s.failed(err.message)); }
+    return;
+  }
+  const full = e.target.closest('[data-ap-full]');
+  if (full) { apFull.add(full.dataset.apFull); renderApprove(); return; }
+  const b = e.target.closest('[data-ap-open]');
+  if (!b) return;
+  const id = b.closest('[data-ap]').dataset.ap;
+  apOpen.has(id) ? apOpen.delete(id) : apOpen.add(id);
+  renderApprove();
+});
+$('apAll').addEventListener('change', e => {
+  apData.items.forEach(it => e.target.checked ? apOff.delete(it.application_id) : apOff.add(it.application_id));
+  renderApprove();
+});
+$('apGo').addEventListener('click', async () => {
+  const ids = apSelected(), s = S();
+  if (!ids.length || !confirm(s.apConfirm(ids.length))) return;
+  try {
+    const r = await post('/api/approve', {ids});
+    flash(s.apDone(r.approved.length, r.skipped.length));
+    await loadApprove();
+    refresh(false);
+  } catch (err) { flash(s.failed(err.message)); }
+});
 applyStatic();
 renderStatus();
 refresh(true);

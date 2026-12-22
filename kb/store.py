@@ -14,6 +14,7 @@ model (`form_match`) comes with the form filler in phase 4.
 """
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -148,3 +149,64 @@ def all_entries(conn: sqlite3.Connection) -> list[Entry]:
 
 def mark_used(conn: sqlite3.Connection, entry_id: int) -> None:
     conn.execute("UPDATE kb_entries SET use_count = use_count + 1 WHERE id = ?", (entry_id,))
+
+
+# ---------------------------------------------------------------- other wordings (D65)
+
+@dataclass
+class Alias:
+    id: int
+    kb_id: int
+    company: str | None
+    question: str
+    answer: str
+
+
+def add_alias(conn: sqlite3.Connection, basis: list[int], question: str, answer: str, now: datetime,
+              company: str | None = None, description: str | None = None, section: str | None = None) -> int:
+    """Remember the user's confirmed answer to another wording of a question the `basis` entries answer
+    (the first one is the main entry). The same wording (and company) is replaced, not added twice."""
+    if not basis:
+        raise ValueError("an alias needs the entries it came from")
+    rows = {r["id"]: r["answer"] for r in conn.execute(
+        f"SELECT id, answer FROM kb_entries WHERE id IN ({','.join('?' * len(basis))})", basis)}
+    missing = [i for i in basis if i not in rows]
+    if missing:
+        raise ValueError(f"no such knowledge-base entries: {missing}")
+    if not answer.strip():
+        raise ValueError(f"empty answer for {question!r}")
+    description = (description or "").strip() or None
+    section = (section or "").strip() or None
+    snap = json.dumps({str(i): rows[i] for i in basis}, ensure_ascii=False)
+    for r in conn.execute("SELECT id, question, description, section FROM kb_aliases WHERE COALESCE(company, '') = ?",
+                          (company or "",)):
+        if same_question(r["question"], r["description"], question, description, r["section"], section):
+            conn.execute("UPDATE kb_aliases SET kb_id = ?, answer = ?, basis = ?, created_at = ? WHERE id = ?",
+                         (basis[0], answer.strip(), snap, now.isoformat(timespec="seconds"), r["id"]))
+            return r["id"]
+    cur = conn.execute("INSERT INTO kb_aliases (kb_id, company, question, description, section, answer, basis, created_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (basis[0], company, question, description, section, answer.strip(),
+                                                          snap, now.isoformat(timespec="seconds")))
+    return cur.lastrowid
+
+
+def find_alias(conn: sqlite3.Connection, question: str, company: str | None = None, description: str | None = None,
+               section: str | None = None) -> Alias | None:
+    """The user's confirmed answer to this wording, while every entry it came from still says the same;
+    this company's own first. An alias whose entries were edited or deleted is not used."""
+    from mail.match import same_company
+    current = {str(r["id"]): r["answer"] for r in conn.execute("SELECT id, answer FROM kb_entries")}
+    hits = []
+    for r in conn.execute("SELECT * FROM kb_aliases"):
+        if not same_question(r["question"], r["description"], question, description, r["section"], section):
+            continue
+        if r["company"] and not (company and same_company(company, r["company"])):
+            continue
+        basis = json.loads(r["basis"] or "{}")
+        if not basis or any(current.get(k) != v for k, v in basis.items()):
+            continue
+        hits.append(r)
+    if not hits:
+        return None
+    r = sorted(hits, key=lambda r: (r["company"] is None, -r["id"]))[0]
+    return Alias(r["id"], r["kb_id"], r["company"], r["question"], r["answer"])

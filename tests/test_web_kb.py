@@ -84,3 +84,57 @@ def test_answer_early_and_later(env):
     assert client.get("/api/kb").json()["early"] == []
     app_q = client.get("/api/kb").json()["from_applications"][0]["id"]
     assert client.post(f"/api/kb/pending/{app_q}/later").status_code == 409      # an application waits on it
+
+
+def _suggest(db, question, sug):
+    with closing(connect(db)) as c:
+        c.execute("UPDATE kb_pending SET suggestion = ? WHERE question_text = ?", (json.dumps(sug), question))
+        c.commit()
+
+
+def test_picking_a_recommended_answer_remembers_the_wording(env):
+    client, db = env
+    first = next(e["id"] for e in client.get("/api/kb").json()["entries"] if e["question"] == "First name")
+    q = "Are you willing to relocate to New York?"
+    _suggest(db, q, {"v": 1, "explain_zh": "问你愿不愿意搬到纽约", "personal": False, "unknowable": False, "best": 0,
+                     "candidates": [{"answer": "Yes", "meaning_zh": "愿意", "basis_kb": [first], "basis_resume": [],
+                                     "basis_zh": "b", "warn_zh": ""}]})
+    g = client.get("/api/kb").json()["from_applications"][0]
+    assert g["suggestion"]["candidates"][0]["answer"] == "Yes"
+    r = client.post(f"/api/kb/pending/{g['id']}/answer", json={"answer": "Yes"}).json()
+    assert r["kb_id"] == first
+    entries = client.get("/api/kb").json()["entries"]
+    assert all(e["question"] != q for e in entries)                              # no new entry: a wording under entry `first`
+    with closing(connect(db)) as c:
+        al = c.execute("SELECT kb_id, question, answer FROM kb_aliases").fetchall()
+    assert [tuple(a) for a in al] == [(first, q, "Yes")]
+
+
+def test_writing_your_own_answer_saves_an_entry(env):
+    client, db = env
+    first = next(e["id"] for e in client.get("/api/kb").json()["entries"] if e["question"] == "First name")
+    q = "Are you willing to relocate to New York?"
+    _suggest(db, q, {"v": 1, "best": 0, "candidates": [{"answer": "Yes", "basis_kb": [first], "basis_resume": []}]})
+    pid = client.get("/api/kb").json()["from_applications"][0]["id"]
+    r = client.post(f"/api/kb/pending/{pid}/answer", json={"answer": "Only for a full-time role"}).json()
+    assert any(e["id"] == r["kb_id"] and e["question"] == q for e in client.get("/api/kb").json()["entries"])
+    with closing(connect(db)) as c:
+        assert c.execute("SELECT count(*) FROM kb_aliases").fetchone()[0] == 0
+
+
+def test_accept_best_skips_sensitive_and_unsure(env):
+    client, db = env
+    with closing(connect(db)) as c:
+        app = c.execute("SELECT id FROM applications").fetchone()[0]
+        add_pending(c, "Do you require visa sponsorship?", NOW, application_id=app)
+        add_pending(c, "Do you consent to AI notetakers?", NOW, application_id=app)
+        c.commit()
+    cand = [{"answer": "Yes", "basis_kb": [], "basis_resume": []}]
+    _suggest(db, "Are you willing to relocate to New York?", {"best": 0, "candidates": cand})
+    _suggest(db, "Do you require visa sponsorship?", {"best": 0, "candidates": cand})
+    _suggest(db, "Do you consent to AI notetakers?", {"best": None, "personal": True, "candidates": cand})
+    ids = [g["id"] for g in client.get("/api/kb").json()["from_applications"]]
+    r = client.post("/api/kb/pending/accept-best", json={"ids": ids}).json()
+    left = [g["question"] for g in client.get("/api/kb").json()["from_applications"]]
+    assert len(r["answered"]) == 1
+    assert left == ["Do you require visa sponsorship?", "Do you consent to AI notetakers?"]

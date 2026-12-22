@@ -27,6 +27,8 @@ from collect.score import location_tier
 from collect.store import get_baseline
 from apply.status import APPLIED_STATES, ATS_NAME, auto_summary, auto_tags, supported
 from web.applications import make_router
+from web.approve_api import make_router as make_approve_router
+from web.polish_api import make_router as make_polish_router
 from web.auto_api import agent_info, make_router as make_auto_router
 from web.kb_api import make_router as make_kb_router
 from web.manual_api import make_router as make_manual_router
@@ -82,6 +84,9 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
                                         **({"apps_root": manual_options["apps_root"]} if manual_options and "apps_root" in manual_options else {})))
     app.include_router(make_manual_router(cfg, db_path, now, **(manual_options or {})))
     app.include_router(make_resume_router(cfg, db_path, now, **(resume_options or {})))
+    app.include_router(make_polish_router(cfg, llm_factory=(manual_options or {}).get("llm_factory")))
+    app.include_router(make_approve_router(db_path, now, agent=agent,
+                                           **({"apps_root": manual_options["apps_root"]} if manual_options and "apps_root" in manual_options else {})))
 
     @app.middleware("http")
     async def revalidate(request, call_next):

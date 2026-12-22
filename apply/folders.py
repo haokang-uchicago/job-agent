@@ -17,6 +17,7 @@ from pathlib import Path
 from agent.paths import ROOT
 
 APPS_DIR = ROOT / "applications"
+TRANSCRIPT = ROOT / "profile" / "documents" / "transcript.pdf"   # the user's unofficial transcript, sent when a form asks for one
 TESTS_DIR = APPS_DIR / "_tests"
 MARKER = ".job_id"
 
@@ -91,7 +92,7 @@ def upload_copies(folder: Path, full_name: str | None, files: dict[str, Path], c
     Missing files are left out."""
     who = re.sub(r"[^A-Za-z0-9]+", "_", full_name or "").strip("_")
     co = "".join(w[:1].upper() + w[1:] for w in re.findall(r"[A-Za-z0-9]+", re.sub(r"['’]", "", company or "")))
-    names = {"resume": "Resume", "cover_letter": "Cover_Letter"}
+    names = {"resume": "Resume", "cover_letter": "Cover_Letter", "transcript": "Unofficial_Transcript"}
     out = {}
     for kind, src in files.items():
         if src is None or not Path(src).exists():

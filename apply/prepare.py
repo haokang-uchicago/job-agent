@@ -30,7 +30,7 @@ from pathlib import Path
 from agent.config import AppConfig
 from agent.paths import ROOT
 from apply.folders import APPS_DIR, copy_resume, folder_for_job, upload_copies
-from collect.store import get_baseline
+from collect.store import get_baseline, latest_full_run, missed_latest_full_run
 from docs_gen.resume_source import read_resume
 from kb.store import find_exact, same_question
 
@@ -94,6 +94,7 @@ def _log(conn, now: datetime, action: str, app_id: str | None, detail: dict) -> 
 def eligible_jobs(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> list[sqlite3.Row]:
     from apply.adapters import adapter_for
     base = get_baseline(conn)
+    latest = latest_full_run(conn)
     if base is None:                                  # no baseline yet: nothing counts as new
         return []
     prefs = cfg.preferences.application
@@ -114,6 +115,8 @@ def eligible_jobs(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> li
         if prefs.auto_prepare_min_score is not None and r["score"] < prefs.auto_prepare_min_score:
             continue
         if adapter_for(r["url"]) is None:
+            continue
+        if missed_latest_full_run(r, latest):     # most likely closed: don't spend a fill on it
             continue
         out.append(r)
     if prefs.daily_prepare_limit is not None:
@@ -159,7 +162,7 @@ def _set_status(conn, app_id: str, now: datetime, status: str, **cols) -> None:
 
 
 def _documents(conn, app_id: str, now: datetime, items: list[tuple[str, Path]]) -> None:
-    conn.execute("DELETE FROM documents WHERE application_id = ? AND kind IN ('cover_letter', 'resume', 'screenshot')", (app_id,))
+    conn.execute("DELETE FROM documents WHERE application_id = ? AND kind IN ('cover_letter', 'resume', 'transcript', 'screenshot')", (app_id,))
     for kind, path in items:
         p = Path(path)
         rel = str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p)
@@ -177,9 +180,31 @@ def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, cfg: AppConfig, now
     conn.commit()
     PROGRESS[app_id] = {"step": "start"}
     try:
-        return _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_letter, tailor)
+        for attempt in range(1, BROKE_TRIES + 1):    # a page that broke: try again, up to two more times (D70)
+            r = _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_letter, tailor)
+            if r["status"] != "needs_takeover" or not (r.get("reason") or "").startswith("filling stopped") \
+                    or attempt == BROKE_TRIES:
+                break
+            log.info("prepare %s: page broke (try %d of %d), trying again", app_id[:8], attempt, BROKE_TRIES)
+        if r["status"] == "needs_takeover" and (r.get("reason") or "").startswith(SKIP_REASONS):
+            r = _skip(conn, app_id, now, r["reason"])
+        return r
     finally:
         PROGRESS.pop(app_id, None)
+
+
+# The form would not open, or the page kept breaking: nothing the user can do in the agent either, so the
+# application is set aside as "not applying" instead of waiting in Take over (D70).
+BROKE_TRIES = 3
+SKIP_REASONS = ("the form could not be opened", "filling stopped")
+
+
+def _skip(conn, app_id: str, now: datetime, reason: str) -> dict:
+    why = f"skipped by the agent: {reason}"
+    _set_status(conn, app_id, now, "dismissed", takeover_reason=why)
+    _log(conn, now, "prepare_skipped", app_id, {"reason": reason[:400]})
+    conn.commit()
+    return {"status": "skipped", "reason": why}
 
 
 def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_letter, tailor) -> dict:
@@ -196,7 +221,7 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
     def takeover(reason: str, extra: dict | None = None, shot: Path | None = None) -> dict:
         _set_status(conn, app_id, now, "needs_takeover", takeover_reason=reason, prepared_at=now.isoformat(timespec="seconds"))
         if shot:                                      # where it stopped, next to the files made so far
-            _documents(conn, app_id, now, [(k, v) for k, v in files.items() if k in ("resume", "cover_letter")]
+            _documents(conn, app_id, now, [(k, v) for k, v in files.items() if k in ("resume", "cover_letter", "transcript")]
                        + [("screenshot", shot)])
         _log(conn, now, "prepare_needs_takeover", app_id, {"reason": reason, **(extra or {})})
         conn.commit()
@@ -250,8 +275,9 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
             letter_note = f"cover letter not written: {type(e).__name__}: {e}"[:300]
     conn.commit()                                     # model calls log their usage on their own connection: never
                                                       # hold a write open while the model is asked
-    files = upload_copies(folder, full_name, {"resume": folder / "resume.pdf", "cover_letter": folder / "cover_letter.pdf"},
-                          company=job["company"])
+    from apply.answers import transcript_path
+    files = upload_copies(folder, full_name, {"resume": folder / "resume.pdf", "cover_letter": folder / "cover_letter.pdf",
+                                              "transcript": transcript_path()}, company=job["company"])
     upload_copies(folder, full_name, {"cover_letter": folder / "cover_letter.docx"}, company=job["company"])   # for the user
 
     adapter = adapter_for(job["url"])
@@ -278,7 +304,9 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
         page.close()
 
     pending = save_plan(conn, app_id, form, plan, now)
+    used = {a.value for a in plan.answers if a.source == "file" and a.status == "ok"}
     docs = [("resume", files["resume"])] + ([("cover_letter", files["cover_letter"])] if "cover_letter" in files else []) \
+        + ([("transcript", files["transcript"])] if "transcript" in files and "transcript" in used else []) \
         + [("screenshot", Path(s)) for s in rep.screenshots]
     _documents(conn, app_id, now, docs)
     asked = {a.label for a in plan.answers if a.status == "ask"}
@@ -350,9 +378,15 @@ def queue_order(conn: sqlite3.Connection, cfg: AppConfig, now: datetime, skip: s
     applications back in `preparing` (answered, retried, or interrupted), oldest first; ("job", id) for
     eligible new jobs, best score first."""
     reqs = requests(conn)
-    preparing = [r["id"] for r in conn.execute("SELECT id FROM applications WHERE status = 'preparing' ORDER BY last_event_at, id")]
+    latest = latest_full_run(conn)
+    rows = conn.execute("""SELECT a.id, j.source, j.last_seen, j.is_open FROM applications a JOIN jobs j ON j.id = a.job_id
+                           WHERE a.status = 'preparing' ORDER BY a.last_event_at, a.id""").fetchall()
+    preparing = [r["id"] for r in rows]
+    # not picked up by itself while its job looks gone (closed, or missed by the newest full collection);
+    # it continues if a later collection sees the job again, or when the user asks for it
+    gone = {r["id"] for r in rows if not r["is_open"] or missed_latest_full_run(r, latest)}
     asked = sorted((a for a in preparing if a in reqs), key=lambda a: reqs[a].get("at") or "")
-    out = [("app", a) for a in asked] + [("app", a) for a in preparing if a not in reqs]
+    out = [("app", a) for a in asked] + [("app", a) for a in preparing if a not in reqs and a not in gone]
     out += [("job", j["id"]) for j in eligible_jobs(conn, cfg, now)]
     return [x for x in out if x[1] not in skip]
 
@@ -410,7 +444,13 @@ def run_queue(conn: sqlite3.Connection, cfg: AppConfig, now, llm, visible: bool 
             r["application_id"] = app_id
             results.append(r)
             log.info("prepared %s: %s", app_id[:8], r["status"])
-            failures = failures + 1 if r["status"] == "needs_takeover" else 0
+            if r["status"] == "needs_answer" and llm is not None:      # recommended answers right away (D65)
+                try:
+                    from apply.suggest import run as suggest_run
+                    suggest_run(conn, llm, now(), limit=24)
+                except Exception:
+                    log.exception("suggesting answers failed")
+            failures = failures + 1 if r["status"] in ("needs_takeover", "skipped") else 0
             if failures >= max_failures and not stopped(conn):
                 reason = f"{failures} applications in a row could not be prepared"
                 _put_setting(conn, STOPPED_KEY, {"at": now().isoformat(timespec="seconds"), "reason": reason})

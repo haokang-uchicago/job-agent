@@ -121,7 +121,11 @@ def test_auto_state_through_every_state(conn, tmp_path, fakes):
     fakes["fail_open"] = True
     run(conn, tmp_path, fakes, app)
     s = ST.auto_state(conn, CFG, "a", NOW)
-    assert s["state"] == "needs_takeover" and s["takeover"] == {"code": "form", "detail": "the job is closed"}
+    assert s["state"] == "done"                                     # a form that won't open is set aside (D70)
+    fakes["fail_open"], fakes["stuck"] = False, ["Discipline"]
+    run(conn, tmp_path, fakes, app)
+    s = ST.auto_state(conn, CFG, "a", NOW)
+    assert s["state"] == "needs_takeover" and s["takeover"]["code"] == "stuck"
 
 
 def test_look_lists_written_matched_and_page_filled_answers_first(conn, tmp_path, fakes):

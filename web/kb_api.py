@@ -21,7 +21,7 @@ from fastapi import APIRouter, Body, HTTPException
 
 from db.database import connect
 from apply.status import open_questions
-from kb.store import all_entries, kb_wording, looks_sensitive, upsert
+from kb.store import add_alias, all_entries, kb_wording, looks_sensitive, normalize, upsert
 
 
 def _log(conn, now: datetime, action: str, detail: dict, app_id: str | None = None) -> None:
@@ -42,14 +42,37 @@ def answer_question(conn: sqlite3.Connection, pending_id: int, answer: str, scop
     if scope == "company" and not p["company"]:
         raise HTTPException(400, "this question is not from an application, so it cannot be company-only")
     category, company = ("company", p["company"]) if scope == "company" else ("standard", None)
-    kb_id = upsert(conn, category, kb_wording(p["question_text"], p["section"]), answer.strip(), n, company=company,
-                   description=p["description"])
+    basis, alias_id = _suggested_basis(p, answer), None
+    if basis:                                         # a recommended answer that follows from the user's entries (D65):
+        try:                                          # remember this wording under them, not as a new entry
+            alias_id = add_alias(conn, basis, p["question_text"], answer.strip(), n, company=company,
+                                 description=p["description"], section=p["section"])
+            kb_id = basis[0]
+        except ValueError:                            # an entry was deleted meanwhile
+            basis = None
+    if not basis:
+        kb_id = upsert(conn, category, kb_wording(p["question_text"], p["section"]), answer.strip(), n, company=company,
+                       description=p["description"])
     conn.execute("UPDATE kb_pending SET answered_at = ?, kb_id = ? WHERE id = ?", (n.isoformat(timespec="seconds"), kb_id, pending_id))
     _log(conn, n, "kb_answer", {"pending_id": pending_id, "kb_id": kb_id, "question": p["question_text"],
-                                "scope": scope, "company": company}, p["application_id"])
+                                "scope": scope, "company": company} | ({"alias_id": alias_id, "basis": basis} if alias_id else {}),
+         p["application_id"])
     from apply.prepare import answered
     resumed = answered(conn, pending_id, kb_id, n, scope)
     return {"kb_id": kb_id, "application_id": p["application_id"], "resumed": resumed}
+
+
+def _suggested_basis(p, answer: str) -> list[int] | None:
+    """The entries behind the recommended answer the user picked, when it follows from entries alone
+    (one that also leans on the resume is saved as an answer of its own: the resume is not tracked)."""
+    try:
+        sug = json.loads(p["suggestion"]) if p["suggestion"] else None
+    except ValueError:
+        return None
+    for c in (sug or {}).get("candidates", []):
+        if normalize(c.get("answer", "")) == normalize(answer) and c.get("basis_kb") and not c.get("basis_resume"):
+            return [int(i) for i in c["basis_kb"]]
+    return None
 
 
 def make_router(db_path: Path, now: Callable[[], datetime], after_answer: Callable[[], None] | None = None) -> APIRouter:
@@ -122,6 +145,30 @@ def make_router(db_path: Path, now: Callable[[], datetime], after_answer: Callab
         if out["resumed"] and after_answer:
             after_answer()
         return out
+
+    @r.post("/api/kb/pending/accept-best")
+    def accept_best(ids: list[int] = Body(..., embed=True)) -> dict:
+        """"Use the recommended answer" for several questions at once: only questions that are not sensitive
+        and have a best answer (D65; sensitive ones are confirmed one by one)."""
+        n = now()
+        conn = db()
+        done, resumed = [], []
+        try:
+            want = set(ids)
+            for g in open_questions(conn):
+                s = g.get("suggestion") or {}
+                if g["id"] not in want or g["sensitive"] or s.get("best") is None or s.get("personal"):
+                    continue
+                c = (s.get("candidates") or [])[s["best"]]
+                out = answer_question(conn, g["id"], c["answer"], "company" if g["company_default"] else "all", n)
+                done.append(g["id"])
+                resumed += out["resumed"]
+            conn.commit()
+        finally:
+            conn.close()
+        if resumed and after_answer:
+            after_answer()
+        return {"answered": done, "resumed": resumed}
 
     @r.post("/api/kb/pending/{pending_id}/later")
     def later(pending_id: int) -> dict:

@@ -138,6 +138,9 @@ def fakes(monkeypatch, tmp_path):
     monkeypatch.setattr(ANS, "plan_answers", plan)
 
     def fill(sp, form, plan, files, **kw):
+        if state.get("break", 0) > 0:               # the page breaks this many more times
+            state["break"] -= 1
+            raise RuntimeError("Target page, context or browser has been closed")
         shot = tmp_path / "apps" / "shots" / "01_filled.png"
         shot.parent.mkdir(parents=True, exist_ok=True)
         shot.write_bytes(b"png")
@@ -211,10 +214,23 @@ def test_takeover_when_the_form_cannot_be_opened_or_filled(conn, tmp_path, fakes
     fakes["fail_open"] = True
     r = run(conn, tmp_path, fakes, app)
     a = conn.execute("SELECT * FROM applications WHERE id = ?", (app,)).fetchone()
-    assert r["status"] == "needs_takeover" and "the job is closed" in a["takeover_reason"]
+    assert r["status"] == "skipped" and a["status"] == "dismissed" and "the job is closed" in a["takeover_reason"]   # D70
     fakes["fail_open"], fakes["heard"], fakes["stuck"] = False, "kb", ["Discipline"]
     r = run(conn, tmp_path, fakes, app)
     assert r["status"] == "needs_takeover" and "Discipline" in r["reason"]
+
+
+def test_a_broken_page_is_tried_three_times_then_skipped(conn, tmp_path, fakes):
+    job(conn, "a", 80)
+    app = P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = 'a'").fetchone(), NOW)
+    fakes["heard"], fakes["break"] = "kb", 2                     # breaks twice, the third try works
+    assert run(conn, tmp_path, fakes, app)["status"] == "ready"
+    job(conn, "b", 70)
+    app2 = P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = 'b'").fetchone(), NOW)
+    fakes["break"] = 3                                           # breaks every time: set aside
+    r = run(conn, tmp_path, fakes, app2)
+    a = conn.execute("SELECT status, takeover_reason FROM applications WHERE id = ?", (app2,)).fetchone()
+    assert r["status"] == "skipped" and a["status"] == "dismissed" and "filling stopped" in a["takeover_reason"]
 
 
 def test_content_hash_changes_with_any_answer_or_file(tmp_path):
@@ -287,3 +303,29 @@ def test_the_resume_is_tailored_once_and_its_changes_make_it_a_look(conn, tmp_pa
     P.prepare(conn, app, FakeCtx(), llm=None, cfg=CFG, now=NOW, apps_root=tmp_path / "apps",
               write_letter=fakes["letter"], tailor=fake_tailor)
     assert calls == ["Acme"]                                                                    # not decided again on a refill
+
+
+def _full_run(conn, at):
+    conn.execute("INSERT INTO runs (task, started_at, finished_at, ok, summary) VALUES ('collect', ?, ?, 1, ?)",
+                 (at.isoformat(timespec="seconds"), at.isoformat(timespec="seconds"), json.dumps({"full": True})))
+    conn.commit()
+
+
+def test_jobs_missed_by_the_newest_full_collection_are_skipped(conn):
+    """A job the newest full collection did not see has most likely closed (it only counts as closed
+    after three such runs): it is not started, and an application waiting in `preparing` waits."""
+    job(conn, "seen", 80)
+    job(conn, "gone", 90)
+    job(conn, "waiting", 70)
+    app = P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = 'waiting'").fetchone(), NOW)
+    conn.execute("UPDATE applications SET status = 'preparing' WHERE id = ?", (app,))
+    conn.commit()
+    assert [i for _, i in P.queue_order(conn, CFG, NOW)] == [app, "gone", "seen"]      # no full run yet: nothing skipped
+    later = NOW + timedelta(hours=2)
+    _full_run(conn, later)
+    conn.execute("UPDATE jobs SET last_seen = ? WHERE id = 'seen'", (later.isoformat(timespec="seconds"),))
+    conn.commit()
+    assert [r["id"] for r in P.eligible_jobs(conn, CFG, later)] == ["seen"]
+    assert [i for _, i in P.queue_order(conn, CFG, later)] == ["seen"]
+    P.request_now(conn, app, None, later)                                             # the user asks: it runs
+    assert [i for _, i in P.queue_order(conn, CFG, later)] == [app, "seen"]

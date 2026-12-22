@@ -173,9 +173,12 @@ RESUME_CHECK = timedelta(minutes=5)
 PREPARE_CHECK = timedelta(minutes=10)
 
 
+SUGGEST_PER_CHECK = 24
+
+
 def prepare_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
-    """D4 / D56: prepare every eligible new job (and every application whose questions were answered),
-    best score first. Runs every few minutes, so new jobs from a collection are picked up right after it."""
+    """D69 then D4 / D56: submit every approved application, then prepare every eligible new job (and
+    every application whose questions were answered), best score first. Runs every few minutes, so new jobs from a collection are picked up right after it."""
     from apply.prepare import run_queue
 
     tz = ZoneInfo(cfg.schedule.timezone)
@@ -190,9 +193,41 @@ def prepare_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
     try:
         if paused():
             return
-        done = run_queue(conn, cfg, lambda: datetime.now(tz), _LazyLLM(cfg, db_path), stop=paused)
-        if done:
-            log.info("prepare done: %s", ", ".join(f"{r['application_id'][:8]} {r['status']}" for r in done))
+        llm = _LazyLLM(cfg, db_path)
+        from apply.submit import auto_ats, queue as submit_queue, run as submit_run
+        only = auto_ats(cfg)                          # D71: only these systems by itself (captchas elsewhere)
+
+        def approved_waiting() -> bool:
+            c = connect(db_path)
+            try:
+                return bool(submit_queue(c, only))
+            finally:
+                c.close()
+        while True:
+            # approved applications first (D69): same thread, one browser at a time; preparing stops after the
+            # application it is on as soon as something is approved, so a click is acted on within minutes
+            try:
+                sent = submit_run(conn, cfg, lambda: datetime.now(tz), stop=paused, only_ats=only)
+                if sent:
+                    log.info("submit done: %s", ", ".join(f"{r['application_id'][:8]} {r['status']}" for r in sent))
+            except Exception:
+                log.exception("submitting failed")
+            if paused():
+                return
+            done = run_queue(conn, cfg, lambda: datetime.now(tz), llm, stop=lambda: paused() or approved_waiting())
+            if done:
+                log.info("prepare done: %s", ", ".join(f"{r['application_id'][:8]} {r['status']}" for r in done))
+            if paused() or not approved_waiting():
+                break
+        if True:                                     # recommended answers for waiting questions (D65), a few per check;
+                                                     # also while paused: it only asks the model, nothing outside changes
+            from apply.suggest import run as suggest_run
+            try:
+                s = suggest_run(conn, llm, datetime.now(tz), limit=SUGGEST_PER_CHECK)
+                if s["groups"]:
+                    log.info("suggested answers for %d of %d waiting question(s)", s["suggested"], s["groups"])
+            except Exception:
+                log.exception("suggesting answers failed")
     finally:
         conn.close()
 

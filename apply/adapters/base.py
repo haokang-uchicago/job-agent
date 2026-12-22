@@ -40,10 +40,37 @@ class Adapter:
         return None
 
     def wait(self, spage, timeout: int = 30000) -> None:
+        """Wait for the form. A form already on the page can still miss the "shown" check (seen on
+        Palantir's Lever pages: the stop screenshot shows the whole form), so: front the window, accept
+        a form that is on the page, and reload once before giving up. The reason is kept in the message."""
+        page = spage.page
         try:
-            spage.page.wait_for_selector(self.ready, timeout=timeout)
-        except Exception as e:                       # Playwright TimeoutError
-            raise FormNotFound(f"no application form on {spage.page.url}") from e
+            page.bring_to_front()                    # a window in the background may not render
+        except Exception:
+            pass
+        err = None
+        for attempt in range(2):
+            if attempt:
+                try:
+                    page.reload(wait_until="domcontentloaded", timeout=timeout)
+                except Exception as e:
+                    err = e
+                    break
+            try:
+                page.wait_for_selector(self.ready, timeout=timeout)
+                err = None
+                break
+            except Exception as e:                   # Playwright TimeoutError, or the page changed under us
+                err = e
+            try:
+                page.wait_for_selector(self.ready, state="attached", timeout=3000)
+                err = None
+                break
+            except Exception:
+                pass
+        if err is not None:
+            first = (str(err).strip().splitlines() or [""])[0][:160]
+            raise FormNotFound(f"no application form on {page.url} ({type(err).__name__}: {first})") from err
         try:                                         # the page's script takes over the form after it shows:
             spage.page.wait_for_load_state("networkidle", timeout=15000)   # typing before that is wiped out
         except Exception:

@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -96,6 +97,21 @@ def close_missing(conn: sqlite3.Connection, full_run_starts: list[datetime], mis
                      [(now.isoformat(timespec="seconds"), i) for i in stale])
     conn.commit()
     return len(stale)
+
+
+def latest_full_run(conn: sqlite3.Connection) -> datetime | None:
+    """Start of the newest successful full collection (every source ran), or None."""
+    for row in conn.execute("SELECT started_at, summary FROM runs WHERE task = 'collect' AND ok = 1 ORDER BY id DESC"):
+        if json.loads(row["summary"] or "{}").get("full"):
+            return datetime.fromisoformat(row["started_at"])
+    return None
+
+
+def missed_latest_full_run(job, latest: datetime | None) -> bool:
+    """True when the newest full collection did not see this job: it has most likely closed, even though
+    it only counts as closed after `close_after_missed_runs` such runs. Manual jobs are never collected."""
+    return (latest is not None and job["source"] != "manual" and bool(job["last_seen"])
+            and datetime.fromisoformat(job["last_seen"]) < latest)
 
 
 def get_baseline(conn: sqlite3.Connection) -> datetime | None:

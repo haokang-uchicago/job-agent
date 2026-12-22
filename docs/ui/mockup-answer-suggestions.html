@@ -412,119 +412,171 @@ a.btn{text-decoration:none}
 .opt input{margin-top:3px}
 .opt .by{display:block;margin-top:2px;color:var(--text-2)}
 .allok{display:flex;align-items:center;gap:16px;justify-content:space-between;background:var(--layer);padding:12px 16px;margin-bottom:8px}
+
+/* ---------- v2: every question offers recommended answers to pick ---------- */
+.pick{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
+.pick label{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;background:var(--bg);border:1px solid var(--border);cursor:pointer}
+.pick label:hover{border-color:var(--border-strong)}
+.pick label.on{border-color:var(--interactive);box-shadow:inset 0 0 0 1px var(--interactive)}
+.pick input[type=radio],.pick input[type=checkbox]{margin-top:3px;accent-color:var(--interactive)}
+.pick .a{font-weight:600;word-break:break-word}
+.pick .mean{display:block;margin-top:2px;font-size:13px;line-height:18px;color:var(--text)}
+.pick .by{display:block;margin-top:2px;font-size:12px;line-height:16px;color:var(--text-2)}
+.pick .warn{display:block;margin-top:2px;font-size:12px;line-height:16px;color:var(--err)}
+.pick .best{margin-left:6px;vertical-align:1px}
+.pick .own .a{font-weight:400;color:var(--text-2)}
+.pick .own input[type=text]{display:none;margin-top:6px;width:100%;height:36px;padding:0 10px;border:0;border-bottom:1px solid var(--border-strong);background:var(--field);color:var(--text);font:inherit}
+.pick .own.on input[type=text]{display:block}
+.pick .own > span{flex:1}
+.ask .ctl.foot{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.ask .hint{margin:0 0 6px;font-size:12px;color:var(--text-3)}
 </style></head><body><div class="mock">
-<p class="mock-note"><b>效果图（真实的题，答案和数字是示例）：“等你回答”页加上“在问什么”“建议答案和依据”“为什么问你”。</b>
-题分三组：先定几条通用规则（一条管一类题）；agent 已经推出答案的，你看一眼点确认；只有你知道的，才要你自己写。岗位面板和今天页里的同一道题也一样显示。</p>
+<p class="mock-note"><b>效果图 v2（真实的题，答案和数字是示例）：每道题先给几个推荐回答，你点一个就行。</b>
+推荐回答按好坏排好，第一个默认选中并标“最推荐”；每个回答都写着中文意思和依据；都不合适才点“我自己写”。题仍分三组：先定通用规则、agent 推荐好的题、只有你知道的题。</p>
 
 <h2>等你回答 <span class="small">110 道 · 来自 54 份申请</span></h2>
-<p class="small" style="margin:0">先定上面 4 条规则，大约能清掉 50 道；下面 45 道已经有建议答案，确认就行；只有 15 道要你自己写。</p>
+<p class="small" style="margin:0">先定上面 4 条规则，大约能清掉 50 道；下面 45 道已经排好推荐回答，点一下就行；只有十几道要你自己写。</p>
 
 <!-- ================= group 1: rules ================= -->
-<div class="grouphead"><div><h3>① 先定几条通用规则</h3><p class="small">答一次，agent 用它回答所有同类的题；以后在“知识库 → 通用规则”里随时可以改</p></div></div>
+<div class="grouphead"><div><h3>① 先定几条通用规则</h3><p class="small">选一次，agent 用它回答所有同类的题；以后在“知识库 → 通用规则”里随时可以改</p></div></div>
 
 <div class="ask rule">
   <p class="q">到岗和搬家 <span class="tag t-purple sm cover">管 35 道题 · 28 份申请</span></p>
   <p class="zh"><span class="lbl">在问什么</span>很多公司问你能不能每周去某个城市的办公室上班几天（旧金山 5 天、纽约 4 天……）、要不要搬过去、现在住不住在那里。</p>
-  <div class="opt">
-    <label class="on"><input type="radio" name="r1" checked><span><b>美国任何城市都可以，每周到岗最多 5 天，可以自费搬家</b><span class="by small">建议：你在知识库第 83 条写过“愿意搬家（芝加哥优先，其次加州，其他地方也行）”</span></span></label>
-    <label><input type="radio" name="r1"><span>只接受部分城市（下一步选城市）</span></label>
-    <label><input type="radio" name="r1"><span>每次问我</span></label>
+  <div class="pick">
+    <label class="on"><input type="radio" name="r1" checked><span><span class="a">美国任何城市都可以，每周到岗最多 5 天，可以自费搬家</span><span class="tag t-green sm best">最推荐</span><span class="by">依据：知识库第 83 条“愿意搬家（芝加哥优先，其次加州，其他地方也行）”</span></span></label>
+    <label><input type="radio" name="r1"><span><span class="a">只接受芝加哥和加州，其他城市每次问我</span><span class="mean">意思：芝加哥、加州的到岗题直接答 Yes；别的城市停下来问你</span></span></label>
+    <label><input type="radio" name="r1"><span><span class="a">每次问我</span><span class="mean">意思：不定规则，35 道题一道一道答</span></span></label>
   </div>
-  <details><summary>看看会怎么回答这 35 道题</summary><ul>
+  <details><summary>看看按“最推荐”会怎么回答这 35 道题</summary><ul>
     <li>Are you able to work from our SF office five days per week? → <b>Yes</b></li>
     <li>Are you currently living in the San Francisco Bay Area? → <b>No</b>（第 46 条：住芝加哥）</li>
     <li>This program is based in New York City and relocation assistance will not be offered… → <b>Yes, I will arrange my own relocation</b></li>
-    <li>Which Sierra office would you prefer to work from? → <b>No preference</b>（第 84 条：芝加哥优先，其次旧金山）</li>
+    <li>Which Sierra office would you prefer to work from? → <b>No preference</b></li>
     <li>……还有 31 道</li></ul></details>
-  <div class="ctl" style="margin-top:12px"><button class="btn primary">确认这条规则</button></div>
+  <div class="ctl foot" style="margin-top:12px"><button class="btn primary">确认这条规则</button></div>
 </div>
 
 <div class="ask rule">
   <p class="q">隐私、条款和“信息真实”声明 <span class="tag t-purple sm cover">管 11 道题</span></p>
   <p class="zh"><span class="lbl">在问什么</span>“我已阅读隐私声明”“同意服务条款”“我保证填的信息真实”这类勾选框。不勾通常不能提交。</p>
-  <div class="opt">
-    <label class="on"><input type="radio" name="r2" checked><span><b>一律同意</b><span class="by small">建议：只是确认读过、信息属实；不包括下面两类要你单独决定的</span></span></label>
-    <label><input type="radio" name="r2"><span>每次问我</span></label>
+  <div class="pick">
+    <label class="on"><input type="radio" name="r2" checked><span><span class="a">一律同意</span><span class="tag t-green sm best">最推荐</span><span class="mean">意思：只是确认读过、信息属实</span><span class="by">依据：这类勾选不同意就交不了申请</span></span></label>
+    <label><input type="radio" name="r2"><span><span class="a">每次问我</span></span></label>
   </div>
   <p class="why">不包括：仲裁协议（放弃上法庭的权利）、把简历分享给合作公司、营销短信，这几类仍会单独问你。</p>
-  <div class="ctl" style="margin-top:12px"><button class="btn primary">确认这条规则</button></div>
+  <div class="ctl foot" style="margin-top:12px"><button class="btn primary">确认这条规则</button></div>
 </div>
 
 <div class="ask rule">
   <p class="q"><span class="tag t-red sm">敏感</span>面试时用 AI 记录和转写 <span class="tag t-purple sm cover">管 7 道题 · Palantir 5、Metaview 2</span></p>
   <p class="zh"><span class="lbl">在问什么</span>面试时公司想用 AI 工具录音、转文字、做总结，问你同不同意。表上写明不同意也不影响录取。</p>
-  <div class="sug none"><span class="a">没有建议</span><span class="by">这是你的个人选择，agent 不替你选</span></div>
-  <div class="ctl"><div class="ynbtns"><button>同意</button><button>不同意</button></div><button class="btn primary">确认这条规则</button></div>
+  <p class="hint">这是你的个人选择，agent 不标推荐，也不替你选</p>
+  <div class="pick">
+    <label><input type="radio" name="r3"><span><span class="a">同意（Yes, I consent）</span><span class="mean">意思：面试会被录音转写，面试官可以专心聊</span></span></label>
+    <label><input type="radio" name="r3"><span><span class="a">不同意（No, I do not consent）</span><span class="mean">意思：面试官手记笔记；表上说不影响录取</span></span></label>
+    <label><input type="radio" name="r3"><span><span class="a">每次问我</span></span></label>
+  </div>
+  <div class="ctl foot"><button class="btn primary">确认这条规则</button></div>
 </div>
 
 <div class="ask rule">
   <p class="q">什么时候能开始 <span class="tag t-purple sm cover">管 17 道题</span></p>
   <p class="zh"><span class="lbl">在问什么</span>实习最早什么时候开始、能做多久；全职最早什么时候开始。</p>
-  <div class="sug"><span class="a">实习：2027 年夏天，可做 3 个月；全职：2028 年 1 月起</span><span class="by">依据：第 81 条（实习想申请 Summer 2027）、第 116 条（2027 年 12 月毕业）。“能做多久”是推的，请看一眼</span></div>
-  <div class="ctl"><input type="text" class="opts filled" value="实习：2027 年夏天，可做 3 个月；全职：2028 年 1 月起"><button class="btn primary">确认这条规则</button></div>
+  <div class="pick">
+    <label class="on"><input type="radio" name="r4" checked><span><span class="a">实习：2027 年夏天，可做 10–12 周；全职：2028 年 1 月起</span><span class="tag t-green sm best">最推荐</span><span class="by">依据：第 81 条（实习想申请 Summer 2027）、第 116 条（2027 年 12 月毕业）；暑假一般 10–12 周</span></span></label>
+    <label><input type="radio" name="r4"><span><span class="a">实习：2027 年夏天，也可以秋季学期兼职继续；全职：2028 年 1 月起</span><span class="mean">意思：多说一句秋季可以继续做，有的公司喜欢</span><span class="by">依据：同上；秋季要上课，只能兼职（CPT 允许）</span></span></label>
+    <label><input type="radio" name="r4"><span><span class="a">实习：2027 年夏天到 12 月毕业前都可以；全职：2028 年 1 月起</span><span class="mean">意思：最灵活，但等于说秋季可能全职实习</span><span class="warn">秋季全职实习会影响上课，确认你愿意再选</span></span></label>
+    <label class="own"><input type="radio" name="r4"><span><span class="a">都不合适，我自己写</span><input type="text" placeholder="比如：实习 2027 年 6 月 1 日开始"></span></label>
+  </div>
+  <div class="ctl foot"><button class="btn primary">确认这条规则</button></div>
 </div>
 
 <!-- ================= group 2: suggested ================= -->
-<div class="grouphead"><div><h3>② agent 已经推出答案，看一眼确认</h3><p class="small">每道都写了依据；点“确认”就保存并继续填那份申请；不对就直接改</p></div></div>
-<div class="allok"><span class="small">不敏感的 38 道都看过了、没问题？敏感的 7 道仍要一道一道确认。</span><button class="btn">全部确认这 38 道</button></div>
+<div class="grouphead"><div><h3>② agent 排好了推荐回答，点一个就行</h3><p class="small">第一个是最推荐的，已经默认选中；点“确认并继续”就保存，并接着填那份申请</p></div></div>
+<div class="allok"><span class="small">不敏感的 38 道都按“最推荐”？敏感的 7 道仍要一道一道选。</span><button class="btn">38 道全部用最推荐</button></div>
 
 <div class="ask">
   <p class="q">Non-compete/Notice period comments</p>
   <p class="from small">Jump Trading · 3 份申请（Campus AI Research Engineer 三个岗位）</p>
   <p class="zh"><span class="lbl">在问什么</span>你有没有竞业协议（离职后一段时间不能去竞争对手工作的约定），离开现在的工作要提前多久通知。可以写一句说明。</p>
-  <div class="sug"><span class="a">None</span><span class="by">依据：第 103 条“有没有竞业协议：No”；你是学生，现在没有在职工作，不需要提前通知</span></div>
-  <div class="ctl"><input type="text" class="opts filled" value="None"><select class="scope"><option selected>以后都用这个答案</option><option>只用于 Jump Trading</option></select><button class="btn primary">确认并继续</button></div>
-  <p class="why">为什么问你：要写一句文字，知识库里只有“有/没有”，以前 agent 不能从它推</p>
+  <div class="pick">
+    <label class="on"><input type="radio" name="q1" checked><span><span class="a">No non-compete. I am a full-time student, so no notice period is needed.</span><span class="tag t-green sm best">最推荐</span><span class="mean">意思：没有竞业协议；我是全职学生，不需要提前通知</span><span class="by">依据：第 103 条“有没有竞业协议：No”；你现在没有在职工作</span></span></label>
+    <label><input type="radio" name="q1"><span><span class="a">None</span><span class="mean">意思：没有</span><span class="by">依据：同上，最简短</span></span></label>
+    <label><input type="radio" name="q1"><span><span class="a">N/A</span><span class="mean">意思：不适用</span></span></label>
+    <label class="own"><input type="radio" name="q1"><span><span class="a">都不合适，我自己写</span><input type="text" placeholder="写你自己的回答"></span></label>
+  </div>
+  <div class="ctl foot"><select class="scope"><option selected>以后都用这个答案</option><option>只用于 Jump Trading</option></select><button class="btn primary">确认并继续</button></div>
 </div>
 
 <div class="ask">
   <span class="sec">表上所在部分：<b>Forward Deployed Software Engineer Questions</b></span>
   <p class="q">Which option best describes your proficiency with Python, Java, C++, TypeScript/JavaScript, or a similar programming language?</p>
   <p class="from small">Palantir · Forward Deployed Software Engineer New Grad</p>
-  <p class="zh"><span class="lbl">在问什么</span>你的编程水平：没有经验 / 上过课 / 精通一种 / 精通多种。</p>
-  <div class="sug"><span class="a">Proficient in multiple programming languages through academic, project, internship, co-op, or professional work</span><span class="by">依据：这份申请上传的简历第 r5 行（Python、SQL、JavaScript、Java、Bash），实习和项目里都用过</span></div>
-  <div class="ctl"><select class="opts"><option>Proficient in multiple programming languages through academic, project, internship, co-op, or professional work</option></select><select class="scope"><option selected>以后都用这个答案</option><option>只用于 Palantir</option></select><button class="btn primary">确认并继续</button></div>
-  <p class="why">为什么问你：以前只能用知识库里问法相同的答案，这道要从简历推</p>
+  <p class="zh"><span class="lbl">在问什么</span>你的编程水平，表上有 4 个选项，下面按推荐程度排好了。</p>
+  <div class="pick">
+    <label class="on"><input type="radio" name="q2" checked><span><span class="a">Proficient in multiple programming languages through academic, project, internship, co-op, or professional work</span><span class="tag t-green sm best">最推荐</span><span class="mean">意思：通过课程、项目、实习，熟练掌握多种语言</span><span class="by">依据：这份申请用的简历：Python、SQL、JavaScript、Java、Bash，实习和项目里都用过</span></span></label>
+    <label><input type="radio" name="q2"><span><span class="a">Proficient in one programming language through academic, project, internship, co-op, or professional work</span><span class="mean">意思：熟练掌握一种语言</span><span class="by">依据：偏保守；你的简历写了不止一种</span></span></label>
+    <label><input type="radio" name="q2"><span><span class="a">Completed coursework in one or more programming languages</span><span class="mean">意思：只上过编程课</span><span class="warn">低估了你，不建议</span></span></label>
+  </div>
+  <div class="ctl foot"><select class="scope"><option selected>以后都用这个答案</option><option>只用于 Palantir</option></select><button class="btn primary">确认并继续</button></div>
 </div>
 
 <div class="ask">
   <p class="q"><span class="tag t-red sm">敏感</span>Do you require any visas or work authorizations to work in California?</p>
   <p class="from small">Sim · Forward Deployed Engineer</p>
   <p class="zh"><span class="lbl">在问什么</span>在加州工作需不需要签证或工作许可。F-1 学生实习要 CPT、全职要 OPT，所以算“需要”。</p>
-  <div class="sug"><span class="a">Yes</span><span class="by">依据：第 112 条“把 CPT / OPT 算作担保的表：Yes”、第 68 条“现在或将来需要担保：Yes”</span></div>
-  <div class="ctl"><div class="ynbtns"><button class="on">Yes</button><button>No</button></div><select class="scope"><option selected>以后都用这个答案</option><option>只用于 Sim</option></select><button class="btn primary">确认并继续</button></div>
-  <p class="why">为什么问你：敏感题，agent 只能预先选好，要你确认</p>
+  <div class="pick">
+    <label class="on"><input type="radio" name="q3" checked><span><span class="a">Yes</span><span class="tag t-green sm best">最推荐</span><span class="mean">意思：需要</span><span class="by">依据：第 112 条“把 CPT / OPT 算作担保的表：Yes”、第 68 条“现在或将来需要担保：Yes”</span></span></label>
+    <label><input type="radio" name="q3"><span><span class="a">No</span><span class="mean">意思：不需要</span><span class="warn">和你知识库第 68 条矛盾，不建议</span></span></label>
+  </div>
+  <div class="ctl foot"><select class="scope"><option selected>以后都用这个答案</option><option>只用于 Sim</option></select><button class="btn primary">确认并继续</button></div>
+  <p class="why">敏感题：不能一键全部确认，要你点“确认并继续”</p>
 </div>
 
 <div class="ask">
   <span class="sec">表上所在部分：<b>Year at Palantir - Eligibility Requirements</b></span>
   <p class="q">By checking the boxes, I confirm that I understand and meet the following requirements:</p>
-  <p class="from small">Palantir · 2 份申请（Year at Palantir 的两个岗位）· 可多选</p>
-  <p class="zh"><span class="lbl">在问什么</span>“Year at Palantir”是一年制项目：去 Palantir 全职工作一年。三项都勾才算符合条件。第一项等于说你愿意去工作一年，你 2027 年 12 月才毕业，要你自己决定。</p>
-  <div class="sug"><span class="a">勾第 2、3 项；第 1 项请你决定</span><span class="by">依据：第 2 项，你在读 Data Science 硕士（第 54 条）；第 3 项，简历第 r5 行</span></div>
-  <div class="ctl"><div class="chips"><button>I am looking to join Palantir for 1 year</button><button class="on">I am currently studying … Data Science</button><button class="on">I am proficient in one or more programming languages …</button></div></div>
-  <div class="ctl" style="margin-top:8px"><select class="scope"><option selected>只用于 Palantir</option><option>以后都用这个答案</option></select><button class="btn primary">确认并继续</button></div>
-  <p class="why">为什么问你：第 1 项是你的打算，知识库和简历里都没有</p>
+  <p class="from small">Palantir · 2 份申请（Year at Palantir 的两个岗位）</p>
+  <p class="zh"><span class="lbl">在问什么</span>“Year at Palantir”是一年制项目：去 Palantir 全职工作一年。三项都勾才算符合条件。第一项等于说你愿意去工作一年，你 2027 年 12 月才毕业。</p>
+  <p class="hint">第一项是你的打算，agent 不标推荐</p>
+  <div class="pick">
+    <label><input type="radio" name="q4"><span><span class="a">三项都勾</span><span class="mean">意思：愿意去 Palantir 工作一年 + 在读 Data Science + 会编程</span><span class="by">依据：第 2 项：第 54 条（在读 Data Science 硕士）；第 3 项：简历</span><span class="warn">等于说你愿意休学或延后毕业去工作一年</span></span></label>
+    <label><input type="radio" name="q4"><span><span class="a">只勾第 2、3 项</span><span class="mean">意思：不勾“愿意来一年”</span><span class="by">依据：同上</span><span class="warn">少勾一项，多半算不符合条件，这两份申请基本没戏</span></span></label>
+    <label><input type="radio" name="q4"><span><span class="a">这两份不申请了</span><span class="mean">意思：把这两份申请标成“不申请”</span></span></label>
+  </div>
+  <div class="ctl foot"><select class="scope"><option selected>只用于 Palantir</option><option>以后都用这个答案</option></select><button class="btn primary">确认并继续</button></div>
 </div>
 
 <!-- ================= group 3: only you ================= -->
-<div class="grouphead"><div><h3>③ 只有你知道</h3><p class="small">知识库和简历里都没有，agent 也推不出来</p></div></div>
+<div class="grouphead"><div><h3>③ 只有你知道</h3><p class="small">知识库和简历里都没有；能猜的给你几个写法挑，猜不了的才要你自己写</p></div></div>
+
+<div class="ask">
+  <p class="q">Name pronounciation</p>
+  <p class="from small">Sierra · 2 份申请</p>
+  <div class="desc"><span class="lbl">表上的说明</span><span class="txt">Please spell your name phonetically.</span></div>
+  <p class="zh"><span class="lbl">在问什么</span>用英文拼出你名字的读音，方便面试官叫对你的名字。下面是按拼音推的几种写法。</p>
+  <div class="pick">
+    <label class="on"><input type="radio" name="q5" checked><span><span class="a">Hao (how) Kang (kahng)</span><span class="tag t-green sm best">最推荐</span><span class="mean">意思：Hao 读 how，Kang 读 kahng</span><span class="by">依据：按普通话拼音推的</span></span></label>
+    <label><input type="radio" name="q5"><span><span class="a">HOW KAHNG</span><span class="mean">意思：只写读音，最简短</span></span></label>
+    <label><input type="radio" name="q5"><span><span class="a">Hao rhymes with “now”; Kang sounds like “kahng”</span><span class="mean">意思：用押韵的词解释，最不容易读错</span></span></label>
+    <label class="own"><input type="radio" name="q5"><span><span class="a">都不合适，我自己写</span><input type="text" placeholder="比如：Hao (how), Kang (kong)"></span></label>
+  </div>
+  <div class="ctl foot"><select class="scope"><option selected>以后都用这个答案</option><option>只用于 Sierra</option></select><button class="btn primary">确认并继续</button></div>
+</div>
 
 <div class="ask">
   <span class="sec">表上所在部分：<b>High School Name &amp; Graduation Year</b></span>
   <p class="q">High School Name</p>
   <p class="from small">Palantir · 5 份申请</p>
   <p class="zh"><span class="lbl">在问什么</span>你高中学校的名字（英文）。同一部分里还有一道“高中毕业年份”，一起答。</p>
-  <div class="sug none"><span class="a">没有建议</span><span class="by">知识库和简历里都没有你的高中</span></div>
-  <div class="ctl"><input type="text" class="opts" placeholder="你的回答"><select class="scope"><option selected>以后都用这个答案</option><option>只用于 Palantir</option></select><button class="btn primary">保存并继续</button></div>
+  <p class="hint">这个 agent 猜不出来，没有推荐回答</p>
+  <div class="ctl"><input type="text" class="opts" placeholder="你的高中英文名"><input type="text" class="opts" placeholder="毕业年份，比如 2022" style="max-width:200px"></div>
+  <div class="ctl foot"><select class="scope"><option selected>以后都用这个答案</option><option>只用于 Palantir</option></select><button class="btn primary">保存并继续</button></div>
 </div>
-
-<div class="ask">
-  <p class="q">Name pronounciation</p>
-  <p class="from small">Sierra · 2 份申请</p>
-  <div class="desc"><span class="lbl">表上的说明</span><span class="txt">Please spell your name phonetically.</span></div>
-  <p class="zh"><span class="lbl">在问什么</span>用英文拼出你名字的读音，方便面试官叫对你的名字，比如 “Hao = how, Kang = kahng”。</p>
-  <div class="sug none"><span class="a">没有建议</span><span class="by">读音只有你知道；上面是写法示例</span></div>
-  <div class="ctl"><input type="text" class="opts" placeholder="你的回答"><select class="scope"><option selected>以后都用这个答案</option><option>只用于 Sierra</option></select><button class="btn primary">保存并继续</button></div>
 </div>
-</div></body></html>
+<script>
+document.querySelectorAll('.pick').forEach(g => g.addEventListener('change', () =>
+  g.querySelectorAll('label').forEach(l => l.classList.toggle('on', l.querySelector('input').checked))));
+</script>
+</body></html>

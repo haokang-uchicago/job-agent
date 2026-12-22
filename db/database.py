@@ -26,7 +26,8 @@ def connect(path: Path = DB_PATH) -> sqlite3.Connection:
 ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "emails": [("summary", "TEXT"), ("deadline", "TEXT"), ("classified_by", "TEXT")],   # 2026-11-09, phase 2 step 4
     "kb_entries": [("description", "TEXT")],                                           # 2026-11-10, phase 4 step 8
-    "kb_pending": [("description", "TEXT"), ("section", "TEXT")],
+    "kb_pending": [("description", "TEXT"), ("section", "TEXT"),
+                   ("suggestion", "TEXT")],                                         # 2026-12-20, D65
 }
 
 

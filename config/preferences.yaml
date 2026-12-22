@@ -54,4 +54,5 @@ application:
   auto_prepare_directions: [AI_E]      # D63（2026-11-12）：只自动准备这些方向（现在只有 AI E 简历是定稿）；null = 所有方向
   auto_prepare_old_jobs: true          # D63：基准之前就有的岗位也准备（D4 原来只准备新岗位）；false = 只准备新岗位
   fill_visible: true                   # D52：自动填表时打开窗口给你看；false 为后台
+  auto_submit_ats: [greenhouse]        # D71（2026-12-21）：批准后 agent 自己提交的系统；Ashby/Lever 提交时有人机验证，先不自动交；null = 都自动交
   cover_letter_needs_look: true        # cover letter 是模型写的，默认算“需要看一眼”；false 则不因它触发

@@ -285,3 +285,84 @@ def test_ashby_shared_box_names_and_consents_stay_apart(ctx):
     assert [f.key for f in form.fields] == ["p1", "communicationConsent", "c1", "c2"]
     assert form.get("communicationConsent").label == "Consent to receive text messages" and form.get("p1").kind == "phone"
     assert form.get("c1").selector == '[data-field-path="c1"] input[name="Yes"]' and form.get("c2").options == ["Yes"]
+
+
+
+@needs_chrome
+def test_ashby_checkbox_group_is_the_whole_group(ctx):
+    """Seen on Collaborative Robotics: "Pronouns" has one box per option; the question must point at all of them,
+    not at the first box (else only "She/Her" can be ticked)."""
+    html = """<html><body><form>
+      <div data-field-path="pr"><label>Pronouns</label>
+        <label><input type="checkbox" name="She/Her">She/Her</label><label><input type="checkbox" name="He/Him">He/Him</label>
+        <label><input type="checkbox" name="They/Them">They/Them</label></div>
+    </form></body></html>"""
+    posting = {"data": {"jobPosting": {"applicationForm": {"sections": [{"title": "Personal", "fieldEntries": [
+        {"field": {"path": "pr", "title": "Pronouns", "type": "MultiValueSelect",
+                   "selectableValues": [{"label": "She/Her"}, {"label": "He/Him"}, {"label": "They/Them"}]}, "isRequired": False}]}]},
+        "surveyForms": []}}}
+    pg = ctx.new_page()
+    serve(pg, html)
+    sp = SafePage(pg, ASHBY_URL)
+    sp.goto(ASHBY_URL + "/application")
+    f = Ashby().read(sp, posting).get("pr")
+    assert (f.kind, f.widget, f.selector) == ("multi_choice", "checkboxes", '[data-field-path="pr"]')
+    from apply.answers import Answer
+    from apply.fill import fill_field, read_back
+    fill_field(sp, f, Answer(key="pr", label="Pronouns", kind="multi_choice", values=["He/Him"]), {})
+    assert read_back(sp, f) == ["He/Him"]
+
+class _FakePage:
+    """Only what Adapter.wait touches: the shown check fails `fail_visible` times; the form is on the page or not."""
+    url = "https://jobs.lever.co/acme/1/apply"
+
+    def __init__(self, fail_visible: int, attached: bool):
+        self.fail_visible, self.attached, self.calls = fail_visible, attached, []
+
+    def bring_to_front(self):
+        self.calls.append("front")
+
+    def reload(self, **kw):
+        self.calls.append("reload")
+
+    def wait_for_selector(self, sel, state="visible", timeout=0):
+        self.calls.append(state)
+        if state == "attached":
+            if not self.attached:
+                raise TimeoutError("Timeout 3000ms exceeded.")
+            return object()
+        if self.fail_visible:
+            self.fail_visible -= 1
+            raise TimeoutError("Timeout 30000ms exceeded.\nmore lines")
+        return object()
+
+    def wait_for_load_state(self, *a, **kw):
+        pass
+
+
+class _FakeSpage:
+    def __init__(self, page):
+        self.page = page
+
+    def wait(self, ms):
+        pass
+
+
+def test_wait_accepts_a_form_on_the_page_that_missed_the_shown_check():
+    p = _FakePage(fail_visible=5, attached=True)
+    Lever().wait(_FakeSpage(p))
+    assert p.calls == ["front", "visible", "attached"]
+
+
+def test_wait_reloads_once_then_reads():
+    p = _FakePage(fail_visible=1, attached=False)
+    Lever().wait(_FakeSpage(p))
+    assert p.calls == ["front", "visible", "attached", "reload", "visible"]
+
+
+def test_wait_gives_up_with_the_reason():
+    p = _FakePage(fail_visible=5, attached=False)
+    with pytest.raises(FormNotFound) as e:
+        Lever().wait(_FakeSpage(p))
+    assert "TimeoutError: Timeout 30000ms exceeded." in str(e.value) and "more lines" not in str(e.value)
+    assert p.calls.count("reload") == 1

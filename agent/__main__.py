@@ -769,6 +769,48 @@ def cmd_mail_trial(days: int) -> int:
     return 0
 
 
+def cmd_suggest(limit: int | None, db: str | None) -> int:
+    """Recommended answers for the questions waiting for the user (D65); fills nothing."""
+    from datetime import datetime
+    from pathlib import Path as _P
+    from zoneinfo import ZoneInfo
+
+    from apply.suggest import run
+    from db.database import connect
+    from llm.client import from_env
+
+    cfg = load_config()
+    tz = ZoneInfo(cfg.schedule.timezone)
+    if db is None:
+        init_db()
+    conn = connect(_P(db)) if db else connect()
+    try:
+        s = run(conn, from_env(cfg.models), datetime.now(tz), limit=limit)
+    finally:
+        conn.close()
+    print(f"Suggested answers for {s['suggested']} of {s['groups']} waiting question(s).")
+    return 0
+
+
+def cmd_submit(only: str | None, limit: int | None) -> int:
+    """Submit approved applications now through apply/submit.py (all five checks). Pause the agent first."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from apply.submit import run, queue
+    from db.database import connect
+    cfg = load_config()
+    tz = ZoneInfo(cfg.schedule.timezone)
+    conn = connect()
+    try:
+        ats = {a.strip() for a in only.split(",")} if only else None
+        print(f"{len(queue(conn))} approved and waiting; submitting {limit or 'all'} ({only or 'any system'})")
+        for r in run(conn, cfg, lambda: datetime.now(tz), only_ats=ats, limit=limit):
+            print(r["application_id"][:8], r["status"], r.get("reason") or "")
+    finally:
+        conn.close()
+    return 0
+
+
 def cmd_mail_check() -> int:
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -836,7 +878,13 @@ def main(argv: list[str] | None = None) -> int:
     mp.add_argument("--days", type=int, default=None, help="look back N days instead of since the last check")
     mp.add_argument("--classify", action="store_true", help="also label each email with the model (still changes nothing)")
     sub.add_parser("mail-eval", help="run the made-up test emails through the live classifier")
+    sb = sub.add_parser("submit", help="submit approved applications now (pause the agent first)")
+    sb.add_argument("--only", help="only these systems, e.g. greenhouse,lever")
+    sb.add_argument("--limit", type=int, help="at most this many")
     sub.add_parser("mail-check", help="check new mail once now: update applications, label job mail, archive rejections")
+    sg = sub.add_parser("suggest", help="recommended answers for the questions waiting for you (fills nothing)")
+    sg.add_argument("--limit", type=int, default=None, help="at most this many questions")
+    sg.add_argument("--db", default=None, help="another database file (for a trial on a copy)")
     sub.add_parser("resume-check", help="note changed resumes now (edits nothing)")
     cl = sub.add_parser("cover-letter", help="write a cover letter for one job into applications/")
     cl.add_argument("query", help="a job id (or its start), or words from the company and title")
@@ -903,6 +951,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_kb_list()
     if args.cmd == "mail-trial":
         return cmd_mail_trial(args.days)
+    if args.cmd == "suggest":
+        return cmd_suggest(args.limit, args.db)
+    if args.cmd == "submit":
+        return cmd_submit(args.only, args.limit)
     if args.cmd == "mail-check":
         return cmd_mail_check()
     if args.cmd == "gmail-auth":

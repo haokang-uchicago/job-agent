@@ -103,6 +103,10 @@ class Ashby(Adapter):
                     upd["widget"] = widget
                 if typ == "Boolean":
                     upd.update(options=["Yes", "No"], selector=f'[data-field-path="{path}"]', searchable=False)
+                elif len(main) > 1 and all(c["type"] in ("checkbox", "radio") for c in main):
+                    # one box per option: the question is the whole group, not its first box
+                    upd.update(selector=f'[data-field-path="{path}"]',
+                               widget="checkboxes" if main[0]["type"] == "checkbox" else "radio")
                 elif opts:
                     upd.update(options=opts, searchable=False)
                 if kind == "date":

@@ -1,0 +1,534 @@
+"""apply/submit.py (D69, DESIGN §9.1): approvals, the five checks, filling again from the saved
+answers, dry run, a confirmed and an unconfirmed submit. Fake browser, fake adapter, fake filler:
+no real site is touched."""
+import json
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from apply import submit as SUB
+from apply.answers import Plan
+from apply.fill import FillReport
+from apply.form import Field, Form
+from db.database import connect, init_db
+
+TZ = ZoneInfo("America/Chicago")
+NOW = datetime(2026, 12, 21, 10, 0, tzinfo=TZ)
+URL = "https://job-boards.greenhouse.io/acme/jobs/1"
+
+
+@pytest.fixture
+def conn(tmp_path):
+    p = tmp_path / "agent.db"
+    init_db(p)
+    with closing(connect(p)) as c:
+        yield c
+
+
+def ready_app(conn, tmp_path, app_id="a1", score=80, status="ready", title="AI Engineer Intern", company="Acme Robotics"):
+    conn.execute("""INSERT INTO jobs (id, source, ats, company, title, url, direction, job_type, first_seen, last_seen, score, jd_text)
+                    VALUES (?, 'greenhouse', 'greenhouse', ?, ?, ?, 'AI_E', 'intern', ?, ?, ?, 'jd')""",
+                 ("j" + app_id, company, title, URL, NOW.isoformat(), NOW.isoformat(), score))
+    conn.execute("INSERT INTO applications (id, job_id, status) VALUES (?, ?, ?)", (app_id, "j" + app_id, status))
+    resume = tmp_path / f"{app_id}_resume.pdf"
+    resume.write_bytes(b"%PDF resume " + app_id.encode())
+    conn.execute("INSERT INTO documents (application_id, kind, path, created_at) VALUES (?, 'resume', ?, ?)",
+                 (app_id, str(resume), NOW.isoformat()))
+    for q, kind, ans, src in [("First Name", "text", "Alex", "kb_exact"), ("Resume", "file", "resume", "file"),
+                              ("Do you require sponsorship?", "choice", "Yes", "kb_semantic"), ("Pronouns", "text", None, None)]:
+        conn.execute("INSERT INTO form_answers (application_id, page, question_text, field_type, answer, source, sensitive) "
+                     "VALUES (?, 1, ?, ?, ?, ?, ?)", (app_id, q, kind, ans, src, int("sponsor" in q)))
+    conn.execute("INSERT INTO action_log (ts, actor, action, application_id, detail) VALUES (?, 'agent', 'prepared', ?, ?)",
+                 (NOW.isoformat(), app_id, json.dumps({"form": URL})))
+    conn.commit()
+    return resume
+
+
+def fields():
+    return [Field(key="first", label="First Name", kind="text", widget="input", required=True, selector="#f"),
+            Field(key="cv", label="Resume", kind="file", widget="file", required=True, selector="#cv"),
+            Field(key="sp", label="Do you require sponsorship?", kind="choice", widget="select", required=True,
+                  options=["Yes", "No"], selector="#sp"),
+            Field(key="pro", label="Pronouns", kind="text", widget="input", selector="#p")]
+
+
+# ---------------------------------------------------------------- approvals and checks 1-3
+
+def test_hash_follows_answers_and_files(conn, tmp_path):
+    resume = ready_app(conn, tmp_path)
+    h = SUB.submission_hash(conn, "a1")
+    assert h and h == SUB.submission_hash(conn, "a1")
+    conn.execute("UPDATE form_answers SET answer = 'Alexander' WHERE question_text = 'First Name'")
+    assert SUB.submission_hash(conn, "a1") != h
+    h2 = SUB.submission_hash(conn, "a1")
+    resume.write_bytes(b"%PDF another resume")
+    assert SUB.submission_hash(conn, "a1") != h2
+
+
+def test_approve_only_ready_and_logged(conn, tmp_path):
+    ready_app(conn, tmp_path, "a1")
+    ready_app(conn, tmp_path, "a2", status="needs_answer")
+    out = SUB.approve(conn, ["a1", "a2", "a1"], NOW)
+    assert out == {"approved": ["a1"], "skipped": ["a2"]}
+    a = SUB.latest_approval(conn, "a1")
+    assert a["channel"] == "dashboard" and a["content_hash"] == SUB.submission_hash(conn, "a1")
+    assert conn.execute("SELECT actor FROM action_log WHERE action = 'approved'").fetchone()["actor"] == "user"
+    with pytest.raises(ValueError):
+        SUB.approve(conn, ["a1"], NOW, channel="model")
+
+
+def test_gate_checks_in_order(conn, tmp_path):
+    ready_app(conn, tmp_path)
+    assert SUB.gate(conn, "a1")[0] == "no unused approval from the dashboard"            # 1
+    SUB.approve(conn, ["a1"], NOW)
+    assert SUB.gate(conn, "a1")[0] is None
+    conn.execute("UPDATE form_answers SET answer = 'No' WHERE question_text LIKE 'Do you require%'")
+    assert SUB.gate(conn, "a1")[0] == "the application changed after it was approved"    # 2
+    assert SUB.approval_state(conn, "a1") == "void" and SUB.queue(conn) == []
+    conn.execute("UPDATE form_answers SET answer = 'Yes' WHERE question_text LIKE 'Do you require%'")
+    conn.execute("INSERT INTO action_log (ts, actor, action, application_id) VALUES (?, 'agent', 'submit_clicked', 'a1')",
+                 (NOW.isoformat(),))
+    assert SUB.gate(conn, "a1")[0] == "already submitted"                                # 3
+
+
+def test_queue_best_score_first(conn, tmp_path):
+    ready_app(conn, tmp_path, "low", score=50)
+    ready_app(conn, tmp_path, "high", score=90)
+    ready_app(conn, tmp_path, "none", score=99)                       # not approved
+    SUB.approve(conn, ["low", "high"], NOW)
+    assert SUB.queue(conn) == ["high", "low"]
+
+
+# ---------------------------------------------------------------- check 4 and the saved plan
+
+def test_page_matches():
+    job = {"url": URL, "title": "AI Engineer Intern", "company": "Acme Robotics"}
+    assert SUB.page_matches(URL, "Acme Robotics — AI Engineer Intern. Apply for this job", job) is None
+    assert "not the job's site" in SUB.page_matches("https://evil.example.com/x", "AI Engineer Intern Acme", job)
+    assert "title" in SUB.page_matches(URL.replace("/1", "/2"), "Acme Robotics — Senior Accountant", job)
+    # the company only in the address (Ashby / Greenhouse board slug) is fine
+    assert SUB.page_matches("https://jobs.ashbyhq.com/acme/123", "AI Engineer Intern", job) is None
+    assert "company" in SUB.page_matches(URL.replace("acme", "other"), "AI Engineer Intern at Other Co", job)
+    # the job's own posting: it is this job, whatever short name or title wording the page uses (Cobot, "SWE Intern")
+    assert SUB.page_matches(URL + "/application", "SWE Intern at Cobot", job) is None
+    assert "title" in SUB.page_matches("https://job-boards.greenhouse.io/acme/jobs/2", "Cobot", job)
+    gh = {"url": "https://boards.greenhouse.io/iconiqhandshake/jobs/8386455", "title": "AI Engineer Intern", "company": "ICONIQ Capital"}
+    assert SUB.page_matches("https://job-boards.greenhouse.io/embed/job_app?for=iconiqhandshake&token=8386455",
+                            "2027 AI Engineering Intern", gh) is None
+    assert SUB.page_matches("https://job-boards.greenhouse.io/embed/job_app?for=iconiqhandshake&token=83864550",
+                            "2027 AI Engineering Intern", gh) is not None
+
+
+def test_saved_plan_maps_answers_and_notices_changes(conn, tmp_path):
+    ready_app(conn, tmp_path)
+    plan, unmatched, gone = SUB.saved_plan(conn, "a1", Form(ats="greenhouse", url=URL, fields=fields()))
+    got = {a.key: (a.status, a.value) for a in plan.answers}
+    assert got == {"first": ("ok", "Alex"), "cv": ("ok", "resume"), "sp": ("ok", "Yes"), "pro": ("blank", None)}
+    assert unmatched == [] and gone == []
+    extra = fields()[:1] + [Field(key="new", label="Salary", kind="text", widget="input", required=True, selector="#s")]
+    plan, unmatched, gone = SUB.saved_plan(conn, "a1", Form(ats="greenhouse", url=URL, fields=extra))
+    assert [f.label for f in unmatched] == ["Salary"] and "Resume" in gone
+
+
+# ---------------------------------------------------------------- one submit, end to end with fakes
+
+class FakeButton:
+    def __init__(self, page):
+        self.page = page
+
+    def click(self):
+        assert self.page.allowed and self.page.context.request_guard.allowed      # locks off only for this click
+        self.page.clicks += 1
+        net = self.page.context.network                    # what the site does with the submission request
+        if net:
+            req = FakeReq()
+            self.page.fire("request", req)
+            if net == "failed":
+                self.page.fire("requestfailed", req)
+            elif net != "pending":
+                status, body = net
+                self.page.fire("response", FakeResp(req, status, body))
+        if self.page.confirms:
+            self.page.text = "Thank you for applying to Acme Robotics!"
+
+
+class FakeReq:
+    method, url, post_data, failure = "POST", "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiSubmitSingleApplicationFormAction", "{}", "net::ERR_FAILED"
+
+
+class FakeResp:
+    def __init__(self, req, status, body):
+        self.request, self.status, self.body = req, status, body
+
+    def text(self):
+        return self.body
+
+
+class FakePage:
+    def reload(self, **kw):
+        pass
+
+    def __init__(self, ctx, confirms=True):
+        self.context, self.confirms = ctx, confirms
+        self.url, self.text = URL, "Acme Robotics AI Engineer Intern application"
+        self.allowed, self.clicks, self.closed = False, 0, False
+        self.handlers = {}
+
+    def on(self, event, fn):
+        self.handlers.setdefault(event, []).append(fn)
+
+    def fire(self, event, arg):
+        for fn in self.handlers.get(event, []):
+            fn(arg)
+
+    def evaluate(self, js):
+        if "__agentSubmitAllowed = true" in js:
+            self.allowed = True
+        elif "__agentSubmitAllowed = false" in js:
+            self.allowed = False
+
+    def inner_text(self, sel, timeout=None):
+        return self.text
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def screenshot(self, path, full_page=True):
+        Path(path).write_bytes(b"png")
+
+    def close(self):
+        self.closed = True
+
+
+class FakeCtx:
+    def __init__(self, confirms=True, network=None):
+        self.request_guard = type("G", (), {"allowed": False})()
+        self.confirms, self.pages, self.network = confirms, [], network
+
+    def new_page(self):
+        p = FakePage(self, self.confirms)
+        self.pages.append(p)
+        return p
+
+
+class FakeAdapter:
+    def open(self, sp, url, company=None):
+        return None
+
+    def read(self, sp, data):
+        return Form(ats="greenhouse", url=URL, fields=fields())
+
+
+@pytest.fixture
+def fakes(monkeypatch):
+    seen = {}
+
+    def fake_fill(sp, form, plan, files, shot=None, reread=None, planner=None, **kw):
+        seen["plan"], seen["files"] = plan, files
+        missing = [f.label for f in form.fields if f.required and not plan.get(f.key)]
+        if reread is not None and planner is not None:                    # a question that shows up after an answer
+            now = reread()
+            new = [f for f in now.fields if not form.get(f.key)]
+            if new:
+                extra = planner(Form(ats=form.ats, url=form.url, fields=new))
+                plan = Plan(answers=plan.answers + extra.answers)
+                form = Form(ats=form.ats, url=form.url, fields=form.fields + new)
+                missing = [f.label for f in form.fields if f.required and not plan.get(f.key)]
+        seen["plan"] = plan
+        return form, plan, FillReport(missing_required=missing)
+    monkeypatch.setattr("apply.adapters.adapter_for", lambda url: FakeAdapter())
+    monkeypatch.setattr("apply.fill.fill_form", fake_fill)
+    monkeypatch.setattr(SUB, "_submit_button", lambda page: FakeButton(page))
+    return seen
+
+
+def test_refused_without_approval(conn, tmp_path, fakes):
+    ready_app(conn, tmp_path)
+    ctx = FakeCtx()
+    assert SUB.submit_one(conn, "a1", ctx, NOW, dry_run=False)["status"] == "refused"
+    assert ctx.pages == []                                             # the browser is not even opened
+
+
+def test_dry_run_fills_checks_and_stops(conn, tmp_path, fakes):
+    resume = ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    ctx = FakeCtx()
+    r = SUB.submit_one(conn, "a1", ctx, NOW, dry_run=True)
+    assert r["status"] == "dry_run" and ctx.pages[0].clicks == 0
+    assert fakes["files"] == {"resume": resume}
+    assert {a.key: a.value for a in fakes["plan"].answers if a.status == "ok"} == {"first": "Alex", "cv": "resume", "sp": "Yes"}
+    assert conn.execute("SELECT status FROM applications").fetchone()["status"] == "ready"
+    assert SUB.latest_approval(conn, "a1")["consumed_at"]               # used up: approve again to submit
+    assert SUB.queue(conn) == []
+
+
+def test_submit_confirmed(conn, tmp_path, fakes):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    ctx = FakeCtx()
+    r = SUB.submit_one(conn, "a1", ctx, NOW, dry_run=False, confirm_wait_ms=3000)
+    page = ctx.pages[0]
+    assert r["status"] == "submitted" and page.clicks == 1
+    assert not page.allowed and not ctx.request_guard.allowed           # locks back on
+    app = conn.execute("SELECT status, submitted_at FROM applications").fetchone()
+    assert app["status"] == "submitted" and app["submitted_at"]
+    acts = [x["action"] for x in conn.execute("SELECT action FROM action_log ORDER BY id")]
+    assert acts[-2:] == ["submit_clicked", "submitted"]
+    assert SUB.submit_one(conn, "a1", FakeCtx(), NOW, dry_run=False)["status"] == "refused"   # never twice
+
+
+def test_submit_unconfirmed_goes_to_user(conn, tmp_path, fakes):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    r = SUB.submit_one(conn, "a1", FakeCtx(confirms=False, network="pending"), NOW, dry_run=False, confirm_wait_ms=2000)
+    assert r["status"] == "unconfirmed"
+    app = conn.execute("SELECT status, takeover_reason FROM applications").fetchone()
+    assert app["status"] == "needs_takeover" and "no answer or confirmation" in app["takeover_reason"]
+    assert SUB._submitted_before(conn, "a1")                           # it may have gone out: never retried by itself
+
+
+def test_site_accepts_without_thank_you_page(conn, tmp_path, fakes):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    ctx = FakeCtx(confirms=False, network=(200, '{"data":{"submitSingleApplicationFormAction":{"applicationFormResult":{}}}}'))
+    r = SUB.submit_one(conn, "a1", ctx, NOW, dry_run=False, confirm_wait_ms=10000)
+    assert r["status"] == "submitted"
+    assert conn.execute("SELECT status FROM applications").fetchone()["status"] == "submitted"
+
+
+@pytest.mark.parametrize("network,word", [((200, '{"errors":[{"message":"spam"}]}'), "refused"),
+                                          ((500, "oops"), "refused"),
+                                          ("failed", "did not get through"),
+                                          (None, "nothing was sent")])
+def test_not_sent_can_be_approved_again(conn, tmp_path, fakes, network, word):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    r = SUB.submit_one(conn, "a1", FakeCtx(confirms=False, network=network), NOW, dry_run=False, confirm_wait_ms=10000)
+    assert r["status"] == "not_sent" and word in r["reason"]
+    assert not SUB._submitted_before(conn, "a1")                       # surely not sent: a new approval may retry
+    conn.execute("UPDATE applications SET status = 'ready'")
+    SUB.approve(conn, ["a1"], NOW)
+    assert SUB.submit_one(conn, "a1", FakeCtx(), NOW, dry_run=False, confirm_wait_ms=3000)["status"] == "submitted"
+    SUB.approve(conn, ["a1"], NOW)                                     # not ready any more: cannot be approved again
+    assert SUB.gate(conn, "a1")[0] is not None
+
+
+def test_changed_form_is_not_submitted(conn, tmp_path, fakes, monkeypatch):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+
+    class NewQuestion(FakeAdapter):
+        def read(self, sp, data):
+            return Form(ats="greenhouse", url=URL, fields=fields() + [
+                Field(key="s", label="Salary", kind="text", widget="input", required=True, selector="#s")])
+    monkeypatch.setattr("apply.adapters.adapter_for", lambda url: NewQuestion())
+    ctx = FakeCtx()
+    r = SUB.submit_one(conn, "a1", ctx, NOW, dry_run=False)
+    assert r["status"] == "needs_takeover" and "Salary" in r["reason"] and ctx.pages[0].clicks == 0
+    assert "Salary" in conn.execute("SELECT takeover_reason FROM applications").fetchone()[0]
+    assert SUB.latest_approval(conn, "a1")["consumed_at"] is None       # nothing was sent
+
+
+def test_wrong_page_is_not_submitted(conn, tmp_path, fakes, monkeypatch):
+    ready_app(conn, tmp_path, title="Quantum Accountant")
+    SUB.approve(conn, ["a1"], NOW)
+    ctx = FakeCtx()
+    monkeypatch.setattr(FakePage, "url", URL.replace("/1", "/2"), raising=False)       # redirected to another posting
+    orig = FakePage.__init__
+
+    def init(self, *a, **kw):
+        orig(self, *a, **kw)
+        self.url = URL.replace("/1", "/2")
+    monkeypatch.setattr(FakePage, "__init__", init)
+    r = SUB.submit_one(conn, "a1", ctx, NOW, dry_run=False)
+    assert r["status"] == "needs_takeover" and "title" in r["reason"] and ctx.pages[0].clicks == 0
+
+
+# ---------------------------------------------------------------- the dashboard page's API
+
+def test_approve_api(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from agent.config import load_config
+    from web.app import create_app
+    p = tmp_path / "agent.db"
+    init_db(p)
+    with closing(connect(p)) as c:
+        ready_app(c, tmp_path, "a1", score=90)
+        ready_app(c, tmp_path, "a2", score=70)
+        c.execute("UPDATE jobs SET is_open = 1")
+        c.commit()
+    kicked = []
+    agent = type("A", (), {"kick_prepare": lambda self: kicked.append(1)})()
+    client = TestClient(create_app(load_config(), db_path=p, now=lambda: NOW, agent=agent))
+    d = client.get("/api/approve").json()
+    assert [i["application_id"] for i in d["items"]] == ["a1", "a2"]
+    it = d["items"][0]
+    assert it["sensitive"] == [{"question": "Do you require sponsorship?", "answer": "Yes", "kb_id": None}]
+    assert it["blank"] == 1 and it["approval"] == "none"
+    assert client.post("/api/approve", json={"ids": []}).status_code == 400
+    r = client.post("/api/approve", json={"ids": ["a2"]}).json()
+    assert r == {"approved": ["a2"], "skipped": []} and kicked == [1]
+    d = client.get("/api/approve").json()
+    assert d["recent"][0]["application_id"] == "a2" and d["recent"][0]["state"] == "queued" and d["recent"][0]["position"] == 1
+    assert {i["application_id"]: i["approval"] for i in d["items"]} == {"a1": "none", "a2": "approved"}
+
+
+def test_question_that_appears_after_an_answer_gets_its_saved_answer(conn, tmp_path, fakes, monkeypatch):
+    ready_app(conn, tmp_path)
+    conn.execute("INSERT INTO form_answers (application_id, page, question_text, field_type, answer, source, sensitive) "
+                 "VALUES ('a1', 1, 'Race', 'choice', 'Asian', 'kb_exact', 1)")
+    conn.commit()
+    SUB.approve(conn, ["a1"], NOW)
+
+    class Conditional(FakeAdapter):
+        reads = 0
+
+        def read(self, sp, data):
+            Conditional.reads += 1
+            extra = [Field(key="race", label="Race", kind="choice", widget="select", required=True, options=["Asian", "White"],
+                           selector="#r")] if Conditional.reads > 1 else []
+            return Form(ats="greenhouse", url=URL, fields=fields() + extra)
+    monkeypatch.setattr("apply.adapters.adapter_for", lambda url: Conditional())
+    r = SUB.submit_one(conn, "a1", FakeCtx(), NOW, dry_run=True)
+    assert r["status"] == "dry_run"
+    assert {a.key: a.value for a in fakes["plan"].answers}["race"] == "Asian"
+
+
+def test_saved_answer_with_no_question_stops(conn, tmp_path, fakes):
+    ready_app(conn, tmp_path)
+    conn.execute("INSERT INTO form_answers (application_id, page, question_text, field_type, answer, source, sensitive) "
+                 "VALUES ('a1', 1, 'Years of experience', 'text', '2', 'kb_exact', 0)")
+    conn.commit()
+    SUB.approve(conn, ["a1"], NOW)
+    r = SUB.submit_one(conn, "a1", FakeCtx(), NOW, dry_run=False)
+    assert r["status"] == "needs_takeover" and "Years of experience" in r["reason"]
+
+
+def test_file_never_made_stays_blank(conn, tmp_path, fakes):
+    ready_app(conn, tmp_path)
+    conn.execute("INSERT INTO form_answers (application_id, page, question_text, field_type, answer, source, sensitive) "
+                 "VALUES ('a1', 1, 'Cover Letter', 'file', 'cover_letter', 'file', 0)")
+    conn.commit()
+    SUB.approve(conn, ["a1"], NOW)
+
+    class WithLetter(FakeAdapter):
+        def read(self, sp, data):
+            return Form(ats="greenhouse", url=URL, fields=fields() + [
+                Field(key="cl", label="Cover Letter", kind="file", widget="file", selector="#cl")])
+    import apply.adapters
+    apply.adapters.adapter_for = lambda url: WithLetter()            # restored by monkeypatch in the fixture
+    r = SUB.submit_one(conn, "a1", FakeCtx(), NOW, dry_run=True)
+    assert r["status"] == "dry_run"
+    assert next(a for a in fakes["plan"].answers if a.key == "cl").status == "blank"
+
+
+def test_waits_for_dropdowns_to_load(conn, tmp_path, fakes, monkeypatch):
+    """Saved as a choice, read as text while the page loads: read again instead of calling it a changed form."""
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    reads = {"n": 0}
+
+    def read(self, sp, data):
+        reads["n"] += 1
+        fs = fields()
+        if reads["n"] == 1:
+            fs = [Field(key=f.key, label=f.label, kind="text" if f.kind == "choice" else f.kind, widget="input",
+                        required=f.required, selector=f.selector) if f.kind == "choice" else f for f in fs]
+        return Form(ats="greenhouse", url=URL, fields=fs)
+    monkeypatch.setattr(FakeAdapter, "read", read)
+    r = SUB.submit_one(conn, "a1", FakeCtx(), NOW, dry_run=False, confirm_wait_ms=3000)
+    assert r["status"] == "submitted" and reads["n"] >= 2
+
+
+def test_only_some_systems_are_submitted_by_themselves(conn, tmp_path):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    conn.execute("UPDATE jobs SET ats = 'ashby'")
+    assert SUB.queue(conn) == ["a1"] and SUB.queue(conn, {"greenhouse"}) == []      # D71: captcha systems wait
+    conn.execute("UPDATE jobs SET ats = 'greenhouse'")
+    assert SUB.queue(conn, {"greenhouse"}) == ["a1"]
+    cfg = type("C", (), {"preferences": type("P", (), {"application": type("A", (), {"auto_submit_ats": ["greenhouse"]})()})()})()
+    assert SUB.auto_ats(cfg) == {"greenhouse"}
+
+
+# ---------------------------------------------------------------- hand-off: you click submit (D72)
+
+class HandPage(FakePage):
+    """The user clicks submit after `after` ticks; or closes the window (after=None, close_at)."""
+    def __init__(self, ctx, after=3, close_at=None):
+        super().__init__(ctx, confirms=False)
+        self.after, self.close_at, self.ticks, self.guard_seen = after, close_at, 0, []
+
+    def bring_to_front(self):
+        pass
+
+    def wait_for_timeout(self, ms):
+        self.ticks += 1
+        self.guard_seen.append((self.allowed, self.context.request_guard.allowed))
+        if self.close_at is not None and self.ticks >= self.close_at:
+            raise RuntimeError("Target page, context or browser has been closed")
+        if self.after is not None and self.ticks >= self.after:
+            self.text = "Thank you for applying to Acme Robotics!"
+
+
+class HandCtx(FakeCtx):
+    def __init__(self, **kw):
+        super().__init__()
+        self.kw = kw
+
+    def new_page(self):
+        p = HandPage(self, **self.kw)
+        self.pages.append(p)
+        return p
+
+
+@pytest.fixture
+def live(monkeypatch):
+    monkeypatch.setattr("agent.env.load_env", lambda: type("E", (), {"dry_run": False})())
+
+
+def test_handoff_fills_then_you_submit(conn, tmp_path, fakes, live):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    states = []
+    ctx = HandCtx(after=3)
+    r = SUB.handoff_one(conn, "a1", ctx, NOW, on_state=states.append)
+    page = ctx.pages[0]
+    assert r["status"] == "submitted" and states == ["waiting"]
+    assert page.clicks == 0                                           # the agent never clicks submit here
+    assert page.guard_seen[0] == (True, True)                         # locks off for your click while you have it
+    assert not ctx.request_guard.allowed                              # and back on afterwards
+    app = conn.execute("SELECT status, last_event_source FROM applications").fetchone()
+    assert app["status"] == "submitted" and app["last_event_source"] == "user"
+    assert SUB.latest_approval(conn, "a1")["consumed_at"]
+    assert SUB.handoff_one(conn, "a1", HandCtx(), NOW)["status"] == "refused"            # never twice
+
+
+def test_handoff_closed_window_keeps_the_approval(conn, tmp_path, fakes, live):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    r = SUB.handoff_one(conn, "a1", HandCtx(after=None, close_at=2), NOW)
+    assert r["status"] == "closed"
+    assert conn.execute("SELECT status FROM applications").fetchone()["status"] == "ready"
+    assert SUB.approval_state(conn, "a1") == "approved"                # open it again later
+    cancelled = SUB.handoff_one(conn, "a1", HandCtx(after=None), NOW, cancelled=lambda: True)
+    assert cancelled["status"] == "closed"
+
+
+def test_handoff_needs_an_approval_and_dry_run_off(conn, tmp_path, fakes, monkeypatch):
+    ready_app(conn, tmp_path)
+    assert SUB.handoff_one(conn, "a1", HandCtx(), NOW)["status"] == "refused"
+    SUB.approve(conn, ["a1"], NOW)
+    monkeypatch.setattr("agent.env.load_env", lambda: type("E", (), {"dry_run": True})())
+    assert SUB.handoff_one(conn, "a1", HandCtx(), NOW)["reason"] == "DRY_RUN is on"
+
+
+def test_captcha_stopped_ones_become_yours(conn, tmp_path):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    conn.execute("UPDATE jobs SET ats = 'greenhouse'")
+    SUB._log(conn, NOW, "submit_not_sent", "a1", {"why": "refused"})
+    assert SUB.queue(conn, {"greenhouse"}) == [] and SUB.by_hand(conn, {"greenhouse"}) == ["a1"]

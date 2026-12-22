@@ -283,3 +283,92 @@ def test_save_plan_writes_answers_and_questions_for_the_user(conn):
     assert len(pending) == 1 and p["question_text"] == "How did you hear about us?" and json.loads(p["options"]) == ["LinkedIn", "Other"]
     assert save_plan(conn, "a1", form, plan, NOW) == pending                    # again: replaced, not doubled
     assert conn.execute("SELECT COUNT(*) FROM form_answers WHERE application_id = 'a1'").fetchone()[0] == 3
+
+
+def test_a_confirmed_wording_is_used_while_its_entries_stay_the_same(conn):
+    from kb.store import add_alias, find_alias
+    loc = IDS["Current location (city)"]
+    add_alias(conn, [loc], "Are you currently living in the San Francisco Bay Area?", "No", NOW)
+    form = Form(ats="x", url="u", fields=[F("bay", "Are you currently living in the San Francisco Bay Area?", "choice", "radio",
+                                            options=["Yes", "No"])])
+    llm = FakeLLM()
+    p = plan_answers(form, conn, llm, JOB)
+    a = p.answers[0]
+    assert (a.value, a.source, a.kb_id, a.status) == ("No", "kb_exact", loc, "ok") and not llm.calls
+    # the entry changes (the user moved): the old answer no longer follows from it, so it is worked out again
+    conn.execute("UPDATE kb_entries SET answer = 'Oakland, California' WHERE id = ?", (loc,))
+    assert find_alias(conn, "Are you currently living in the San Francisco Bay Area?") is None
+    p = plan_answers(form, conn, FakeLLM(), JOB)
+    assert p.answers[0].status == "ask"
+
+
+def test_a_company_only_wording_is_for_that_company(conn):
+    from kb.store import add_alias, find_alias
+    loc = IDS["Current location (city)"]
+    add_alias(conn, [loc], "Which office would you prefer?", "No preference", NOW, company="Acme")
+    assert find_alias(conn, "Which office would you prefer?", "Acme").answer == "No preference"
+    assert find_alias(conn, "Which office would you prefer?", "Globex") is None
+    assert find_alias(conn, "Which office would you prefer?") is None
+
+
+def test_an_alias_needs_real_entries(conn):
+    from kb.store import add_alias
+    with pytest.raises(ValueError):
+        add_alias(conn, [99999], "Anything?", "Yes", NOW)
+    with pytest.raises(ValueError):
+        add_alias(conn, [], "Anything?", "Yes", NOW)
+
+
+@pytest.mark.parametrize("label,options,kind,want", [
+    ("I have read and agree to the Terms and Conditions", ["I agree"], "checkbox", "I agree"),
+    ("Privacy notice", ["I acknowledge", "I do not acknowledge"], "choice", "I acknowledge"),
+    ("The Mutual Arbitration Agreement is legally binding ...", ["I Agree I Have Read and Agree to the Mutual Arbitration Agreement"],
+     "choice", "I Agree I Have Read and Agree to the Mutual Arbitration Agreement"),
+    ("We may use AI notetakers. Do you consent?", ["Yes, I consent", "No, I do not consent"], "choice", "Yes, I consent"),
+    ("I certify that the information I provided is true and accurate", ["Yes", "No"], "choice", "Yes"),
+    # not agreements, or not ours to agree: never by the rule
+    ("Do you now or in the future require visa sponsorship?", ["Yes", "No"], "choice", None),
+    ("Are you legally authorized to work in the U.S.? I confirm that ...", ["Yes", "No"], "choice", None),
+    ("Are you 18 years of age or older? I certify ...", ["Yes", "No"], "choice", None),
+    ("This role requires 25% travel. Do you accept?", ["Yes", "No"], "choice", None),
+    ("What is your favourite language?", ["Python", "Go"], "choice", None),
+    ("Do you have any agreement with your current employer or any other employer that you had in the past?", ["Yes", "No"],
+     "choice", None),
+    ("Have you read our privacy notice?", ["Yes", "No"], "choice", "Yes"),
+])
+def test_required_agreements_are_agreed_by_rule(label, options, kind, want):
+    from apply.answers import consent_option
+    assert consent_option(F("k", label, kind, "radio", options=options)) == want
+    assert consent_option(F("k", label, kind, "radio", required=False, options=options)) is None   # optional: blank (D54)
+
+
+def test_demographics_not_in_the_kb_are_declined():
+    from apply.answers import decline_option
+    f = F("t", "Do you identify as transgender?", "choice", "radio", options=["Yes", "No", "I don't wish to answer"])
+    assert decline_option(f) == "I don't wish to answer"
+    assert decline_option(F("t", "Do you identify as transgender?", "choice", "radio", options=["Yes", "No"])) is None
+    assert decline_option(F("t", "I identify as transgender:", "multi_choice", "checkboxes", section="Voluntary EEOC Demographics",
+                            options=["No", "Yes", "I don't wish to answer"])) == "I don't wish to answer"
+    assert decline_option(F("s", "Do you require sponsorship?", "choice", "radio", options=["Yes", "No", "Prefer not to say"])) is None
+
+
+def test_plan_uses_the_rules(conn):
+    form = Form(ats="x", url="u", fields=[
+        F("terms", "I agree to the terms of service", "checkbox", "checkbox", options=["I agree"]),
+        F("trans", "Do you identify as transgender?", "choice", "radio", options=["Yes", "No", "Decline to self-identify"])])
+    p = plan_answers(form, conn, FakeLLM(form_match={"matches": []}), JOB)
+    assert [(a.value, a.source, a.status) for a in p.answers] == [("I agree", "rule", "ok"), ("Decline to self-identify", "rule", "ok")]
+    assert p.review_level() == "direct"
+
+
+def test_transcript_attached_when_on_file(conn, monkeypatch, tmp_path):
+    import apply.answers
+    t = tmp_path / "transcript.pdf"
+    t.write_bytes(b"%PDF transcript")
+    monkeypatch.setattr(apply.answers, "transcript_path", lambda: t)
+    form = Form(ats="greenhouse", url="u", fields=[
+        F("tr", "Please upload a copy of your unofficial transcript.", kind="file", widget="file"),
+        F("ws", "Upload your best work sample", kind="file", widget="file")])
+    plan = plan_answers(form, conn, FakeLLM(), JOB, FACTS)
+    assert (plan.get("tr").value, plan.get("tr").source, plan.get("tr").status) == ("transcript", "file", "ok")
+    assert plan.get("ws").status == "ask"                     # other files are still the user's to give

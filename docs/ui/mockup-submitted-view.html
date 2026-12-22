@@ -1,0 +1,54 @@
+<!doctype html><html lang=zh><head><meta charset=utf-8><title>效果图：已提交的申请，一键看交了什么</title>
+<link rel="stylesheet" href="../../web/static/app.css">
+<style>
+body{margin:0;background:var(--bg)}
+.wrap{display:flex;gap:24px;padding:24px;align-items:flex-start}
+.note{max-width:420px;font-size:13px;line-height:20px;color:var(--text)}
+.note b{font-weight:600}
+.drawer.static{position:static;transform:none;width:480px;min-height:900px;box-shadow:0 2px 12px rgba(0,0,0,.25)}
+.list.files{display:block}.list.files .row{display:grid;grid-template-columns:1fr auto;width:auto}.list.files .link{white-space:nowrap}
+.shot{margin-top:8px;height:150px;background:var(--bg);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;color:var(--text-2);font-size:13px}
+.more-link{display:block;padding:10px 16px;color:var(--link);font-size:13px;border-top:1px solid var(--border);background:var(--layer)}
+</style></head><body>
+<div class="wrap">
+<div class="note"><p><b>效果图：已提交的申请，点开就能看到当时交了什么（DV Trading 是真的已提交，答案是示例）。</b></p>
+<p>在“我的申请”里点任何一份已提交的申请，右边面板直接显示：</p>
+<ul><li>谁什么时候交的（agent 自动交 / 你在窗口里点的），你什么时候批准的</li>
+<li>交上去的简历和 cover letter，点“打开”看 PDF</li>
+<li>每道题填的答案，全部列出来，不用再点</li>
+<li>提交后的确认页截图</li></ul>
+<p>“今天”页、批准页里已提交的那一行，点公司名也会打开这个面板。</p></div>
+
+<aside class="drawer static">
+  <div class="d-head"><div><div class="co">DV Trading</div><div>AI Engineer Intern - Summer 2027</div><div class="small">Chicago · 实习 · Greenhouse</div></div><button class="x">✕</button></div>
+  <div class="d-body">
+    <div><span class="tag t-green">已提交</span> <span class="small">12/21 04:07 agent 自动提交 · 你 12/21 01:09 批准 · 确认信 04:09 已收到</span></div>
+
+    <h4>交上去的材料</h4>
+    <div class="list files">
+      <div class="row"><span>简历 <span class="small">Hao_Kang_Resume_DVTrading.pdf · 按岗位微调了 2 处</span></span><a class="link" href="#">打开</a></div>
+      <div class="row"><span>Cover letter <span class="small">Hao_Kang_Cover_Letter_DVTrading.pdf</span></span><a class="link" href="#">打开</a></div>
+    </div>
+
+    <h4>填的答案 <span class="small">18 题</span></h4>
+    <div class="list">
+      <div class="row kv"><span class="small">First Name</span><span>Hao</span></div>
+      <div class="row kv"><span class="small">Last Name</span><span>Kang</span></div>
+      <div class="row kv"><span class="small">Email</span><span>（你的邮箱）</span></div>
+      <div class="row kv"><span class="small">LinkedIn Profile</span><span>linkedin.com/in/…</span></div>
+      <div class="row kv"><span class="small">Are you legally authorized to work in the United States?</span><span>Yes</span></div>
+      <div class="row kv"><span class="small">Will you now or in the future require sponsorship?</span><span>Yes</span></div>
+      <div class="row kv"><span class="small">When can you start?</span><span>June 2027</span></div>
+      <div class="row kv"><span class="small">Why DV Trading?</span><span>I want to build AI tools that traders rely on every day…</span></div>
+      <div class="row kv"><span class="small">How did you hear about us?</span><span>LinkedIn</span></div>
+      <div class="row kv"><span class="small">Gender</span><span>Male</span></div>
+      <div class="row kv"><span class="small">……其余 8 题同样直接列出</span><span></span></div>
+    </div>
+
+    <h4>确认页截图</h4>
+    <div class="shot">（Greenhouse 确认页截图，点开看大图）</div>
+  </div>
+  <div class="d-foot"><a class="btn grow" href="#">打开岗位页</a></div>
+</aside>
+</div>
+</body></html>

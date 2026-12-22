@@ -133,7 +133,10 @@ class SafePage:
 
     def __init__(self, page, job_url: str, shots_dir: Path | None = None):
         self.page, self.job_url, self.shots_dir = page, job_url, shots_dir
-        self._shot = 0
+        self._shot = 0                                   # numbering goes on after the folder's last screenshot
+        if shots_dir is not None and Path(shots_dir).is_dir():
+            nums = [int(m.group(1)) for f in Path(shots_dir).glob("*.png") if (m := re.match(r"(\d+)_", f.name))]
+            self._shot = max(nums, default=0)
 
     # ------------------------------------------------ navigation
     def goto(self, url: str, **kw):

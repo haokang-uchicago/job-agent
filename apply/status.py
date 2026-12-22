@@ -78,7 +78,8 @@ def open_questions(conn, app_id: str | None = None) -> list[dict]:
     """Open questions from applications, the same question asked by several applications given once
     (answering one answers the others, apply.prepare.answered)."""
     rows = conn.execute(
-        """SELECT p.id, p.question_text, p.description, p.section, p.field_type, p.options, p.application_id, p.asked_at, a.job_id, j.company, j.title
+        """SELECT p.id, p.question_text, p.description, p.section, p.field_type, p.options, p.application_id, p.asked_at, p.suggestion,
+                  a.job_id, j.company, j.title
            FROM kb_pending p JOIN applications a ON a.id = p.application_id JOIN jobs j ON j.id = a.job_id
            WHERE p.answered_at IS NULL ORDER BY p.asked_at, p.id""").fetchall()
     groups: dict[str, dict] = {}
@@ -93,8 +94,13 @@ def open_questions(conn, app_id: str | None = None) -> list[dict]:
                                "field_type": r["field_type"] or "text", "options": opts,
                                "sensitive": looks_sensitive(r["question_text"]) or looks_sensitive((r["description"] or "")[:200]),
                                "apps": [],
-                               "company_default": False}
+                               "company_default": False, "suggestion": None}
         g["ids"].append(r["id"])
+        if g["suggestion"] is None and r["suggestion"]:   # recommended answers to pick from (D65, apply/suggest.py)
+            try:
+                g["suggestion"] = json.loads(r["suggestion"])
+            except ValueError:
+                pass
         g["apps"].append({"application_id": r["application_id"], "job_id": r["job_id"], "company": r["company"], "title": r["title"]})
         if r["company"] and normalize(r["company"]) and normalize(r["company"]) in key:
             g["company_default"] = True              # names this one company (or its explanation does): kept for it by default
