@@ -9,7 +9,7 @@
 **开工前按顺序读：**
 
 1. `docs/DESIGN.md`：完整设计，所有决定都在里面（做什么）。
-2. `docs/讨论记录.md`：规划对话的整理，每个决定的理由、被否决的方案、用户偏好（为什么）。
+2. `docs/discussion-notes.md`：规划对话的整理，每个决定的理由、被否决的方案、用户偏好（为什么）。
 3. `docs/diagrams/` 四张图：系统架构、每日流程、申请状态流、提交安全闸门。
 4. `docs/ui/dashboard-carbon.html`：已确认的界面布局和视觉（示例数据）；`dashboard-wireframe.html` 是带设计说明的线框版。
 5. `config/*.yaml`：方向、偏好、来源（含旧版 229 个公司 slug 和 round-01 解析结果）、模型、时间表的初稿。

@@ -8,7 +8,7 @@
 - `docs/DESIGN.md`：完整设计，我们讨论定下的所有内容都在这里。
 - `docs/diagrams/`：四张逻辑图。
 - `docs/ui/dashboard-carbon.html`：确认过的界面样子（示例数据）。
-- `docs/讨论记录.md`：我们整段规划对话的整理，每个决定为什么这样定都在里面。
+- `docs/discussion-notes.md`：我们整段规划对话的整理，每个决定为什么这样定都在里面。
 - `docs/ui/`：风格预览 dashboard-carbon.html、线框图 dashboard-wireframe.html、首页截图。
 - `docs/PROGRESS.md`：开发进度表，Claude Code 每完成一个阶段会更新。
 - `config/`：采集方向、求职偏好、岗位来源（旧版的 229 个公司已经整理好）、模型、时间表。带 TODO 的地方需要你确认。

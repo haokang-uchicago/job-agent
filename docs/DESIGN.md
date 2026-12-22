@@ -1,6 +1,6 @@
 # job-agent 设计文档
 
-版本 1.0，2026-11-07。来源：用户和 Claude 在 claude.ai 上的规划对话。这份文档是开发的唯一依据，有变化就更新这里，并在第 1 节追加一条决定记录。每个决定的理由和讨论过程见 `docs/讨论记录.md`。
+版本 1.0，2026-11-07。来源：用户和 Claude 在 claude.ai 上的规划对话。这份文档是开发的唯一依据，有变化就更新这里，并在第 1 节追加一条决定记录。每个决定的理由和讨论过程见 `docs/discussion-notes.md`。
 
 ---
 
@@ -104,7 +104,7 @@
 
 ## 2. 整体架构
 
-见 `docs/diagrams/1-系统架构.png`。
+见 `docs/diagrams/1-architecture.png`。
 
 ```
 外部来源 ──> Agent 程序（Python，用户电脑上）──> 两个界面
@@ -129,7 +129,7 @@
 ```
 job-agent/
 ├─ CLAUDE.md
-├─ 开始使用.md                   # 给用户看的操作步骤
+├─ GETTING_STARTED.md                   # 给用户看的操作步骤
 ├─ .env.example / .env          # .env 不进 git
 ├─ config/
 │  ├─ directions.yaml           # 采集方向
@@ -158,7 +158,7 @@ job-agent/
 ├─ reference/job-search-v1/     # 旧系统，只读
 └─ docs/
    ├─ DESIGN.md
-   ├─ 讨论记录.md
+   ├─ discussion-notes.md
    ├─ PROGRESS.md
    ├─ diagrams/                 # 四张逻辑图
    └─ ui/                       # dashboard-carbon.html（风格预览）、dashboard-wireframe.html、preview-today.png
@@ -248,7 +248,7 @@ tasks:
 
 ## 6. 申请状态流
 
-见 `docs/diagrams/3-申请状态流.png`。
+见 `docs/diagrams/3-application-states.png`。
 
 | 状态 | 含义 | 由谁进入 |
 |---|---|---|
@@ -374,7 +374,7 @@ Tailscale：用户的 Windows（运行 agent）、Mac、手机加入同一网络
 
 ## 9. 安全
 
-见 `docs/diagrams/4-提交安全闸门.png`。
+见 `docs/diagrams/4-submit-gate.png`。
 
 ### 9.1 提交闸门（`apply/submit.py`）
 
