@@ -66,6 +66,11 @@ def _link_folder(conn, job_id: str, app_id: str) -> None:
     conn.execute("UPDATE documents SET application_id = ? WHERE application_id IS NULL AND path LIKE ?", (app_id, rel + "%"))
 
 
+def _approval(conn, app_id: str) -> str:
+    from apply.submit import approval_state
+    return approval_state(conn, app_id)
+
+
 def pending_rows(conn) -> list[sqlite3.Row]:
     cats = ",".join(f"'{c}'" for c in APP_EVENTS)
     return conn.execute(
@@ -95,6 +100,8 @@ def make_router(db_path: Path, now: Callable[[], datetime], gmail_factory: Calla
                 "by_email": a["last_event_source"] == "email",
                 "summary": _summary(last["summary"]) if last else None, "deadline": last["deadline"] if last else None,
                 "gmail": gmail_link(last["gmail_id"], account) if last else None,
+                "prepared_at": a["prepared_at"],
+                "approval": _approval(conn, a["id"]) if a["status"] == "ready" else None,
             })
         return out
 

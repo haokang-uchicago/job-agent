@@ -31,6 +31,8 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from apply.email_code import asks_for_code
+
 from agent.paths import ROOT
 
 log = logging.getLogger("job-agent.submit")
@@ -145,9 +147,11 @@ def queue(conn: sqlite3.Connection, only_ats=None) -> list[str]:
 
 
 def _not_sent_before(conn, app_id: str) -> bool:
-    """An earlier automatic submit was stopped by the site (a captcha): from now on it is yours to click (D72)."""
-    return conn.execute("SELECT 1 FROM action_log WHERE application_id = ? AND action = 'submit_not_sent'",
-                        (app_id,)).fetchone() is not None
+    """An earlier automatic submit was stopped by the site (a captcha): from now on it is yours to click (D72).
+    A stop where Greenhouse only asked for its emailed code does not count: the agent reads that code now (D79)."""
+    rows = conn.execute("SELECT detail FROM action_log WHERE application_id = ? AND action = 'submit_not_sent'",
+                        (app_id,)).fetchall()
+    return any(not asks_for_code(r["detail"] or "") for r in rows)
 
 
 def by_hand(conn: sqlite3.Connection, only_ats=None) -> list[str]:
@@ -466,8 +470,58 @@ def _mark_submitted(conn, app_id: str, now: datetime, approval, form_url: str, p
     conn.commit()
 
 
+def _click_and_watch(page, button, guard, sp, start: str, confirm_wait_ms: int):
+    """Click submit with the guard open, then wait for a confirmation page or the site's answer."""
+    watch = SubmitWatch()
+    page.on("request", watch.on_request)
+    page.on("response", watch.on_response)
+    page.on("requestfailed", watch.on_failed)
+    ok = False
+    try:
+        page.evaluate("window.__agentSubmitAllowed = true")
+        if guard is not None:
+            guard.allowed = True
+        button.click()
+        waited, after = 0, None
+        while waited < confirm_wait_ms:
+            sp.wait(1000)
+            waited += 1000
+            if _confirmed(page, start):
+                ok = True
+                break
+            if watch.settled():                       # the site answered: a few seconds more for its page
+                after = waited if after is None else after
+                if waited - after >= 5000:
+                    break
+    finally:
+        if guard is not None:
+            guard.allowed = False
+        try:
+            page.evaluate("window.__agentSubmitAllowed = false")
+        except Exception:
+            pass
+    return ok, watch
+
+
+def _enter_code(page, code: str) -> bool:
+    """Type the emailed code into Greenhouse's eight one-character boxes (#security-input-0..7)."""
+    try:
+        first = page.locator("#security-input-0")
+        first.wait_for(state="visible", timeout=15000)
+        first.click()
+        page.keyboard.type(code, delay=80)                # each box moves the focus on by itself
+        boxes = [page.locator(f"#security-input-{i}") for i in range(len(code))]
+        if "".join(b.input_value() for b in boxes) != code:
+            for b, ch in zip(boxes, code):                # fallback: one box at a time
+                b.fill(ch)
+        return "".join(b.input_value() for b in boxes) == code
+    except Exception:
+        log.exception("could not enter the emailed code")
+        return False
+
+
 def submit_one(conn: sqlite3.Connection, app_id: str, ctx, now: datetime, dry_run: bool | None = None,
-               confirm_wait_ms: int = 90000) -> dict:
+               confirm_wait_ms: int = 90000, code_reader=None) -> dict:
     """Submit one approved application in an open guarded browser context (from apply.browser).
     Returns {"status": submitted | dry_run | refused | needs_takeover | not_sent | unconfirmed, "reason"}."""
     from agent.env import load_env
@@ -482,6 +536,7 @@ def submit_one(conn: sqlite3.Connection, app_id: str, ctx, now: datetime, dry_ru
     takeover = _taker(conn, app_id, now, "submit", "submit_needs_takeover")
     page = ctx.new_page()
     guard = getattr(ctx, "request_guard", None)
+    clicked = False
     try:
         try:
             sp, form, shot = _open_filled(conn, app_id, page, job, files, takeover, "before_submit")
@@ -503,34 +558,31 @@ def submit_one(conn: sqlite3.Connection, app_id: str, ctx, now: datetime, dry_ru
             return takeover("no submit button found on the page", shot)
         _log(conn, now, "submit_clicked", app_id, {"approval": approval["id"], "form": form.url})
         conn.commit()                                     # written before the click: check 3 holds even if we crash
+        clicked = True
         start = page.url
-        watch = SubmitWatch()
-        page.on("request", watch.on_request)
-        page.on("response", watch.on_response)
-        page.on("requestfailed", watch.on_failed)
-        try:
-            page.evaluate("window.__agentSubmitAllowed = true")
-            if guard is not None:
-                guard.allowed = True
-            button.click()
-            ok, waited, after = False, 0, None
-            while waited < confirm_wait_ms:
-                sp.wait(1000)
-                waited += 1000
-                if _confirmed(page, start):
-                    ok = True
-                    break
-                if watch.settled():                       # the site answered: a few seconds more for its page
-                    after = waited if after is None else after
-                    if waited - after >= 5000:
-                        break
-        finally:
-            if guard is not None:
-                guard.allowed = False
-            try:
-                page.evaluate("window.__agentSubmitAllowed = false")
-            except Exception:
-                pass
+        ok, watch = _click_and_watch(page, button, guard, sp, start, confirm_wait_ms)
+        verdict, note = watch.verdict()
+        if not ok and verdict == "refused" and asks_for_code(note) and code_reader is not None:
+            # D79: Greenhouse emailed a code to the form's address (the user's Gmail); read it and enter it
+            code = code_reader(job["company"], datetime.now(now.tzinfo), sp.wait)
+            if not code:
+                r = takeover("not sent: Greenhouse asked for the code it emailed, and none came within 3 minutes; "
+                             "approve it again to retry, or apply by hand", _shot(sp, "submit_no_code"))
+                _log(conn, now, "submit_not_sent", app_id, {"approval": approval["id"], "why": "no emailed code"})
+                conn.commit()
+                return {**r, "status": "not_sent"}
+            if not _enter_code(page, code):
+                r = takeover("not sent: Greenhouse asked for the emailed code but its boxes could not be filled; "
+                             "approve it again to retry, or apply by hand", _shot(sp, "submit_no_code"))
+                _log(conn, now, "submit_not_sent", app_id, {"approval": approval["id"], "why": "code boxes not found"})
+                conn.commit()
+                return {**r, "status": "not_sent"}
+            _log(conn, now, "submit_clicked", app_id, {"approval": approval["id"], "form": form.url, "with_emailed_code": True})
+            conn.commit()
+            button = _submit_button(page)
+            if button is None:
+                return takeover("entered the emailed code, then found no submit button", _shot(sp, "submit_no_code"))
+            ok, watch = _click_and_watch(page, button, guard, sp, start, confirm_wait_ms)
         verdict, note = watch.verdict()
         if not ok and verdict == "accepted":
             ok = True                                     # the site took it; it just showed no thank-you page
@@ -549,6 +601,14 @@ def submit_one(conn: sqlite3.Connection, app_id: str, ctx, now: datetime, dry_ru
         _mark_submitted(conn, app_id, now, approval, form.url, page.url, done_shot, note, by="agent")
         return {"status": "submitted", "reason": None}
     except Exception as e:
+        if not clicked and window_closed(e):
+            # the window was closed before the click (often by hand): nothing was sent, so the approval stays
+            # and the application waits for the next round instead of going to takeover (D77)
+            conn.execute("UPDATE approvals SET consumed_at = NULL WHERE id = ?", (approval["id"],))
+            _log(conn, now, "submit_interrupted", app_id, {"approval": approval["id"], "why": str(e)[:200]})
+            conn.commit()
+            log.info("submit %s: window closed before the click, will retry", app_id[:8])
+            return {"status": "interrupted", "reason": "the browser window was closed before submitting"}
         log.exception("submit failed for %s", app_id)
         return takeover(f"stopped: {type(e).__name__}: {str(e)[:200]}")
     finally:
@@ -556,6 +616,11 @@ def submit_one(conn: sqlite3.Connection, app_id: str, ctx, now: datetime, dry_ru
             page.close()
         except Exception:
             pass
+
+
+def window_closed(e: BaseException) -> bool:
+    """True when Playwright failed because the page, context or browser was closed."""
+    return type(e).__name__ == "TargetClosedError" or "has been closed" in str(e)
 
 
 # ---------------------------------------------------------------- hand-off: you click submit (D72)
@@ -672,8 +737,29 @@ def _shot(sp, name: str) -> Path | None:
 RUNNING: dict[str, str] = {}      # {app_id: step} -- the one being submitted now, for the dashboard
 
 
+def gmail_code_reader(cfg):
+    """Reads Greenhouse's emailed code from Gmail (D79); None when Gmail is not connected."""
+    from zoneinfo import ZoneInfo
+    from agent.env import load_env
+    from apply.email_code import find_code
+    from mail.gmail import Gmail, token_provider
+    token_file = load_env().gmail_token_file
+    if not Path(token_file).exists():
+        return None
+    gmail, tz = Gmail(token_provider(token_file)), ZoneInfo(cfg.schedule.timezone)
+    return lambda company, since, wait: find_code(gmail, company, since, tz, wait)
+
+
+def fresh_browser(**kw):
+    """A guarded browser with a new, empty profile (D78). The agent's long-lived profile picked up state from
+    earlier submissions that made Greenhouse's dropdowns fail to fill again; a submission needs no saved login."""
+    import tempfile
+    from apply.browser import browser
+    return browser(profile_dir=Path(tempfile.mkdtemp(prefix="job-agent-submit-")), **kw)
+
+
 def run(conn: sqlite3.Connection, cfg, now, open_browser=None, stop=None, dry_run: bool | None = None,
-        only_ats: set[str] | None = None, limit: int | None = None) -> list[dict]:
+        only_ats: set[str] | None = None, limit: int | None = None, code_reader=None) -> list[dict]:
     """Submit every approved application, one after another, best score first. Stops when paused.
     only_ats / limit: just some of them (the `submit` command, to try a few first)."""
     def pick() -> list[str]:
@@ -682,8 +768,9 @@ def run(conn: sqlite3.Connection, cfg, now, open_browser=None, stop=None, dry_ru
     if not order:
         return []
     if open_browser is None:
-        from apply.browser import browser
-        open_browser = browser
+        open_browser = fresh_browser
+    if code_reader is None:
+        code_reader = gmail_code_reader(cfg)
     results, done = [], set()
     with open_browser(visible=cfg.preferences.application.fill_visible) as ctx:
         while True:
@@ -696,10 +783,12 @@ def run(conn: sqlite3.Connection, cfg, now, open_browser=None, stop=None, dry_ru
             done.add(app_id)
             RUNNING[app_id] = "submitting"
             try:
-                r = submit_one(conn, app_id, ctx, now(), dry_run=dry_run)
+                r = submit_one(conn, app_id, ctx, now(), dry_run=dry_run, code_reader=code_reader)
             finally:
                 RUNNING.pop(app_id, None)
             r["application_id"] = app_id
             results.append(r)
             log.info("submit %s: %s %s", app_id[:8], r["status"], r.get("reason") or "")
+            if r["status"] == "interrupted":
+                break                                     # the window was closed: try again next round (D77)
     return results

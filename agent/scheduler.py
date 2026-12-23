@@ -176,6 +176,26 @@ PREPARE_CHECK = timedelta(minutes=10)
 SUGGEST_PER_CHECK = 24
 
 
+SUBMIT_TIMEOUT_S = 2 * 60 * 60     # a long queue with emailed codes still ends well within this
+
+
+def submit_in_subprocess(db_path: Path, only: set[str] | None) -> list[str]:
+    """D80: submit approved applications in a separate `python -m agent submit` process, through the same
+    apply/submit.py run (all five checks). Inside the long-running agent process the browser was several times
+    slower: dropdowns and uploads did not go in and a run hung after the click; the same code in its own process
+    fills a form in under a minute. Returns the result lines (application id prefix, status, reason)."""
+    import subprocess
+    import sys
+    cmd = [sys.executable, "-m", "agent", "submit", "--db", str(db_path), "--stop-when-paused"]
+    if only:
+        cmd += ["--only", ",".join(sorted(only))]
+    p = subprocess.run(cmd, cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True,
+                       timeout=SUBMIT_TIMEOUT_S)
+    if p.returncode != 0:
+        log.error("submit process exited with %s: %s", p.returncode, (p.stderr or "")[-1500:])
+    return [ln.strip() for ln in (p.stdout or "").splitlines()[1:] if ln.strip()]   # first line: the count
+
+
 def prepare_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
     """D69 then D4 / D56: submit every approved application, then prepare every eligible new job (and
     every application whose questions were answered), best score first. Runs every few minutes, so new jobs from a collection are picked up right after it."""
@@ -194,7 +214,7 @@ def prepare_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
         if paused():
             return
         llm = _LazyLLM(cfg, db_path)
-        from apply.submit import auto_ats, queue as submit_queue, run as submit_run
+        from apply.submit import auto_ats, queue as submit_queue
         only = auto_ats(cfg)                          # D71: only these systems by itself (captchas elsewhere)
 
         def approved_waiting() -> bool:
@@ -206,12 +226,13 @@ def prepare_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
         while True:
             # approved applications first (D69): same thread, one browser at a time; preparing stops after the
             # application it is on as soon as something is approved, so a click is acted on within minutes
-            try:
-                sent = submit_run(conn, cfg, lambda: datetime.now(tz), stop=paused, only_ats=only)
-                if sent:
-                    log.info("submit done: %s", ", ".join(f"{r['application_id'][:8]} {r['status']}" for r in sent))
-            except Exception:
-                log.exception("submitting failed")
+            if approved_waiting():
+                try:
+                    sent = submit_in_subprocess(db_path, only)
+                    if sent:
+                        log.info("submit done: %s", "; ".join(sent))
+                except Exception:
+                    log.exception("submitting failed")
             if paused():
                 return
             done = run_queue(conn, cfg, lambda: datetime.now(tz), llm, stop=lambda: paused() or approved_waiting())

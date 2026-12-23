@@ -165,3 +165,17 @@ def test_gmail_failure_does_not_block_the_undo(env, tmp_path):
     c2 = TestClient(create_app(CFG, db_path=db, now=lambda: NOW, gmail_factory=boom))
     r = c2.post(f"/api/apps/{app_id(c2)}/undo").json()
     assert r["status"] == "submitted" and r["gmail_error"] == "RuntimeError"
+
+
+def test_filled_cards_carry_fill_date_and_approval(env):
+    """The Filled column (D76) shows when a ready application was filled and whether it is approved."""
+    client, db, _ = env
+    with closing(connect(db)) as c:
+        job = c.execute("SELECT id FROM jobs WHERE company = 'Acme'").fetchone()["id"]
+        c.execute("INSERT INTO applications (id, job_id, status, prepared_at, content_hash, last_event_at) "
+                  "VALUES ('r1', ?, 'ready', '2026-11-08T19:00:00-06:00', 'h', '2026-11-08T19:00:00-06:00')", (job,))
+        c.commit()
+    apps = {a["id"]: a for a in client.get("/api/apps").json()["active"]}
+    assert apps["r1"]["prepared_at"] == "2026-11-08T19:00:00-06:00"
+    assert apps["r1"]["approval"] == "none"
+    assert apps[app_id(client)]["approval"] is None        # only ready applications get an approval state

@@ -139,3 +139,55 @@ def test_email_slot_needs_a_successful_run(db):
 
 def test_default_agent_has_both_tasks(db):
     assert set(Agent(CFG, db_path=db).tasks) == {"collect", "email"}
+
+
+def test_submit_runs_in_its_own_process(monkeypatch, tmp_path):
+    """D80: the agent submits through `python -m agent submit` in a separate process, stopping when paused."""
+    import subprocess
+    from agent import scheduler as S
+
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"], seen["cwd"] = cmd, kw.get("cwd")
+        return subprocess.CompletedProcess(cmd, 0, stdout="2 approved and waiting; submitting all (greenhouse)\n"
+                                                          "4c7bf174 submitted \nffc47a18 not_sent no code\n", stderr="")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    out = S.submit_in_subprocess(tmp_path / "agent.db", {"greenhouse"})
+    assert out == ["4c7bf174 submitted", "ffc47a18 not_sent no code"]
+    assert seen["cmd"][1:4] == ["-m", "agent", "submit"]
+    assert "--stop-when-paused" in seen["cmd"]
+    assert seen["cmd"][seen["cmd"].index("--db") + 1] == str(tmp_path / "agent.db")
+    assert seen["cmd"][seen["cmd"].index("--only") + 1] == "greenhouse"
+
+
+def test_submit_process_failure_is_logged_not_raised(monkeypatch, tmp_path, caplog):
+    import subprocess
+    from agent import scheduler as S
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="boom"))
+    with caplog.at_level("ERROR"):
+        assert S.submit_in_subprocess(tmp_path / "agent.db", None) == []
+    assert "boom" in caplog.text
+
+
+def test_submit_command_stops_on_pause_only_when_asked(monkeypatch, tmp_path):
+    import agent.__main__ as M
+    import apply.submit as SUB
+    db = tmp_path / "agent.db"
+    init_db(db)
+    got = []
+
+    def fake_run(conn, cfg, now, **kw):
+        stop = kw["stop"]
+        if stop is None:
+            got.append(None)
+            return []
+        before = stop()
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('paused', 'true')")
+        conn.commit()
+        got.append((before, stop()))
+        return []
+    monkeypatch.setattr(SUB, "run", fake_run)
+    M.cmd_submit("greenhouse", None, str(db))
+    M.cmd_submit("greenhouse", None, str(db), stop_when_paused=True)
+    assert got == [None, (False, True)]

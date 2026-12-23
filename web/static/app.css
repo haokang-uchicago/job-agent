@@ -112,7 +112,7 @@ input::placeholder,textarea::placeholder{color:var(--ph)}
 select:focus,input:focus,textarea:focus{outline:2px solid var(--focus);outline-offset:-2px}
 
 /* ---------- kanban ---------- */
-.board{display:grid;grid-template-columns:repeat(5,minmax(190px,1fr));gap:16px;overflow-x:auto;padding-bottom:8px}
+.board{display:grid;grid-template-columns:repeat(6,minmax(170px,1fr));gap:16px;overflow-x:auto;padding-bottom:8px}
 .col{background:var(--layer);padding:16px 12px;min-height:300px}
 .col h3{font-size:14px;margin:0 4px 16px;display:flex;justify-content:space-between}
 .card{background:var(--bg);padding:16px;margin-bottom:8px;cursor:grab;border-left:3px solid transparent}
@@ -469,3 +469,7 @@ a.btn{text-decoration:none}
 .own-text .pl-slot:empty{display:none}
 .own-text .pl-btn{display:flex;justify-content:flex-end}
 .own-text .btn.ai{min-height:32px}
+.board .col-go{width:100%;margin:-4px 0 10px}
+.ap-focus{margin:0 0 12px;padding:10px 14px;background:var(--layer);border-left:3px solid var(--interactive);font-size:14px}
+.ap-focus[hidden]{display:none}
+.ap.focus{box-shadow:inset 3px 0 0 var(--interactive)}

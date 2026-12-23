@@ -532,3 +532,138 @@ def test_captcha_stopped_ones_become_yours(conn, tmp_path):
     conn.execute("UPDATE jobs SET ats = 'greenhouse'")
     SUB._log(conn, NOW, "submit_not_sent", "a1", {"why": "refused"})
     assert SUB.queue(conn, {"greenhouse"}) == [] and SUB.by_hand(conn, {"greenhouse"}) == ["a1"]
+
+
+class TargetClosedError(Exception):
+    pass
+
+
+def test_window_closed_before_click_keeps_approval(conn, tmp_path, fakes, monkeypatch):
+    """D77: closing the agent's window before the click sends nothing, so the application stays approved."""
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+
+    def closed(page):
+        raise TargetClosedError("Page.evaluate: Target page, context or browser has been closed")
+    monkeypatch.setattr(SUB, "_submit_button", closed)
+    r = SUB.submit_one(conn, "a1", FakeCtx(), NOW, dry_run=False)
+    assert r["status"] == "interrupted"
+    assert conn.execute("SELECT status FROM applications WHERE id = 'a1'").fetchone()[0] == "ready"
+    assert SUB.approval_state(conn, "a1") == "approved"
+    acts = [x[0] for x in conn.execute("SELECT action FROM action_log WHERE application_id = 'a1'")]
+    assert "submit_interrupted" in acts and "submit_clicked" not in acts
+
+
+def test_window_closed_after_click_still_goes_to_you(conn, tmp_path, fakes, monkeypatch):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+
+    class Boom(FakeButton):
+        def click(self):
+            raise TargetClosedError("Target page, context or browser has been closed")
+    monkeypatch.setattr(SUB, "_submit_button", lambda page: Boom(page))
+    r = SUB.submit_one(conn, "a1", FakeCtx(), NOW, dry_run=False)
+    assert r["status"] == "needs_takeover"                             # it may have gone out: never retried by itself
+
+
+def test_submit_run_uses_a_fresh_profile(monkeypatch):
+    """D78: every submit round opens a browser with a new, empty profile, not the agent's long-lived one."""
+    from apply.browser import PROFILE_DIR
+    seen = {}
+
+    def fake_browser(profile_dir, **kw):
+        seen["dir"] = profile_dir
+        return "ctx"
+    monkeypatch.setattr("apply.browser.browser", fake_browser)
+    assert SUB.fresh_browser(visible=False) == "ctx"
+    assert seen["dir"] != PROFILE_DIR and seen["dir"].exists() and not any(seen["dir"].iterdir())
+
+
+# ---------------------------------------------------------------- the emailed Greenhouse code (D79)
+
+CAPTCHA_428 = '{"code":"captcha-failed","message":"Oops! We were unable to verify your Captcha response.","security_code_recipient":"x@example.com"}'
+
+
+class CodeButton(FakeButton):
+    """First click: Greenhouse refuses and emails a code. A click after the code is entered goes through."""
+    entered = []
+
+    def click(self):
+        assert self.page.allowed and self.page.context.request_guard.allowed
+        self.page.clicks += 1
+        req = FakeReq()
+        self.page.fire("request", req)
+        if CodeButton.entered:
+            self.page.fire("response", FakeResp(req, 200, '{"ok":true}'))
+            self.page.text = "Thank you for applying to Acme Robotics!"
+        else:
+            self.page.fire("response", FakeResp(req, 428, CAPTCHA_428))
+
+
+def _code_setup(conn, tmp_path, monkeypatch):
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    CodeButton.entered = []
+    monkeypatch.setattr(SUB, "_submit_button", lambda page: CodeButton(page))
+    monkeypatch.setattr(SUB, "_enter_code", lambda page, code: CodeButton.entered.append(code) or True)
+
+
+def test_emailed_code_is_read_and_entered(conn, tmp_path, fakes, monkeypatch):
+    _code_setup(conn, tmp_path, monkeypatch)
+    asked = []
+    r = SUB.submit_one(conn, "a1", FakeCtx(confirms=False), NOW, dry_run=False, confirm_wait_ms=10000,
+                       code_reader=lambda company, since, wait: asked.append(company) or "K7Q2M9XZ")
+    assert r["status"] == "submitted" and asked == ["Acme Robotics"] and CodeButton.entered == ["K7Q2M9XZ"]
+    logs = [json.loads(d) for (d,) in conn.execute("SELECT detail FROM action_log WHERE application_id = 'a1'")]
+    assert not any("K7Q2M9XZ" in json.dumps(d) for d in logs)                   # the code itself is never logged
+
+
+def test_no_emailed_code_means_not_sent(conn, tmp_path, fakes, monkeypatch):
+    _code_setup(conn, tmp_path, monkeypatch)
+    r = SUB.submit_one(conn, "a1", FakeCtx(confirms=False), NOW, dry_run=False, confirm_wait_ms=10000,
+                       code_reader=lambda company, since, wait: None)
+    assert r["status"] == "not_sent" and CodeButton.entered == []
+    assert conn.execute("SELECT status FROM applications WHERE id = 'a1'").fetchone()[0] == "needs_takeover"
+
+
+def test_extract_code():
+    from apply.email_code import asks_for_code, extract_code
+    assert extract_code("Copy and paste this security code into the security code field on your application: "
+                        "Ab3dE7gH\nThis code expires in 24 hours.") == "Ab3dE7gH"
+    assert extract_code("Your code is K7Q2M9XZ") == "K7Q2M9XZ"
+    assert extract_code("Thank you for applying to Acme") is None
+    assert asks_for_code("HTTP 428 " + CAPTCHA_428) and not asks_for_code("HTTP 428 {\"code\":\"captcha-failed\"}")
+
+
+def test_find_code_prefers_fresh_greenhouse_mail_naming_the_company():
+    import base64
+    from datetime import timezone
+    from apply.email_code import find_code
+
+    def msg(i, sender, subject, body, when):
+        return {"id": i, "threadId": i, "internalDate": str(int(when.timestamp() * 1000)), "labelIds": [],
+                "payload": {"mimeType": "text/plain", "headers": [{"name": "From", "value": sender},
+                                                                 {"name": "Subject", "value": subject}],
+                            "body": {"data": base64.urlsafe_b64encode(body.encode()).decode()}}}
+    t0 = NOW.astimezone(timezone.utc)
+    box = {"old": msg("old", "no-reply@us.greenhouse-mail.io", "Security code for Acme", "security code: OLD11111", t0.replace(year=2025)),
+           "other": msg("other", "no-reply@us.greenhouse-mail.io", "Security code for Globex", "security code: GLB22222", t0),
+           "acme": msg("acme", "no-reply@us.greenhouse-mail.io", "Security code for Acme Robotics", "security code: ACM33333", t0),
+           "fake": msg("fake", "someone@phish.example", "Security code for Acme Robotics", "security code: BAD44444", t0)}
+
+    class G:
+        def list_ids(self, q, max_pages=1):
+            return list(box)
+
+        def get(self, i):
+            return box[i]
+    assert find_code(G(), "Acme Robotics", NOW, timezone.utc, wait=lambda ms: None, wait_s=0) == "ACM33333"
+
+
+def test_code_request_stops_stay_automatic(conn, tmp_path):
+    """D79: a Greenhouse stop that only asked for the emailed code does not make it yours to click."""
+    ready_app(conn, tmp_path)
+    SUB.approve(conn, ["a1"], NOW)
+    conn.execute("UPDATE jobs SET ats = 'greenhouse'")
+    SUB._log(conn, NOW, "submit_not_sent", "a1", {"why": "refused", "note": "HTTP 428 " + CAPTCHA_428})
+    assert SUB.queue(conn, {"greenhouse"}) == ["a1"] and SUB.by_hand(conn, {"greenhouse"}) == []

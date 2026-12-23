@@ -7,7 +7,7 @@ const KIND_TAG = {assessment: 't-purple', interview: 't-teal', request_info: 't-
                   pending: 't-blue', rejection: 't-red', received: 't-gray'};
 const PAGE = 100;
 const EN_DATE = {weekday: 'long', month: 'long', day: 'numeric'};
-const COLUMNS = [['todo', ['preparing', 'needs_answer', 'needs_takeover', 'ready']], ['submitted', ['submitted']],
+const COLUMNS = [['todo', ['preparing', 'needs_answer', 'needs_takeover']], ['filled', ['ready']], ['submitted', ['submitted']],
                  ['assessment', ['assessment']], ['interview', ['interview']], ['offer', ['offer']]];
 
 // ---------------------------------------------------------------- strings
@@ -56,8 +56,10 @@ const STR = {
     jdMore: '展开完整 JD', jdLess: '收起 JD', noJd: '没有抓到 JD 文字，请打开岗位页查看。',
     appsSub: (n, total) => total ? `${n} 份进行中。点开卡片看邮件记录、改状态；邮件改的状态判断错了可以撤回` : '还没有申请。在岗位详情里点“我已申请”，或者收到“已收到申请”的邮件后，会出现在这里。',
     pendingTitle: '待确认', pendingHint: '邮件对不上申请记录，或者分不清是哪一条',
-    col: {todo: '待申请', submitted: '已申请', assessment: '笔试', interview: '面试', offer: 'Offer'},
-    colTodoEmpty: '自动申请上线后（阶段 4），填好等你检查的申请会在这里', none: '暂无',
+    col: {todo: '准备中', filled: '已填写', submitted: '已申请', assessment: '笔试', interview: '面试', offer: 'Offer'},
+    colTodoEmpty: '现在没有正在准备的申请', none: '暂无',
+    filledGo: n => n ? `去批准全部 ${n} 份 →` : '去批准页 →', filledCard: d => `${d} 填好 · 点开看全部答案、批准`,
+    filledApproved: d => `${d} 填好 · 已批准`, apFocusNote: '从“已填写”点进来：只勾选了这一份，下面直接点“批准选中的 1 份”就行。想一起批准别的，勾上它们。',
     byEmail: '邮件', byYou: '你标记的', noReply: n => `${n} 天无回复`, appliedOn: d => `${d} 申请`,
     status: {preparing: '准备中', needs_answer: '等你回答', needs_takeover: '需要接手', ready: '等你检查', submitted: '已申请',
              assessment: '笔试', interview: '面试', offer: 'Offer', rejected: '被拒', dismissed: '放弃'},
@@ -246,8 +248,10 @@ const STR = {
     jdMore: 'Show full JD', jdLess: 'Collapse JD', noJd: 'No JD text was captured; open the job page to read it.',
     appsSub: (n, total) => total ? `${n} in progress. Open a card for its emails and status; a status set by email can be undone` : 'No applications yet. Click "I applied" on a job, or they appear when an "application received" email arrives.',
     pendingTitle: 'To sort', pendingHint: 'Emails that match no application, or more than one',
-    col: {todo: 'To apply', submitted: 'Applied', assessment: 'Assessment', interview: 'Interview', offer: 'Offer'},
-    colTodoEmpty: 'Once auto-apply is live (phase 4), prepared applications waiting for your review appear here', none: 'None',
+    col: {todo: 'Preparing', filled: 'Filled', submitted: 'Applied', assessment: 'Assessment', interview: 'Interview', offer: 'Offer'},
+    colTodoEmpty: 'Nothing is being prepared right now', none: 'None',
+    filledGo: n => n ? `Approve all ${n} →` : 'Go to approvals →', filledCard: d => `Filled ${d} · open to see every answer and approve`,
+    filledApproved: d => `Filled ${d} · approved`, apFocusNote: 'Opened from “Filled”: only this one is ticked, so “Approve 1 selected” below approves just it. Tick others to approve them too.',
     byEmail: 'Email', byYou: 'Marked by you', noReply: n => `${n} days, no reply`, appliedOn: d => `applied ${d}`,
     status: {preparing: 'Preparing', needs_answer: 'Needs an answer', needs_takeover: 'Needs you', ready: 'Ready to review', submitted: 'Applied',
              assessment: 'Assessment', interview: 'Interview', offer: 'Offer', rejected: 'Rejected', dismissed: 'Withdrawn'},
@@ -473,7 +477,10 @@ function go(id) {
   document.querySelectorAll('section.page').forEach(p => p.classList.toggle('on', p.id === id));
   document.querySelectorAll('nav button').forEach(b => b.dataset.page === id ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   window.scrollTo(0, 0);
-  if (id === 'approve') loadApprove();
+  if (id === 'approve') {
+    if (!apFocus || apFocus.startsWith('done:')) { apFocus = apFocusShown = null; apOff.clear(); }   // a plain visit: everything ticked again
+    loadApprove();
+  }
 }
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => go(b.dataset.page)));
 document.addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) go(g.dataset.goto); });
@@ -1071,6 +1078,8 @@ function cardHtml(a) {
     lines.push((a.by_email ? `<span class="tag t-blue sm">${esc(s.byEmail)}</span>` : esc(s.byYou) + ' · ') + esc(s.appliedOn(md(a.submitted_at))));
     const days = Math.floor((Date.now() - new Date(a.last_event_at || a.submitted_at)) / 864e5);
     if (days >= 14) lines.push(`<span class="when">${esc(s.noReply(days))}</span>`);
+  } else if (a.status === 'ready') {
+    lines.push(esc(a.approval === 'approved' ? s.filledApproved(md(a.prepared_at)) : s.filledCard(md(a.prepared_at))));
   } else {
     lines.push((a.by_email ? `<span class="tag t-blue sm">${esc(s.byEmail)}</span>` : '') + esc(tr(a.summary) || s.status[a.status]));
     if (a.deadline) lines.push(`<span class="when"><b>${esc(s.due(md(a.deadline)))}</b></span>`);
@@ -1101,7 +1110,9 @@ function renderApps() {
   $('board').innerHTML = COLUMNS.map(([key, sts]) => {
     const cards = act.filter(a => sts.includes(a.status));
     const empty = key === 'todo' ? s.colTodoEmpty : s.none;
-    return `<div class="col"><h3>${esc(s.col[key])} <span class="small">${cards.length}</span></h3>`
+    const waiting = cards.filter(a => a.approval !== 'approved').length;
+    const go = key === 'filled' && cards.length ? `<button class="btn primary sm col-go" data-filled-go>${esc(s.filledGo(waiting))}</button>` : '';
+    return `<div class="col"><h3>${esc(s.col[key])} <span class="small">${cards.length}</span></h3>${go}`
       + (cards.length ? cards.map(cardHtml).join('') : `<div class="empty">${esc(empty)}</div>`) + '</div>';
   }).join('');
   const closed = appsData.closed;
@@ -1370,8 +1381,12 @@ $('rvDone').addEventListener('click', async () => {
 document.addEventListener('click', e => {
   const row = e.target.closest('.row.click[data-id]');
   if (row) openJob(row.dataset.id);
+  if (e.target.closest('[data-filled-go]')) { go('approve'); return; }
   const card = e.target.closest('.card[data-app]');
-  if (card) openAppPanel(card.dataset.app);
+  if (!card) return;
+  const a = appsData && appsData.active.find(x => x.id === card.dataset.app);
+  if (a && a.status === 'ready') approveOne(a.id);
+  else openAppPanel(card.dataset.app);
 });
 const closeAll = () => document.querySelectorAll('.dw').forEach(w => w.classList.remove('open'));
 document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', closeAll));
@@ -1410,9 +1425,20 @@ async function refresh(force) {
 // ---------------------------------------------------------------- batch approve (D69)
 let apData = null, apTimer = null;
 const apOff = new Set(), apOpen = new Set(), apFull = new Set();
+let apFocus = null;            // the one application opened from the Filled column (D76)
 let apEditing = null;          // {id, val, kb}: the one answer being changed on the approve page (D73)
+function approveOne(id) {
+  apFocus = id;
+  apOpen.add(id);
+  closeAll();
+  go('approve');
+}
 async function loadApprove() {
   try { apData = await api('/api/approve'); } catch (err) { flash(S().failed(err.message)); return; }
+  if (apFocus && !apFocus.startsWith('done:')) {                       // tick only that one, once per click
+    apData.items.forEach(it => { if (it.application_id !== apFocus) apOff.add(it.application_id); else apOff.delete(it.application_id); });
+    apFocus = 'done:' + apFocus;
+  }
   if (apEditing && !apEditAnswer(apEditing.id)) apEditing = null;      // that application left the list
   if (!apEditing || !$('apList').contains(document.activeElement)) renderApprove();   // don't redraw under your typing
   clearTimeout(apTimer);
@@ -1536,7 +1562,7 @@ function apHandRow(h) {
     line = note ? `<div class="small" style="margin-top:4px">${note}</div>` : '';
     act = `<button class="btn primary" data-hand-open="${id}">${esc(s.apHandOpen)}</button>`;
   }
-  return `<div class="ap"><div class="ap-row">${mark}<div><div class="name">${esc(h.company)} · <span class="title">${esc(h.title)}</span></div>`
+  return `<div class="ap" data-hand="${id}"><div class="ap-row">${mark}<div><div class="name">${esc(h.company)} · <span class="title">${esc(h.title)}</span></div>`
     + `<div class="small" style="margin-top:4px;color:var(--text-2)">${esc(sub)}</div>${line}</div><div class="meta">${act}</div></div></div>`;
 }
 function renderApprove() {
@@ -1561,6 +1587,17 @@ function renderApprove() {
       + (open ? apBody(it) : '') + '</div>';
   }).join('');
   apCounts();
+  apShowFocus();
+}
+let apFocusShown = null;
+function apShowFocus() {           // the note and the scroll, once per click from the Filled column (D76)
+  const id = apFocus && apFocus.startsWith('done:') ? apFocus.slice(5) : null;
+  const note = $('apFocusNote');
+  if (note) note.hidden = !id || !apData.items.some(it => it.application_id === id && it.approval !== 'approved');
+  if (!id || apFocusShown === id) return;
+  apFocusShown = id;
+  const el = document.querySelector(`#apList [data-ap="${CSS.escape(id)}"]`) || document.querySelector(`#apHand [data-hand="${CSS.escape(id)}"]`);
+  if (el) { el.classList.add('focus'); setTimeout(() => el.scrollIntoView({block: 'start', behavior: 'smooth'}), 50); }
 }
 function apSelected() { return apData ? apData.items.filter(it => it.approval !== 'approved' && !apOff.has(it.application_id)).map(it => it.application_id) : []; }
 function apCounts() {

@@ -792,19 +792,23 @@ def cmd_suggest(limit: int | None, db: str | None) -> int:
     return 0
 
 
-def cmd_submit(only: str | None, limit: int | None) -> int:
-    """Submit approved applications now through apply/submit.py (all five checks). Pause the agent first."""
+def cmd_submit(only: str | None, limit: int | None, db: str | None = None, stop_when_paused: bool = False) -> int:
+    """Submit approved applications now through apply/submit.py (all five checks). The agent runs this in its own
+    process (D80) with stop_when_paused; by hand, pause the agent first."""
     from datetime import datetime
+    from pathlib import Path as _P
     from zoneinfo import ZoneInfo
+    from agent.scheduler import is_paused
     from apply.submit import run, queue
     from db.database import connect
     cfg = load_config()
     tz = ZoneInfo(cfg.schedule.timezone)
-    conn = connect()
+    conn = connect(_P(db)) if db else connect()
     try:
         ats = {a.strip() for a in only.split(",")} if only else None
-        print(f"{len(queue(conn))} approved and waiting; submitting {limit or 'all'} ({only or 'any system'})")
-        for r in run(conn, cfg, lambda: datetime.now(tz), only_ats=ats, limit=limit):
+        print(f"{len(queue(conn))} approved and waiting; submitting {limit or 'all'} ({only or 'any system'})", flush=True)
+        for r in run(conn, cfg, lambda: datetime.now(tz), only_ats=ats, limit=limit,
+                     stop=(lambda: is_paused(conn)) if stop_when_paused else None):
             print(r["application_id"][:8], r["status"], r.get("reason") or "")
     finally:
         conn.close()
@@ -881,6 +885,8 @@ def main(argv: list[str] | None = None) -> int:
     sb = sub.add_parser("submit", help="submit approved applications now (pause the agent first)")
     sb.add_argument("--only", help="only these systems, e.g. greenhouse,lever")
     sb.add_argument("--limit", type=int, help="at most this many")
+    sb.add_argument("--db", default=None, help="the database file (the agent passes its own)")
+    sb.add_argument("--stop-when-paused", action="store_true", help="stop between applications once the agent is paused (the agent passes this)")
     sub.add_parser("mail-check", help="check new mail once now: update applications, label job mail, archive rejections")
     sg = sub.add_parser("suggest", help="recommended answers for the questions waiting for you (fills nothing)")
     sg.add_argument("--limit", type=int, default=None, help="at most this many questions")
@@ -954,7 +960,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "suggest":
         return cmd_suggest(args.limit, args.db)
     if args.cmd == "submit":
-        return cmd_submit(args.only, args.limit)
+        return cmd_submit(args.only, args.limit, args.db, args.stop_when_paused)
     if args.cmd == "mail-check":
         return cmd_mail_check()
     if args.cmd == "gmail-auth":
