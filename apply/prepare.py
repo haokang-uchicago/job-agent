@@ -391,6 +391,16 @@ def queue_order(conn: sqlite3.Connection, cfg: AppConfig, now: datetime, skip: s
     return [x for x in out if x[1] not in skip]
 
 
+def work_order(conn: sqlite3.Connection, cfg: AppConfig, now: datetime, skip: set[str] | None = None) -> list:
+    """What the queue would prepare now: queue_order, or only what the user asked for while the circuit
+    breaker is on. The agent checks this before starting a prepare process (D81)."""
+    order = queue_order(conn, cfg, now, skip=skip or set())
+    if stopped(conn):
+        asked = requests(conn)
+        order = [x for x in order if x[1] in asked]
+    return order
+
+
 def run_queue(conn: sqlite3.Connection, cfg: AppConfig, now, llm, visible: bool | None = None,
               open_browser=None, stop=None, max_failures: int = 3) -> list[dict]:
     """Prepare one application after another (queue_order, looked at again after each one, so a
@@ -399,11 +409,7 @@ def run_queue(conn: sqlite3.Connection, cfg: AppConfig, now, llm, visible: bool 
     limit, D4) keeps auto-preparing off until the user turns it back on; meanwhile only what the user
     asks for ("start now", "try again") is prepared."""
     def order_now():
-        order = queue_order(conn, cfg, now(), skip=done)
-        if stopped(conn):
-            asked = requests(conn)
-            order = [x for x in order if x[1] in asked]
-        return order
+        return work_order(conn, cfg, now(), done)
     done: set[str] = set()
     if not order_now():
         return []

@@ -54,8 +54,9 @@ def agent_info(conn: sqlite3.Connection, agent) -> dict:
             if job_id.startswith("collect@"):
                 nxt = when.isoformat(timespec="minutes")
                 break
+    from agent.scheduler import preparing_now
     return {"scheduler": agent is not None, "paused": is_paused(conn), "paused_at": paused_at(conn),
-            "next_collect": nxt, "stopped": prep.stopped(conn)}
+            "next_collect": nxt, "stopped": prep.stopped(conn), "filling": agent is not None and preparing_now()}
 
 
 def make_router(cfg: AppConfig, db_path: Path, now: Callable[[], datetime], agent=None,

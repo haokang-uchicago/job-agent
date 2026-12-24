@@ -64,6 +64,27 @@ if ! running; then
 fi
 
 if [ -d "/Applications/Google Chrome.app" ]; then
+  # One window at a time (D82): if the Job Agent window is already open, bring it to the front instead of
+  # opening another. Only a minimized window, or none, opens a new one (an older window then closes itself).
+  WPID="$(pgrep -f -- "--user-data-dir=$ROOT/data/app-window --window-size" | head -1)"
+  if [ -n "$WPID" ] && [ "$(osascript -l JavaScript - "$WPID" <<'JS' 2>/dev/null
+function run(argv) {
+  ObjC.import('CoreGraphics'); ObjC.import('AppKit');
+  var pid = parseInt(argv[0], 10), list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0));
+  for (var i = 0; i < list.count; i++) {
+    var w = list.objectAtIndex(i);
+    if (w.objectForKey('kCGWindowOwnerPID').intValue === pid && w.objectForKey('kCGWindowLayer').intValue === 0
+        && w.objectForKey('kCGWindowBounds').objectForKey('Height').intValue > 200) {
+      $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid).activateWithOptions(3);
+      return 'shown';
+    }
+  }
+  return 'none';
+}
+JS
+)" = "shown" ]; then
+    exit 0
+  fi
   open -na "Google Chrome" --args --app="$URL" --user-data-dir="$ROOT/data/app-window" --window-size=1440,920 \
     --no-first-run --no-default-browser-check
 else

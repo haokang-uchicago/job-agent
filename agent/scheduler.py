@@ -176,6 +176,46 @@ PREPARE_CHECK = timedelta(minutes=10)
 SUGGEST_PER_CHECK = 24
 
 
+PREPARE_TIMEOUT_S = 6 * 60 * 60    # a long queue after a big collection; it stops between applications on pause
+_prepare_proc = None               # the running prepare process (D81), so the dashboard can show "filling"
+
+
+def preparing_now() -> bool:
+    """A prepare process is running right now (the dashboard refreshes every few seconds while it is)."""
+    p = _prepare_proc
+    return p is not None and p.poll() is None
+
+
+def prepare_in_subprocess(db_path: Path) -> list[str]:
+    """D81: run the prepare queue as `python -m agent prepare` in its own process. Inside the long-running agent
+    process the browser was several times slower (D80); the same code in a process of its own is not. It stops
+    between applications once the agent is paused or something is approved."""
+    import subprocess, sys
+    global _prepare_proc
+    cmd = [sys.executable, "-m", "agent", "prepare", "--db", str(db_path), "--stop-when-paused"]
+    p = subprocess.Popen(cmd, cwd=Path(__file__).resolve().parent.parent, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True)
+    _prepare_proc = p
+    try:
+        out, err = p.communicate(timeout=PREPARE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        out, err = p.communicate()
+        log.error("prepare process ran over %d s and was stopped", PREPARE_TIMEOUT_S)
+    finally:
+        _prepare_proc = None
+    if p.returncode != 0:
+        log.error("prepare process exited with %s: %s", p.returncode, (err or "")[-1500:])
+    return [ln.strip() for ln in (out or "").splitlines() if ln.startswith("  ") and ln.strip()]
+
+
+def stop_prepare_process() -> None:
+    """When the agent quits: stop a prepare run (it never submits, so stopping mid-form loses nothing)."""
+    p = _prepare_proc
+    if p is not None and p.poll() is None:
+        p.terminate()
+
+
 SUBMIT_TIMEOUT_S = 2 * 60 * 60     # a long queue with emailed codes still ends well within this
 
 
@@ -199,7 +239,7 @@ def submit_in_subprocess(db_path: Path, only: set[str] | None) -> list[str]:
 def prepare_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
     """D69 then D4 / D56: submit every approved application, then prepare every eligible new job (and
     every application whose questions were answered), best score first. Runs every few minutes, so new jobs from a collection are picked up right after it."""
-    from apply.prepare import run_queue
+    from apply.prepare import work_order
 
     tz = ZoneInfo(cfg.schedule.timezone)
     conn = connect(db_path)
@@ -235,9 +275,13 @@ def prepare_task(cfg: AppConfig, db_path: Path = DB_PATH) -> None:
                     log.exception("submitting failed")
             if paused():
                 return
-            done = run_queue(conn, cfg, lambda: datetime.now(tz), llm, stop=lambda: paused() or approved_waiting())
-            if done:
-                log.info("prepare done: %s", ", ".join(f"{r['application_id'][:8]} {r['status']}" for r in done))
+            if work_order(conn, cfg, datetime.now(tz)):      # D81: fill in a process of its own, like submitting
+                try:
+                    done = prepare_in_subprocess(db_path)
+                    if done:
+                        log.info("prepare done: %s", "; ".join(done))
+                except Exception:
+                    log.exception("preparing failed")
             if paused() or not approved_waiting():
                 break
         if True:                                     # recommended answers for waiting questions (D65), a few per check;

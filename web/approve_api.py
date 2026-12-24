@@ -262,6 +262,12 @@ def make_router(db_path: Path, now: Callable[[], datetime], agent=None, apps_roo
                 if (ho.state_of(body.id) or {}).get("state") not in ho.ACTIVE:
                     break
                 time.sleep(0.5)
+        conn = connect(db_path)
+        try:                                      # a user action that opens a browser: on the record (D81)
+            sub._log(conn, now(), "handoff_requested", body.id, {"again": bool(body.again)}, actor="user")
+            conn.commit()
+        finally:
+            conn.close()
         return ho.request(body.id, now, db_path) or {}
 
     @r.post("/api/handoff/cancel")

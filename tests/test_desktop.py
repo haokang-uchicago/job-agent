@@ -44,3 +44,25 @@ def test_build_the_app_bundle(tmp_path):
     assert (app / "Contents" / "MacOS" / "job-agent").stat().st_mtime_ns == first
     build_mac_app(dest_dir=tmp_path, port=8124, icon_png=png)                 # something changed: rebuilt
     assert "PORT=8124" in (app / "Contents" / "MacOS" / "job-agent").read_text()
+
+
+def test_only_the_newest_window_stays(tmp_path):
+    """D82: each start of the desktop app opens a window; older windows are told to close themselves."""
+    db = tmp_path / "agent.db"
+    init_db(db)
+    now = lambda: datetime(2026, 11, 10, tzinfo=ZoneInfo("America/Chicago"))   # noqa: E731
+    c = TestClient(create_app(load_config(), db_path=db, now=now))
+    assert c.post("/api/window", json={"id": "old", "loaded": False}).json() == {"close": False}   # nobody new yet
+    assert c.post("/api/window", json={"id": "w1", "loaded": True}).json() == {"close": False}
+    assert c.post("/api/window", json={"id": "old", "loaded": False}).json() == {"close": True}
+    assert c.post("/api/window", json={"id": "w2", "loaded": True}).json() == {"close": False}
+    assert c.post("/api/window", json={"id": "w1", "loaded": False}).json() == {"close": True}
+    assert c.post("/api/window", json={"id": "w2", "loaded": False}).json() == {"close": False}
+
+
+def test_launcher_brings_back_the_open_window():
+    """D82: double-clicking with the window open brings it forward; only no window opens a new one."""
+    from agent.desktop import LAUNCHER
+    reuse, opens = LAUNCHER.index("activateWithOptions"), LAUNCHER.index('open -na "Google Chrome"')
+    assert reuse < opens and "exit 0" in LAUNCHER[reuse:opens]
+    assert "CGWindowListCopyWindowInfo(1, 0)" in LAUNCHER          # on-screen windows only: a minimized one opens anew

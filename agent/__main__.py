@@ -194,6 +194,10 @@ def cmd_run(port: int) -> int:
     finally:
         log.info("stopping")
         agent.scheduler.shutdown(wait=False)
+        from agent.scheduler import stop_prepare_process
+        from apply.handoff import stop_all as stop_handoffs
+        stop_prepare_process()                    # D81: filling runs in processes of their own; never submits
+        stop_handoffs()
     # A task still running (a collection takes over an hour) would keep the program alive after the
     # dashboard is gone, and a second start would then run beside it. Leave now: an unfinished
     # collection runs again at the next start, an application being filled is prepared again.
@@ -447,9 +451,12 @@ def cmd_make_app(alias: bool) -> int:
     return 0
 
 
-def cmd_prepare(query: str | None, show: bool | None) -> int:
-    """What the scheduler does every 10 minutes (D4, D56), now: one job, or the whole queue."""
+def cmd_prepare(query: str | None, show: bool | None, db: str | None = None, stop_when_paused: bool = False) -> int:
+    """What the scheduler does every 10 minutes (D4, D56), now: one job, or the whole queue. The agent runs the
+    queue this way in its own process (D81), with stop_when_paused: it stops between applications once the agent
+    is paused or something is approved (submitting goes first, D69)."""
     from datetime import datetime
+    from pathlib import Path as _P
     from zoneinfo import ZoneInfo
 
     from apply.adapters import adapter_for
@@ -459,12 +466,25 @@ def cmd_prepare(query: str | None, show: bool | None) -> int:
     from llm.client import from_env
 
     cfg = load_config()
-    init_db()
+    db_path = _P(db) if db else None
+    if db_path is None:
+        init_db()
     tz = ZoneInfo(cfg.schedule.timezone)
     now = lambda: datetime.now(tz)                    # noqa: E731
-    conn = connect()
+    conn = connect(db_path) if db_path else connect()
+    stop = None
+    if stop_when_paused:
+        from agent.scheduler import is_paused
+        from apply.submit import auto_ats, queue as submit_queue
+
+        def stop() -> bool:
+            c = connect(db_path) if db_path else connect()
+            try:
+                return is_paused(c) or bool(submit_queue(c, auto_ats(cfg)))
+            finally:
+                c.close()
     try:
-        llm = from_env(cfg.models)
+        llm = from_env(cfg.models, db_path) if db_path else from_env(cfg.models)
         if query:
             row = _find_job(conn, query)
             if row is None:
@@ -481,7 +501,7 @@ def cmd_prepare(query: str | None, show: bool | None) -> int:
         else:
             print(f"{len(eligible_jobs(conn, cfg, now()))} new job(s) to prepare, plus any application whose questions were answered ...",
                   flush=True)
-            results = run_queue(conn, cfg, now, llm, visible=show)
+            results = run_queue(conn, cfg, now, llm, visible=show, stop=stop)
     finally:
         conn.close()
     for r in results:
@@ -792,6 +812,36 @@ def cmd_suggest(limit: int | None, db: str | None) -> int:
     return 0
 
 
+def cmd_handoff(app_id: str, db: str | None, cancel_file: str | None) -> int:
+    """One hand-off (D72) in its own process (D81): fill an approved application from its saved answers and leave
+    the window to the user. Prints "STATE <state>" lines while it runs and "RESULT <json>" at the end; the agent
+    reads them. It stops (closes the window, nothing sent) once `cancel_file` exists."""
+    import json
+    from datetime import datetime
+    from pathlib import Path as _P
+    from zoneinfo import ZoneInfo
+    from apply.browser import browser
+    from apply.handoff import PROFILE
+    from apply.submit import handoff_one
+    from db.database import connect
+    cfg = load_config()
+    tz = ZoneInfo(cfg.schedule.timezone)
+    cancel = _P(cancel_file) if cancel_file else None
+    conn = connect(_P(db)) if db else connect()
+    try:
+        try:
+            with browser(visible=True, profile_dir=PROFILE) as ctx:
+                r = handoff_one(conn, app_id, ctx, datetime.now(tz),
+                                cancelled=(lambda: cancel.exists()) if cancel else None,
+                                on_state=lambda st: print(f"STATE {st}", flush=True))
+        except Exception as e:                               # the browser did not open, or the page broke
+            r = {"status": "needs_takeover", "reason": f"{type(e).__name__}: {e}"[:300]}
+    finally:
+        conn.close()
+    print("RESULT " + json.dumps({"status": r.get("status"), "reason": r.get("reason")}, ensure_ascii=False), flush=True)
+    return 0
+
+
 def cmd_submit(only: str | None, limit: int | None, db: str | None = None, stop_when_paused: bool = False) -> int:
     """Submit approved applications now through apply/submit.py (all five checks). The agent runs this in its own
     process (D80) with stop_when_paused; by hand, pause the agent first."""
@@ -902,6 +952,13 @@ def main(argv: list[str] | None = None) -> int:
     pp.add_argument("query", nargs="?", help="a job id (or its start), or words from the company and title; none = the queue")
     pp.add_argument("--show", action="store_true", default=None, help="watch the filling in a window")
     pp.add_argument("--background", dest="show", action="store_false", help="fill in the background")
+    pp.add_argument("--db", default=None, help="the database file (the agent passes its own)")
+    pp.add_argument("--stop-when-paused", action="store_true",
+                    help="stop between applications once the agent is paused or something is approved (the agent passes this)")
+    ho = sub.add_parser("handoff", help="open one approved application filled in, for you to click submit (the agent runs this)")
+    ho.add_argument("app_id", help="the application id")
+    ho.add_argument("--db", default=None, help="the database file (the agent passes its own)")
+    ho.add_argument("--cancel-file", default=None, help="close the window once this file exists")
     ff = sub.add_parser("form-fill", help="fill a real form up to, never past, submit; read it back; screenshot")
     ff.add_argument("query", help="a job id (or its start), or words from the company and title")
     ff.add_argument("--show", action="store_true", help="open a window you can watch (default: in the background)")
@@ -944,7 +1001,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "make-app":
         return cmd_make_app(args.alias)
     if args.cmd == "prepare":
-        return cmd_prepare(args.query, args.show)
+        return cmd_prepare(args.query, args.show, args.db, args.stop_when_paused)
+    if args.cmd == "handoff":
+        return cmd_handoff(args.app_id, args.db, args.cancel_file)
     if args.cmd == "form-fill":
         return cmd_form_fill(args.query, args.show, args.keep)
     if args.cmd == "form-read":

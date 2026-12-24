@@ -191,3 +191,88 @@ def test_submit_command_stops_on_pause_only_when_asked(monkeypatch, tmp_path):
     M.cmd_submit("greenhouse", None, str(db))
     M.cmd_submit("greenhouse", None, str(db), stop_when_paused=True)
     assert got == [None, (False, True)]
+
+
+class _FakePopen:
+    """Stands in for subprocess.Popen: a finished `python -m agent prepare` run."""
+    def __init__(self, cmd, out="", err="", code=0, **kw):
+        self.cmd, self.kw, self._out, self._err, self.returncode = cmd, kw, out, err, None
+        self._code = code
+
+    def poll(self):
+        return self.returncode
+
+    def communicate(self, timeout=None):
+        from agent import scheduler as S
+        _FakePopen.running_seen = S.preparing_now()
+        self.returncode = self._code
+        return self._out, self._err
+
+
+def test_prepare_runs_in_its_own_process(monkeypatch, tmp_path):
+    """D81: the prepare queue runs as `python -m agent prepare` in a process of its own, stopping when paused."""
+    import subprocess
+    from agent import scheduler as S
+    made = []
+
+    def popen(cmd, **kw):
+        made.append(_FakePopen(cmd, out="1 new job(s) to prepare ...\n  e991783f ready (light)\n  0e369c51 needs_answer\n", **kw))
+        return made[-1]
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    out = S.prepare_in_subprocess(tmp_path / "agent.db")
+    assert out == ["e991783f ready (light)", "0e369c51 needs_answer"]
+    cmd = made[0].cmd
+    assert cmd[1:4] == ["-m", "agent", "prepare"] and "--stop-when-paused" in cmd
+    assert cmd[cmd.index("--db") + 1] == str(tmp_path / "agent.db")
+    assert _FakePopen.running_seen is True                 # the dashboard sees "filling" while it runs
+    assert S.preparing_now() is False
+
+
+def test_prepare_process_failure_is_logged_not_raised(monkeypatch, tmp_path, caplog):
+    import subprocess
+    from agent import scheduler as S
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: _FakePopen(cmd, err="boom", code=1, **kw))
+    with caplog.at_level("ERROR"):
+        assert S.prepare_in_subprocess(tmp_path / "agent.db") == []
+    assert "boom" in caplog.text
+
+
+def test_prepare_task_starts_a_process_only_when_there_is_work(monkeypatch, tmp_path):
+    from agent import scheduler as S
+    import apply.prepare as P
+    import apply.suggest as SG
+    db = tmp_path / "agent.db"
+    init_db(db)
+    calls = []
+    monkeypatch.setattr(S, "prepare_in_subprocess", lambda path: calls.append(path) or [])
+    monkeypatch.setattr(SG, "run", lambda *a, **kw: {"groups": 0, "suggested": 0})
+    monkeypatch.setattr(P, "work_order", lambda *a, **kw: [])
+    S.prepare_task(CFG, db)
+    assert calls == []                                     # nothing to fill: no process, no browser
+    monkeypatch.setattr(P, "work_order", lambda *a, **kw: [("job", "j1")])
+    S.prepare_task(CFG, db)
+    assert calls == [db]
+
+
+def test_prepare_command_stops_on_pause_or_approval_only_when_asked(monkeypatch, tmp_path):
+    import agent.__main__ as M
+    import apply.prepare as P
+    import llm.client as LC
+    db = tmp_path / "agent.db"
+    init_db(db)
+    got = []
+    monkeypatch.setattr(LC, "from_env", lambda *a, **kw: object())
+
+    def fake_queue(conn, cfg, now, llm, visible=None, stop=None, **kw):
+        if stop is None:
+            got.append(None)
+            return []
+        before = stop()
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('paused', 'true')")
+        conn.commit()
+        got.append((before, stop()))
+        return []
+    monkeypatch.setattr(P, "run_queue", fake_queue)
+    M.cmd_prepare(None, None, str(db))
+    M.cmd_prepare(None, None, str(db), stop_when_paused=True)
+    assert got == [None, (False, True)]

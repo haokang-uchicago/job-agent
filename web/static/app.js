@@ -1025,7 +1025,7 @@ $('dFootAuto').addEventListener('click', async e => {
 });
 
 // ---------------------------------------------------------------- pause / resume / quit
-let refreshTimer = null;
+let refreshTimer = null, refreshFast = false;
 async function agentAct(path) {
   const info = await post(path);
   status.agent = info;
@@ -1054,7 +1054,7 @@ $('doQuit').addEventListener('click', async () => {
   if (!confirm(S().quitConfirm)) return;
   try {
     await post('/api/agent/quit');
-    clearInterval(refreshTimer); clearTimeout(autoTimer);
+    clearInterval(refreshTimer); refreshTimer = null; clearTimeout(autoTimer);
     closeAll();
     document.querySelector('main').hidden = true;
     $('quitPage').hidden = false;
@@ -1420,6 +1420,13 @@ async function refresh(force) {
     lastError = err.message;
   }
   renderAll(force);
+  // D81: every few seconds while the agent is filling a form, so its state shows right away; else every 2 minutes
+  const fast = !!(status && status.agent && status.agent.filling);
+  if (refreshTimer !== null && fast !== refreshFast) {
+    clearInterval(refreshTimer);
+    refreshFast = fast;
+    refreshTimer = setInterval(() => refresh(false), fast ? 5000 : 120000);
+  }
 }
 
 // ---------------------------------------------------------------- batch approve (D69)
@@ -1702,3 +1709,15 @@ applyStatic();
 renderStatus();
 refresh(true);
 refreshTimer = setInterval(() => refresh(false), 120000);
+
+// D82: one dashboard window at a time. Each start of the desktop app opens a new window; the newest one to load
+// wins and an older one closes itself the next time it checks in (a window the app opened can close itself).
+const winId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+async function windowCheck(loaded) {
+  try {
+    const r = await post('/api/window', {id: winId, loaded});
+    if (r.close) window.close();
+  } catch (e) { /* the agent is restarting: check again later */ }
+}
+windowCheck(true);
+setInterval(() => windowCheck(false), 15000);

@@ -269,7 +269,7 @@ def client(conn, monkeypatch, tmp_path):
 def test_pause_resume_and_quit(conn, client):
     c, ag, quit_called = client
     st = c.get("/api/status").json()["agent"]
-    assert st == {"scheduler": True, "paused": False, "paused_at": None, "next_collect": "2026-11-11T07:00-06:00", "stopped": None}
+    assert st == {"scheduler": True, "paused": False, "paused_at": None, "next_collect": "2026-11-11T07:00-06:00", "stopped": None, "filling": False}
     assert c.post("/api/agent/pause").json()["paused_at"] == NOW.isoformat(timespec="seconds")
     assert c.get("/api/status").json()["agent"]["paused"] is True
     r = c.post("/api/agent/resume").json()

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -107,6 +107,17 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
     def ping() -> dict:
         """For the desktop app (D57): is this job-agent, and are the scheduled tasks running with it?"""
         return {"app": "job-agent", "scheduler": scheduler or agent is not None}
+
+    latest_window = {"id": None}
+
+    @app.post("/api/window")
+    def window(body: dict = Body(...)) -> dict:
+        """One dashboard window at a time (D82): every start of the desktop app opens a new window, so the newest
+        one to load wins and the older ones close themselves when they next check in."""
+        wid = str(body.get("id") or "")
+        if body.get("loaded"):
+            latest_window["id"] = wid
+        return {"close": bool(latest_window["id"]) and wid != latest_window["id"]}
 
     @app.get("/api/status")
     def status() -> dict:
