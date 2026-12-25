@@ -3,7 +3,8 @@
 Sites are discovered from myworkdayjobs.com links already seen (GitHub lists, earlier runs) plus
 `extra_sites`. Each site is searched with every enabled direction's `search_queries`.
 Rate limit (D29): per site at most `max_requests_per_minute`, at most `max_parallel_sites` at once.
-A failing site is skipped; it never stops the other sources.
+A failing site is skipped; it never stops the other sources. A site that blocked us (rate limit, human
+check, server error) keeps its jobs open for the day instead of making them look closed (D88).
 """
 from __future__ import annotations
 
@@ -37,33 +38,50 @@ def posted_on(text: str | None, now: datetime) -> datetime | None:
     return now - timedelta(days=int(m.group(1))) if m else None
 
 
+GONE = {404, 410}                     # the site itself is gone: its jobs may close as usual
+BACKOFF_SECONDS = 60.0                # Workday asked us to slow down (429): wait once, then try again (D88)
+
+
 def search_site(client: httpx.Client, host: str, site: str, queries: list[str], min_interval: float,
-                sleep: Callable[[float], None] | None = None) -> tuple[list[dict], int, bool]:
-    """Run every query on one site. Returns (postings, requests made, site answered)."""
+                sleep: Callable[[float], None] | None = None) -> tuple[list[dict], int, bool, bool]:
+    """Run every query on one site. Returns (postings, requests made, site answered, blocked).
+
+    Blocked: some query got no real answer (rate limited, a human check, a server error, no connection).
+    Then the postings are incomplete, and what was not found today must not look closed (D88).
+    A site that answers 404/410 is gone, not blocked."""
     sleep = sleep or time.sleep
     tenant = host.split(".")[0]
     url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
     found: dict[str, dict] = {}
-    requests_made, answered = 0, False
+    requests_made, answered, blocked = 0, False, False
     for i, q in enumerate(queries):
         if i:
             sleep(min_interval)
-        requests_made += 1
-        try:
-            r = client.post(url, json={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q},
-                            headers={"Accept": "application/json"})
-        except httpx.HTTPError:
+        r = None
+        for attempt in range(2):
+            requests_made += 1
+            try:
+                r = client.post(url, json={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q},
+                                headers={"Accept": "application/json"})
+            except httpx.HTTPError:
+                r = None
+            if r is not None and r.status_code == 429 and attempt == 0:
+                sleep(BACKOFF_SECONDS)
+                continue
             break
-        if r.status_code != 200:
+        if r is None or r.status_code != 200:
+            blocked = r is None or r.status_code not in GONE
             break                       # site gone or blocking us: don't keep hitting it
-        answered = True
         try:
-            for x in r.json().get("jobPostings") or []:
-                if x.get("externalPath"):
-                    found[x["externalPath"]] = x
+            rows = r.json().get("jobPostings") or []
         except ValueError:
+            blocked = True              # a human check page instead of JSON
             break
-    return list(found.values()), requests_made, answered
+        answered = True
+        for x in rows:
+            if x.get("externalPath"):
+                found[x["externalPath"]] = x
+    return list(found.values()), requests_made, answered, blocked
 
 
 def collect(cfg: AppConfig, client: httpx.Client, now: datetime, sites: set[tuple[str, str]],
@@ -93,10 +111,12 @@ def collect(cfg: AppConfig, client: httpx.Client, now: datetime, sites: set[tupl
     with ThreadPoolExecutor(wd.max_parallel_sites) as ex:
         results = list(ex.map(work, sorted(all_sites)))
 
-    postings, requests_made, answered = [], 0, 0
-    for (host, site), (rows, n, ok) in results:
+    postings, requests_made, answered, blocked = [], 0, 0, []
+    for (host, site), (rows, n, ok, stopped) in results:
         requests_made += n
         answered += ok
+        if stopped:
+            blocked.append(site_key(host, site))
         for x in rows:
             loc = x.get("locationsText") or ""
             posted = posted_on(x.get("postedOn"), now)
@@ -108,4 +128,4 @@ def collect(cfg: AppConfig, client: httpx.Client, now: datetime, sites: set[tupl
             ))
     jobs, stats = screen(postings, cfg, TitleRules.from_config(cfg), JobTypeRules.from_config(cfg), names, now)
     return jobs, {**dict(stats), "sites": len(all_sites), "sites_answered": answered,
-                  "queries": len(queries), "requests": requests_made}
+                  "sites_blocked": blocked, "queries": len(queries), "requests": requests_made}

@@ -199,6 +199,15 @@ BROKE_TRIES = 3
 SKIP_REASONS = ("the form could not be opened", "filling stopped")
 
 
+def _not_opened(e: Exception) -> str:
+    """Why the form did not open. A human check (captcha) is not a closed job: it stays in Take over
+    for the user to apply on the site themselves, and is never skipped."""
+    from apply.adapters.base import HumanCheck
+    if isinstance(e, HumanCheck):
+        return f"the site showed a human check (captcha) before the form; apply on the site yourself ({e})"
+    return f"the form could not be opened: {e}"
+
+
 def _skip(conn, app_id: str, now: datetime, reason: str) -> dict:
     why = f"skipped by the agent: {reason}"
     _set_status(conn, app_id, now, "dismissed", takeover_reason=why)
@@ -280,28 +289,35 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
                                               "transcript": transcript_path()}, company=job["company"])
     upload_copies(folder, full_name, {"cover_letter": folder / "cover_letter.docx"}, company=job["company"])   # for the user
 
-    adapter = adapter_for(job["url"])
-    page = ctx.new_page()
-    sp = None
-    try:
-        sp = SafePage(page, job["url"], shots_dir=folder / "screenshots")
-        step("open")
+    from apply.adapters.workday import is_workday
+    if is_workday(job["url"]):
+        got = _fill_workday(conn, app_id, job, jobd, ctx, llm, cfg, now, folder, files, resume, step, takeover, stop_shot)
+        if isinstance(got, dict):                     # stopped: the user takes over
+            return got
+        form, plan, rep = got
+    else:
+        adapter = adapter_for(job["url"])
+        page = ctx.new_page()
+        sp = None
         try:
-            data = adapter.open(sp, job["url"], company=job["company"])
-            form = adapter.read(sp, data)
-        except FormNotFound as e:
-            return takeover(f"the form could not be opened: {e}", shot=stop_shot(sp))
-        step("answers", total=len(form.fields))
-        source = read_resume(resume)
-        plan = plan_answers(form, conn, llm, jobd, source)
-        step("fill", done=0, total=len(form.fields))
-        form, plan, rep = fill_form(sp, form, plan, files, reread=lambda: adapter.read(sp, data),
-                                    planner=lambda f: plan_answers(f, conn, llm, jobd, source), chooser=option_chooser(llm),
-                                    progress=lambda done, total: step("fill", done=done, total=total))
-    except Exception as e:                            # a page that broke under us: the user takes over
-        return takeover(f"filling stopped: {type(e).__name__}: {str(e)[:200]}", shot=stop_shot(sp) if sp else None)
-    finally:
-        page.close()
+            sp = SafePage(page, job["url"], shots_dir=folder / "screenshots")
+            step("open")
+            try:
+                data = adapter.open(sp, job["url"], company=job["company"])
+                form = adapter.read(sp, data)
+            except FormNotFound as e:
+                return takeover(_not_opened(e), shot=stop_shot(sp))
+            step("answers", total=len(form.fields))
+            source = read_resume(resume)
+            plan = plan_answers(form, conn, llm, jobd, source)
+            step("fill", done=0, total=len(form.fields))
+            form, plan, rep = fill_form(sp, form, plan, files, reread=lambda: adapter.read(sp, data),
+                                        planner=lambda f: plan_answers(f, conn, llm, jobd, source), chooser=option_chooser(llm),
+                                        progress=lambda done, total: step("fill", done=done, total=total))
+        except Exception as e:                        # a page that broke under us: the user takes over
+            return takeover(f"filling stopped: {type(e).__name__}: {str(e)[:200]}", shot=stop_shot(sp) if sp else None)
+        finally:
+            page.close()
 
     pending = save_plan(conn, app_id, form, plan, now)
     used = {a.value for a in plan.answers if a.source == "file" and a.status == "ok"}
@@ -335,6 +351,111 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
     _log(conn, now, "prepared", app_id, {"status": status, **summary})
     conn.commit()
     return {"status": status, **summary}
+
+
+def _fill_workday(conn, app_id, job, jobd, ctx, llm, cfg, now, folder, files, resume, step, takeover, stop_shot):
+    """Workday (phase 6): sign in or create the account (D83, D84), then fill step by step up to Review.
+    Returns (form, plan, report) or a takeover dict."""
+    from apply import accounts as ac
+    from apply.adapters import FormNotFound
+    from apply.adapters import workday as wd
+    from apply.answers import Plan, option_chooser, plan_answers
+    from apply.browser import SafePage
+    from apply.fill import FillReport, fill_form
+    from apply.form import Form
+
+    site = ac.site_key(job["url"])
+    user = ac.username(conn)
+    try:
+        password = ac.password_for(site)
+    except ac.NoPassword as e:
+        return takeover(f"no Workday password: {e}")
+    if not user:
+        return takeover("no application email in the knowledge base")
+    page = ctx.new_page()
+    sp = SafePage(page, job["url"], shots_dir=folder / "screenshots")
+    try:
+        step("open")
+        try:
+            wd.start(sp, job["url"])
+        except FormNotFound as e:
+            return takeover(_not_opened(e), shot=stop_shot(sp))
+        step("account")
+        try:
+            how = wd.sign_in_or_create(sp, user, password, have_account=ac.known(conn, "workday", site))
+            if how == "verify_email":
+                link = _workday_verify_link(cfg, now, sp)
+                if not link:
+                    return takeover("Workday sent an account verification email that was not found in Gmail",
+                                    shot=stop_shot(sp))
+                _log(conn, now, "workday_verify_link", app_id, {"site": site})
+                sp.goto(link)
+                sp.wait(5000)
+                wd.start(sp, job["url"])
+                how = wd.sign_in_or_create(sp, user, password, have_account=True)
+                if how != "signed_in":
+                    return takeover("Workday still asks to verify the account email", shot=stop_shot(sp))
+                how = "created"
+        except wd.AccountProblem as e:
+            return takeover(f"Workday account: {e}", shot=stop_shot(sp))
+        ac.record(conn, "workday", site, user, now, app_id, created=how == "created")
+        conn.commit()
+        source = read_resume(resume)
+        chooser = option_chooser(llm)
+
+        def plan_for(f):
+            step("answers", total=len(f.fields))
+            return plan_answers(f, conn, llm, jobd, source)
+
+        def fill(f, p, shot):
+            step("fill", done=0, total=len(f.fields))
+            return fill_form(sp, f, p, files, reread=lambda: _rekey(wd.read_step(sp, job["url"]), f),
+                             planner=lambda nf: _tidied(nf, plan_answers(nf, conn, llm, jobd, source)), chooser=chooser, shot=shot,
+                             progress=lambda done, total: step("fill", done=done, total=total))
+
+        links = [e.answer for q in ("LinkedIn profile", "GitHub profile") if (e := find_exact(conn, q))]
+        fields, answers, reports, review, why = wd.run_steps(sp, job["url"], plan_for, fill,
+                                                             experience=wd.load_experience(), links=links)
+        if why:
+            return takeover(why, shot=stop_shot(sp))
+    except Exception as e:
+        return takeover(f"filling stopped: {type(e).__name__}: {str(e)[:200]}", shot=stop_shot(sp))
+    finally:
+        page.close()
+    rep = FillReport()
+    for r in reports:
+        for k in ("filled", "missing_required", "new_fields", "page_filled", "screenshots", "blocked_submit_log",
+                  "blocked_requests"):
+            getattr(rep, k).extend(getattr(r, k))
+        rep.blocked_submits += r.blocked_submits
+    return Form(ats="workday", url=job["url"], fields=fields), Plan(answers=answers), rep
+
+
+def _tidied(form, plan):
+    """Questions that show up after an answer get the same Workday tidy-up as the rest (the phone without +1)."""
+    from apply.adapters import workday as wd
+    wd.tidy_answers(form, plan)
+    return plan
+
+
+def _rekey(form, like):
+    """Keys of a re-read step carry the same step prefix as the first read."""
+    prefix = like.fields[0].key.split("::", 1)[0] + "::" if like.fields and "::" in like.fields[0].key else ""
+    for f in form.fields:
+        f.key = prefix + f.key
+    return form
+
+
+def _workday_verify_link(cfg, now, sp) -> str | None:
+    from zoneinfo import ZoneInfo
+    from agent.env import load_env
+    from apply.adapters.workday import find_verify_link
+    from mail.gmail import Gmail, token_provider
+    try:
+        gmail = Gmail(token_provider(load_env().gmail_token_file))
+    except Exception:
+        return None
+    return find_verify_link(gmail, now, ZoneInfo(cfg.schedule.timezone), sp.wait)
 
 
 # ---------------------------------------------------------------- answers coming back

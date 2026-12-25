@@ -135,9 +135,17 @@ def test_saved_plan_maps_answers_and_notices_changes(conn, tmp_path):
 
 # ---------------------------------------------------------------- one submit, end to end with fakes
 
+class _NoCover:
+    def count(self):
+        return 0
+
+
 class FakeButton:
     def __init__(self, page):
         self.page = page
+
+    def locator(self, sel):
+        return _NoCover()                                  # no Workday cover over this button
 
     def click(self):
         assert self.page.allowed and self.page.context.request_guard.allowed      # locks off only for this click
@@ -667,3 +675,68 @@ def test_code_request_stops_stay_automatic(conn, tmp_path):
     conn.execute("UPDATE jobs SET ats = 'greenhouse'")
     SUB._log(conn, NOW, "submit_not_sent", "a1", {"why": "refused", "note": "HTTP 428 " + CAPTCHA_428})
     assert SUB.queue(conn, {"greenhouse"}) == ["a1"] and SUB.by_hand(conn, {"greenhouse"}) == []
+
+
+
+# ---------------------------------------------------------------- Workday (phase 6): sign in, every step again, Review
+
+WD_URL = "https://crowe.wd12.myworkdayjobs.com/external_careers/job/Chicago-IL-USA/AI-Engineering-Intern_R-51782"
+
+
+@pytest.fixture
+def workday(conn, tmp_path, monkeypatch, fakes):
+    """A Workday job; signing in and the steps are faked; run_steps hands each "step" the saved answers."""
+    from apply.adapters import workday as wd
+    ready_app(conn, tmp_path, title="AI Engineering Intern", company="Crowe")
+    conn.execute("UPDATE jobs SET url = ?, ats = 'workday'", (WD_URL,))
+    from kb.store import upsert
+    upsert(conn, "fixed", "Email", "a@b.c", NOW)
+    conn.commit()
+    monkeypatch.setattr("apply.adapters.adapter_for", lambda url: None)
+    monkeypatch.setattr("apply.accounts.password_for", lambda site, path=None: "pw")
+    seen = {"steps": [], "signed_in": 0, "fields": fields()}
+    monkeypatch.setattr(wd, "start", lambda sp, url: None)
+    def sign_in(sp, user, pw, have_account=False):
+        assert have_account and pw == "pw"
+        seen["signed_in"] += 1
+        return "signed_in"
+    monkeypatch.setattr(wd, "sign_in_or_create", sign_in)
+    def run_steps(sp, url, plan_for, fill, shot_prefix="workday", **kw):
+        form = Form(ats="workday", url=url, fields=seen["fields"])
+        plan = plan_for(form)
+        form, plan, rep = fill(form, plan, f"{shot_prefix}-1")
+        seen["steps"].append(plan)
+        sp.page.url = WD_URL + "/apply/applyManually"
+        if rep.missing_required:
+            return form.fields, plan.answers, [rep], False, None
+        return form.fields, plan.answers, [rep], True, None
+    monkeypatch.setattr(wd, "run_steps", run_steps)
+    monkeypatch.setattr(wd, "read_step", lambda sp, url: Form(ats="workday", url=url, fields=[f.model_copy() for f in seen["fields"]]))
+    return seen
+
+
+def test_workday_is_signed_in_filled_from_saved_answers_and_submitted(conn, tmp_path, workday):
+    SUB.approve(conn, ["a1"], NOW)
+    ctx = FakeCtx()
+    ctx.new_page = lambda: _wd_page(ctx)
+    r = SUB.submit_one(conn, "a1", ctx, NOW, dry_run=False, confirm_wait_ms=3000)
+    assert r["status"] == "submitted" and workday["signed_in"] == 1
+    got = {a.key: a.value for a in workday["steps"][0].answers if a.status == "ok"}
+    assert got == {"first": "Alex", "cv": "resume", "sp": "Yes"}
+    assert conn.execute("SELECT status FROM applications").fetchone()["status"] == "submitted"
+
+
+def test_workday_step_that_changed_is_not_submitted(conn, tmp_path, workday):
+    workday["fields"] = fields() + [Field(key="new", label="Desired salary", kind="text", widget="input", required=True, selector="#s")]
+    SUB.approve(conn, ["a1"], NOW)
+    ctx = FakeCtx()
+    ctx.new_page = lambda: _wd_page(ctx)
+    r = SUB.submit_one(conn, "a1", ctx, NOW, dry_run=False, confirm_wait_ms=3000)
+    assert r["status"] == "needs_takeover" and "Desired salary" in r["reason"] and ctx.pages[0].clicks == 0
+
+
+def _wd_page(ctx):
+    p = FakePage(ctx, ctx.confirms)
+    p.url, p.text = WD_URL, "Crowe AI Engineering Intern Review"
+    ctx.pages.append(p)
+    return p

@@ -417,6 +417,12 @@ def _open_filled(conn, app_id: str, page, job, files, takeover, shot_name: str):
     folder = next((p.parent for p in files.values()), None)
     adapter = adapter_for(job["url"])
     sp = SafePage(page, job["url"], shots_dir=(folder / "screenshots") if folder else None)
+    if adapter is None:
+        from apply.adapters.workday import is_workday
+        if is_workday(job["url"]):                   # many steps behind a sign-in (phase 6)
+            return _open_workday(conn, app_id, sp, job, files, takeover, shot_name)
+        raise _Stop(takeover("submitting on this application system is not built yet: open the form and submit it yourself",
+                             None))
     try:
         data = adapter.open(sp, job["url"], company=job["company"])
         form = adapter.read(sp, data)
@@ -457,6 +463,59 @@ def _open_filled(conn, app_id: str, page, job, files, takeover, shot_name: str):
     return sp, form, shot
 
 
+def _open_workday(conn, app_id: str, sp, job, files, takeover, shot_name: str):
+    """Workday: sign in, go through every step again with the saved answers (Save and Continue saves each),
+    stop at Review; check 4 there. Any step that differs from what was approved goes to the user."""
+    from apply import accounts as ac
+    from apply.adapters import FormNotFound
+    from apply.adapters import workday as wd
+    from apply.fill import fill_form
+    from apply.form import Form
+    from apply.prepare import _rekey
+
+    url = job["url"]
+    user = ac.username(conn)
+    try:
+        password = ac.password_for(ac.site_key(url))
+    except ac.NoPassword:
+        raise _Stop(takeover("no Workday password saved in personal/accounts.yaml"))
+    try:
+        wd.start(sp, url)
+        wd.sign_in_or_create(sp, user, password, have_account=True)
+    except FormNotFound as e:
+        raise _Stop(takeover(f"the form could not be opened: {e}", _shot(sp, "submit_stopped")))
+    except wd.AccountProblem as e:
+        raise _Stop(takeover(f"could not sign in to Workday: {e}", _shot(sp, "submit_stopped")))
+    saved = SavedAnswers(conn, app_id, files)
+
+    def fill(f, p, shot):
+        return fill_form(sp, f, p, files, shot=shot, reread=lambda: _rekey(wd.read_step(sp, url), f),
+                         planner=lambda nf: saved.plan(nf)[0])
+
+    fields, answers, reports, review, why = wd.run_steps(sp, url, lambda f: saved.plan(f)[0], fill, shot_prefix=shot_name)
+    shot = _shot(sp, shot_name)
+    if why:
+        raise _Stop(takeover(why, shot))
+    missing = [q for r in reports for q in r.missing_required]
+    gone = saved.left()
+    if not review or missing or gone:
+        raise _Stop(takeover("the form changed since it was filled: "
+                             + "; ".join([f"required question with no saved answer {q!r}" for q in missing]
+                                         + [f"question not on the page any more {q!r}" for q in gone]
+                                         or ["it did not reach the Review step"])[:400], shot))
+    bad = [f.label for r in reports for f in r.problems]
+    if bad:
+        raise _Stop(takeover("some answers did not go in again: " + "; ".join(dict.fromkeys(bad))[:400], shot))
+    try:
+        text = sp.page.inner_text("body", timeout=5000)
+    except Exception:
+        text = ""
+    mismatch = page_matches(sp.page.url, text, dict(job))                          # check 4
+    if mismatch:
+        raise _Stop(takeover(mismatch, shot))
+    return sp, Form(ats="workday", url=url, fields=fields), shot
+
+
 def _mark_submitted(conn, app_id: str, now: datetime, approval, form_url: str, page_url: str, shot, note, by: str) -> None:
     ts = _ts(now)
     conn.execute("UPDATE approvals SET consumed_at = COALESCE(consumed_at, ?) WHERE id = ?", (ts, approval["id"]))
@@ -481,7 +540,9 @@ def _click_and_watch(page, button, guard, sp, start: str, confirm_wait_ms: int):
         page.evaluate("window.__agentSubmitAllowed = true")
         if guard is not None:
             guard.allowed = True
-        button.click()
+        # Workday lays a transparent cover over some buttons that takes the click
+        cover = button.locator("xpath=../*[@data-automation-id='click_filter']")
+        (cover.first if cover.count() else button).click()
         waited, after = 0, None
         while waited < confirm_wait_ms:
             sp.wait(1000)

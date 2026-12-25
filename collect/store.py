@@ -82,6 +82,19 @@ def upsert_jobs(conn: sqlite3.Connection, jobs: list[Job], now_iso: str) -> Upse
     return res
 
 
+def keep_blocked_sites(conn: sqlite3.Connection, site_keys: list[str], now_iso: str) -> int:
+    """Workday sites that blocked today's search (rate limit, human check, server error): their open jobs
+    count as seen, so a blocked day neither skips them nor moves them toward closing (D88).
+    `site_keys` are "host/site", the start of each job's address."""
+    n = 0
+    for key in site_keys:
+        cur = conn.execute("UPDATE jobs SET last_seen = ? WHERE is_open = 1 AND source = 'workday' AND last_seen < ? "
+                           "AND url LIKE ?", (now_iso, now_iso, f"https://{key}/%"))
+        n += cur.rowcount
+    conn.commit()
+    return n
+
+
 def close_missing(conn: sqlite3.Connection, full_run_starts: list[datetime], missed_runs: int, now: datetime) -> int:
     """Close open jobs not seen in the last `missed_runs` full collections.
 

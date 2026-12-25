@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from collect.models import Job
-from collect.store import close_missing, get_baseline, job_key, new_jobs_on, set_baseline, upsert_jobs
+from collect.store import close_missing, get_baseline, job_key, keep_blocked_sites, new_jobs_on, set_baseline, upsert_jobs
 from db.database import connect, init_db
 
 TZ = ZoneInfo("America/Chicago")
@@ -106,3 +106,16 @@ def test_baseline_and_new_jobs_on(conn):
     upsert_jobs(conn, [_job(url="https://boards.greenhouse.io/acme/jobs/9", title="Data Engineer Intern", direction="DE")], _iso(later))
     assert [r["title"] for r in new_jobs_on(conn, D1.date())] == ["Data Engineer Intern"]
     assert new_jobs_on(conn, date(2026, 11, 8)) == []
+
+
+def test_jobs_on_a_blocked_workday_site_do_not_close(conn):
+    runs = [D1 + timedelta(days=i) for i in range(4)]
+    wd = "https://acme.wd1.myworkdayjobs.com/Careers/job/Chicago/AI-Intern_R1"
+    other = "https://beta.wd1.myworkdayjobs.com/Careers/job/Chicago/AI-Intern_R2"
+    upsert_jobs(conn, [_job(source="workday", url=wd, title="AI Intern"),
+                       _job(source="workday", url=other, title="AI Intern", company="Beta")], _iso(runs[0]))
+    for i in (1, 2, 3):          # acme's site blocks us three days running; beta's jobs are simply gone
+        assert keep_blocked_sites(conn, ["acme.wd1.myworkdayjobs.com/Careers"], _iso(runs[i])) == 1
+    assert close_missing(conn, sorted(runs, reverse=True), 3, runs[3]) == 1
+    rows = dict(conn.execute("SELECT company, is_open FROM jobs").fetchall())
+    assert rows == {"Acme": 1, "Beta": 0}

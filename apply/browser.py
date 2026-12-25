@@ -29,7 +29,7 @@ from urllib.parse import urlparse
 from agent.paths import DATA_DIR
 
 PROFILE_DIR = DATA_DIR / "browser-profile"
-ATS_DOMAINS = ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "myworkdaysite.com", "workday.com",
+ATS_DOMAINS = ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "myworkdaysite.com", "workday.com", "myworkday.com",
                "smartrecruiters.com", "icims.com", "jobvite.com", "applytojob.com")
 SUBMIT_REQUEST = re.compile(r"submit|/applications?\b|/apply\b|job_app|applyto|ApiSubmit", re.I)
 # GraphQL (Ashby): one URL for everything, so judge by the operation name; reading the job or the
@@ -76,6 +76,16 @@ BANNER_JS = r"""
 """
 
 
+# Workday marks every button type=submit, even "Sign In" in the header. These are its step buttons that move
+# between pages or sign in; the final "Submit" on the Review page is the same footer button, so the text still
+# has to pass SUBMIT_WORDS (phase 6).
+# a job page for an application started earlier shows this instead of Apply
+CONTINUE_APPLICATION = re.compile(r"^\s*continue application\s*$", re.I)
+WORKDAY_STEP_BUTTONS = frozenset({"createAccountSubmitButton", "signInSubmitButton", "pageFooterNextButton",
+                                  "pageFooterBackButton", "adventureButton", "applyManually", "utilityButtonSignIn",
+                                  "signInLink", "createAccountLink", "add-button", "panel-set-delete-button"})
+
+
 class SubmitBlocked(Exception):
     """Something tried to submit an application outside apply/submit.py."""
 
@@ -85,11 +95,16 @@ class SubmitBlocked(Exception):
 FILE_STORAGE = re.compile(r"^https://[^/]*(\.s3[.-][^/]*amazonaws\.com|s3\.amazonaws\.com|storage\.googleapis\.com|\.blob\.core\.windows\.net)/", re.I)
 
 
+WORKDAY_API = re.compile(r"^https://[^/]*\.(myworkdayjobs\.com|myworkdaysite\.com|myworkday\.com)/", re.I)
+
+
 def looks_like_submission(url: str, body: str) -> bool:
     if FILE_STORAGE.match(url):
         return False
     if SUBMIT_REQUEST.search(url.split("?", 1)[0]):  # the address itself says submit / apply: always blocked
         return True
+    if WORKDAY_API.match(url):                       # Workday saves every step as you go; the answers themselves
+        return False                                 # ("user-submitted forms") must not count, only the address
     ops = [a or b for a, b in GRAPHQL_OP.findall(url + " " + body)]
     if ops:                                         # GraphQL: the operation names decide
         return any(SUBMIT_OP.search(op) for op in ops)
@@ -159,9 +174,36 @@ class SafePage:
             raise SubmitBlocked("refusing to click a submit control (only apply/submit.py may submit)")
         return locator.click(**kw)
 
+    def click_step(self, locator, **kw):
+        """Workday's own step buttons (create account, sign in, Save and Continue). Anything else, or a step
+        button whose text reads like submitting, is refused."""
+        info = locator.evaluate("""el => ({aid: el.getAttribute('data-automation-id') || '',
+            text: (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 80)})""",
+                                timeout=kw.get("timeout"))
+        known = info["aid"] in WORKDAY_STEP_BUTTONS or CONTINUE_APPLICATION.match(info["text"])
+        if not known or SUBMIT_WORDS.search(info["text"]):
+            raise SubmitBlocked(f"not a Workday step button: {info['aid']} {info['text']!r}")
+        # Some Workday buttons sit under a transparent "click_filter" div that takes the click; same rule for its label.
+        cover = locator.locator("xpath=../*[@data-automation-id='click_filter']")      # a sibling, not anything nearby
+        if cover.count():
+            label = (cover.first.get_attribute("aria-label") or "").strip()
+            if SUBMIT_WORDS.search(label):
+                raise SubmitBlocked(f"Workday button cover reads like submitting: {label!r}")
+            target = cover.first
+        else:
+            target = locator
+        # Workday moves between steps through the form's own submit event, which lock 1 cancels; let only this
+        # one click through and close it again at once. Lock 4 (submission requests) stays on throughout.
+        self.page.evaluate("window.__agentSubmitAllowed = true")
+        try:
+            return target.click(**kw)
+        finally:
+            self.page.evaluate("window.__agentSubmitAllowed = false")
+
     def press(self, locator, key: str):
         if key.lower() == "enter":
-            role = locator.evaluate("el => el.getAttribute('role') || el.getAttribute('aria-autocomplete') || ''")
+            role = locator.evaluate("el => el.getAttribute('role') || el.getAttribute('aria-autocomplete') "
+                                    "|| (el.getAttribute('data-uxi-widget-type') === 'selectinput' ? 'search' : '')")
             if not role:
                 raise SubmitBlocked("refusing to press Enter in a field (it can submit the form)")
         return locator.press(key)

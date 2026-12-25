@@ -35,8 +35,8 @@ def test_search_site_rate_limited():
         return httpx.Response(200, content=(FIX / "workday_search.json").read_bytes())
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    rows, n, ok = workday.search_site(client, *SITE, ["a", "b", "c"], min_interval=2.0, sleep=sleeps.append)
-    assert calls == ["a", "b", "c"] and n == 3 and ok
+    rows, n, ok, blocked = workday.search_site(client, *SITE, ["a", "b", "c"], min_interval=2.0, sleep=sleeps.append)
+    assert calls == ["a", "b", "c"] and n == 3 and ok and not blocked
     assert sleeps == [2.0, 2.0]               # 30 requests/minute per site (D29)
     assert len(rows) == 4                     # same postings across queries collapse
 
@@ -48,9 +48,39 @@ def test_search_site_stops_on_error():
         calls.append(1)
         return httpx.Response(403)
 
-    rows, n, ok = workday.search_site(httpx.Client(transport=httpx.MockTransport(handler)), *SITE,
-                                      ["a", "b", "c"], 2.0, sleep=lambda s: None)
-    assert rows == [] and n == 1 and not ok and len(calls) == 1
+    rows, n, ok, blocked = workday.search_site(httpx.Client(transport=httpx.MockTransport(handler)), *SITE,
+                                               ["a", "b", "c"], 2.0, sleep=lambda s: None)
+    assert rows == [] and n == 1 and not ok and len(calls) == 1 and blocked     # 403: blocking us, not gone
+
+
+def test_a_gone_site_is_not_blocked():
+    rows, n, ok, blocked = workday.search_site(httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))),
+                                               *SITE, ["a", "b"], 2.0, sleep=lambda s: None)
+    assert not ok and not blocked and n == 1
+
+
+def test_a_rate_limit_waits_once_then_tries_again():
+    answers, sleeps = [429, 200, 200], []
+    body = (FIX / "workday_search.json").read_bytes()
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(answers.pop(0), content=body)))
+    rows, n, ok, blocked = workday.search_site(client, *SITE, ["a", "b"], 2.0, sleep=sleeps.append)
+    assert ok and not blocked and n == 3 and sleeps == [workday.BACKOFF_SECONDS, 2.0] and len(rows) == 4
+
+
+def test_a_rate_limit_twice_or_a_check_page_mid_way_counts_as_blocked():
+    body = (FIX / "workday_search.json").read_bytes()
+    answers = [200, 429, 429]
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(answers.pop(0), content=body)))
+    rows, n, ok, blocked = workday.search_site(client, *SITE, ["a", "b", "c"], 2.0, sleep=lambda s: None)
+    assert ok and blocked and len(rows) == 4 and n == 3          # what was found still counts
+    page = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b"<html>Security Check</html>")))
+    assert workday.search_site(page, *SITE, ["a"], 2.0, sleep=lambda s: None)[3]
+
+
+def test_collect_reports_blocked_sites(cfg):
+    client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(429)))
+    jobs, rep = workday.collect(cfg, client, NOW, {SITE}, {}, sleep=lambda s: None)
+    assert jobs == [] and rep["sites_blocked"] == ["morningstar.wd5.myworkdayjobs.com/Americas"]
 
 
 def test_collect_filters(cfg):

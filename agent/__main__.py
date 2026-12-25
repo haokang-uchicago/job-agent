@@ -490,8 +490,9 @@ def cmd_prepare(query: str | None, show: bool | None, db: str | None = None, sto
             if row is None:
                 print(f"no open job matches {query!r}", file=sys.stderr)
                 return 1
-            if adapter_for(row["url"]) is None:
-                print(f"no adapter for {row['url']} (phase 4: Greenhouse, Lever, Ashby)", file=sys.stderr)
+            from apply.adapters.workday import is_workday
+            if adapter_for(row["url"]) is None and not is_workday(row["url"]):   # Workday: by hand only until phase 6 is done
+                print(f"no adapter for {row['url']} (Greenhouse, Lever, Ashby, Workday)", file=sys.stderr)
                 return 1
             print(f"Preparing {row['company']} - {row['title']} (it will not submit) ...", flush=True)
             app_id = start_application(conn, row, now())

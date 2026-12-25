@@ -283,6 +283,12 @@ def test_save_plan_writes_answers_and_questions_for_the_user(conn):
     assert len(pending) == 1 and p["question_text"] == "How did you hear about us?" and json.loads(p["options"]) == ["LinkedIn", "Other"]
     assert save_plan(conn, "a1", form, plan, NOW) == pending                    # again: replaced, not doubled
     assert conn.execute("SELECT COUNT(*) FROM form_answers WHERE application_id = 'a1'").fetchone()[0] == 3
+    # answered by a rule on the next run: the old question leaves the waiting page, with or without new ones
+    for a in plan.answers:
+        if a.status == "ask":
+            a.status, a.value = "ok", "LinkedIn"
+    assert save_plan(conn, "a1", form, plan, NOW) == []
+    assert conn.execute("SELECT COUNT(*) FROM kb_pending WHERE application_id = 'a1' AND answered_at IS NULL").fetchone()[0] == 0
 
 
 def test_a_confirmed_wording_is_used_while_its_entries_stay_the_same(conn):

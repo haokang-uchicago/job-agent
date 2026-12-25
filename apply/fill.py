@@ -247,13 +247,21 @@ def _boxes(sp, f: Field, wanted: list[str]) -> None:
     labels = group.evaluate_all("""els => els.map(i => {
         const l = i.id ? document.querySelector(`label[for="${CSS.escape(i.id)}"]`) : null;
         return ((l && l.innerText) || (i.closest('label') && i.closest('label').innerText) || i.value || '').trim(); })""")
+    if len(labels) == 1 and len(wanted) == 1 and f.widget == "checkbox":
+        labels = [wanted[0]]                         # the one box: its own text may be empty (Workday)
+    keep = set()
     for w in wanted:
         i = best_option(w, labels)
         if i is None:
             raise FillError(f"no box labelled {w!r}")
+        keep.add(i)
         box = group.nth(i)
         if not box.is_checked():
             box.check(force=True)                                          # some systems hide the real box under a styled one
+    if f.widget == "checkboxes":                     # a box ticked earlier (saved by the site) that is not the answer
+        for i in range(len(labels)):
+            if i not in keep and group.nth(i).is_checked():
+                group.nth(i).uncheck(force=True)
 
 
 def fill_field(sp, f: Field, a: Answer, files: dict[str, Path], chooser=None) -> str:
@@ -264,6 +272,13 @@ def fill_field(sp, f: Field, a: Answer, files: dict[str, Path], chooser=None) ->
         if path is None or not Path(path).exists():
             raise FillError(f"no {a.value} file to attach yet")
         loc = page.locator(f.selector).first
+        already = loc.evaluate("""(e, name) => { let a = e.parentElement;            // Workday lists uploaded files by name
+            for (let n = 0; a && n < 5; n++, a = a.parentElement) {
+              const names = [...a.querySelectorAll('[data-automation-id=file-upload-item-name]')].map(x => x.innerText.trim());
+              if (names.length) return names.includes(name); }
+            return false; }""", Path(path).name)
+        if already:
+            return note
         # some systems swap the file box for the file's name once it is attached: mark the question's box first
         loc.evaluate("""(e, key) => { let a = e.parentElement;
             for (let n = 0; n < 5 && a.parentElement && a.parentElement.querySelectorAll('input[type=file]').length <= 1; n++) a = a.parentElement;
@@ -281,6 +296,26 @@ def fill_field(sp, f: Field, a: Answer, files: dict[str, Path], chooser=None) ->
         if btn.first.get_attribute("aria-pressed") != "true":
             sp.click(btn.first)
         return note
+    if f.widget in ("listbox", "prompt", "monthyear"):                    # Workday (phase 6)
+        from apply.adapters import workday as wd
+        if f.widget == "monthyear":
+            return wd.fill_month_year(sp, f, a.value or "")
+        ch = None if a.sensitive else chooser
+        fn = wd.fill_listbox if f.widget == "listbox" else wd.fill_prompt
+        wanted = a.value or (a.values[0] if a.values else "")
+        try:
+            chosen = fn(sp, f, wanted, None if a.alternatives else ch)
+        except FillError:
+            for alt in a.alternatives:               # e.g. a major the list lacks: the closest ones, in order
+                try:
+                    chosen = fn(sp, f, alt, None)
+                except FillError:
+                    continue
+                a.picked = a.value = chosen
+                return f"{wanted!r} is not on this list: picked {chosen!r}"
+            raise
+        a.picked = chosen
+        return "" if normalize(chosen) == normalize(a.value or "") else f"picked {chosen!r}"
     loc = page.locator(f.selector).first
     if f.widget == "select":
         opts = loc.evaluate("e => [...e.options].map(o => o.text.trim())")
@@ -307,10 +342,17 @@ def fill_field(sp, f: Field, a: Answer, files: dict[str, Path], chooser=None) ->
         page.keyboard.press("Escape")
         return note
     sp.fill(loc, a.value or "")
+    if a.digits_only and normalize(loc.input_value()) != normalize(a.value or ""):
+        sp.fill(loc, a.digits_only)                  # the box dropped the words: it takes numbers only
+        note = f"the box takes numbers only: filled {a.digits_only} (your answer for such salary boxes)"
+        a.value = a.digits_only
     return note
 
 
 def read_back(sp, f: Field):
+    if f.widget in ("listbox", "prompt", "monthyear"):
+        from apply.adapters import workday as wd
+        return wd.read_value(sp, f)
     return sp.page.evaluate(READ_JS, [f.selector, f.widget, f.key])
 
 
@@ -320,14 +362,23 @@ def _matches(f: Field, a: Answer, got, files: dict[str, Path]) -> bool:
         return bool(got) and (not name or name in str(got).lower())
     if isinstance(got, list):
         want = a.values or ([a.value] if a.value else [])
+        if f.widget == "checkbox" and len(want) == 1:
+            return len(got) == 1                     # the one box is ticked (its own text may be empty)
         return len(got) == len(want) and all(best_option(w, got) is not None for w in want)
     g = normalize(str(got or ""))
+    if f.widget == "monthyear":
+        from apply.adapters.workday import day_of, month_year
+        mm, yy = month_year(a.value or "")
+        if not yy or month_year(str(got or "")) != (mm, yy):            # "6/2026" is "06/2026"
+            return False
+        want_day, got_day = day_of(a.value or ""), day_of(str(got or ""))
+        return not want_day or not got_day or int(want_day) == int(got_day)
     if f.widget == "date" or "date" in (f.kind, a.kind):
         return g == normalize(to_mdy(a.value or "")[0])
-    if f.widget == "combobox" and a.picked:                           # the page may show only part of it ("+1")
+    if f.widget in ("combobox", "listbox", "prompt") and a.picked:                           # the page may show only part of it ("+1")
         p = normalize(a.picked)
         return bool(g) and (g in p or p in g)
-    if f.widget in ("combobox", "select", "yesno"):
+    if f.widget in ("combobox", "select", "yesno", "listbox", "prompt"):
         return bool(g) and best_option(a.value or "", [str(got)]) is not None or g == normalize(a.value or "")
     if f.kind == "phone":
         return re.sub(r"\D", "", str(got or "")).endswith(re.sub(r"\D", "", a.value or "")[-10:])
@@ -362,7 +413,7 @@ def fill_form(sp, form: Form, plan: Plan, files: dict[str, Path], reread: Callab
                     a.problems.append(note)
             except FillError as e:
                 a.problems.append(f"could not fill: {e}")
-                if e.options and f.widget in ("combobox", "select") and not a.sensitive:
+                if e.options and f.widget in ("combobox", "select", "listbox", "prompt") and not a.sensitive:
                     # the answer is not on this list: the user picks one (kb_pending with these options)
                     fields[k] = f.model_copy(update={"options": e.options, "searchable": False})
                     a.status, a.note = ("ask", f"your answer {a.value!r} is not on this form's list") if f.required \
@@ -409,7 +460,7 @@ def fill_form(sp, form: Form, plan: Plan, files: dict[str, Path], reread: Callab
         if a is None or a.status != "ok":
             if f.required and not got:
                 report.missing_required.append(f.label)
-            elif got and f.widget in ("select", "combobox", "input", "textarea", "date"):
+            elif got and f.widget in ("select", "combobox", "input", "textarea", "date", "listbox", "prompt", "monthyear"):
                 report.page_filled.append(f"{f.label}: {got}")          # e.g. Ashby sets the month once a year is picked
             continue
         wanted = a.values or a.value

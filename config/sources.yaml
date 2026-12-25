@@ -252,6 +252,6 @@ workday:
   extra_sites: []                    # 手动补充：{tenant: ..., host: ..., site: ...}
   queries_from_directions: true      # 搜索词读 directions.yaml 里各方向的 search_queries
   max_requests_per_minute: 30        # 非官方接口，务必限速。按每个招聘站计算（D29）
-  max_parallel_sites: 4              # 最多同时查几个招聘站（D29）
+  max_parallel_sites: 2              # 最多同时查几个招聘站（D29；D88 从 4 降到 2：很多公司共用 Workday 的服务器，太快会被限流）
 
 # 以后可加：smartrecruiters、adzuna（需免费 key）、usajobs（需免费 key）

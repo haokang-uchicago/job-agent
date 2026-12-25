@@ -19,6 +19,27 @@ class FormNotFound(Exception):
     """The page has no application form we can read (closed job, login wall, unknown layout)."""
 
 
+class HumanCheck(FormNotFound):
+    """The site put a human check (a captcha such as Cloudflare's) in front of the page. The job may well be
+    open, so this is never read as closed; the agent never tries to get past it."""
+
+
+HUMAN_CHECK = re.compile(r"verify you are human|security check|checking your browser|are you a robot|"
+                         r"confirm you are (a )?human|press (and|&) hold", re.I)
+
+
+def human_check(page) -> bool:
+    """True when the page shows a human check instead of its content."""
+    try:
+        if page.locator('iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]').count():
+            body = page.inner_text("body", timeout=2000)
+            if len(body) < 2000:                     # a challenge page, not a form with a captcha at the bottom
+                return True
+        return bool(HUMAN_CHECK.search(page.inner_text("body", timeout=2000)[:3000]))
+    except Exception:
+        return False
+
+
 def strip_html(s: str | None, limit: int = 600) -> str:
     t = re.sub(r"<[^>]+>", " ", s or "")
     return re.sub(r"\s+", " ", _html.unescape(t)).strip()[:limit]
@@ -69,6 +90,8 @@ class Adapter:
             except Exception:
                 pass
         if err is not None:
+            if human_check(page):
+                raise HumanCheck(f"the site showed a human check (captcha) on {page.url}") from err
             first = (str(err).strip().splitlines() or [""])[0][:160]
             raise FormNotFound(f"no application form on {page.url} ({type(err).__name__}: {first})") from err
         try:                                         # the page's script takes over the form after it shows:

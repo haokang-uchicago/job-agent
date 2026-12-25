@@ -25,7 +25,8 @@ from typing import Literal
 from pydantic import BaseModel, Field as PField
 
 Kind = Literal["text", "long_text", "email", "phone", "url", "number", "date", "choice", "multi_choice", "file", "checkbox"]
-Widget = Literal["input", "textarea", "select", "combobox", "radio", "checkboxes", "checkbox", "yesno", "file", "date"]
+Widget = Literal["input", "textarea", "select", "combobox", "radio", "checkboxes", "checkbox", "yesno", "file", "date",
+                 "listbox", "prompt", "monthyear"]          # the last three: Workday (phase 6)
 
 
 class Field(BaseModel):

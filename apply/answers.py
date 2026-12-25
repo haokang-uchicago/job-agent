@@ -120,6 +120,8 @@ class Answer(BaseModel):
     note: str = ""
     picked: str | None = None                 # filled in by the filler: the picker option it clicked
     kb_answer: str | None = None              # the knowledge-base answer behind it, with its notes (for the option chooser)
+    digits_only: str | None = None            # what to type instead when the box keeps digits only (salary boxes)
+    alternatives: list[str] = PField(default_factory=list)   # tried in order when a picker's list lacks the value
 
 
 class Plan(BaseModel):
@@ -328,7 +330,22 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=No
                 _unanswered(a, f, problem)
     if open_fields:
         _write_open(llm, job, source, open_fields, answers)
+    _salary_numbers(answers.values(), entries.values())
     return Plan(answers=[answers[f.key] for f in form.fields])
+
+
+# Some salary boxes keep digits only and drop "Negotiable"; the user's number for those boxes rides along.
+SALARY_Q = re.compile(r"salary|compensation|desired pay|pay (?:expect|range|requirement)|hourly rate|pay rate|wage", re.I)
+NUMBER_ONLY_SALARY = "Desired compensation (box takes numbers only)"
+
+
+def _salary_numbers(answers, entries) -> None:
+    number = next((e.answer for e in entries if normalize(e.question) == normalize(NUMBER_ONLY_SALARY)), None)
+    if not number:
+        return
+    for a in answers:
+        if a.kind == "text" and a.value and SALARY_Q.search(a.label) and not re.search(r"\d", a.value):
+            a.digits_only = number
 
 
 def _unanswered(a: Answer, f: Field, why: str) -> None:
@@ -500,6 +517,10 @@ def save_plan(conn: sqlite3.Connection, application_id: str, form: Form, plan: P
         if a.status == "ask":
             pending.append(add_pending(conn, a.label, now, application_id=application_id, field_type=a.kind, options=options,
                                        description=f.description, section=f.section))
+    # questions this application asked before but no longer does (answered by a rule now): off the waiting page
+    keep = f" AND id NOT IN ({','.join('?' * len(pending))})" if pending else ""
+    conn.execute("UPDATE kb_pending SET answered_at = ? WHERE application_id = ? AND answered_at IS NULL" + keep,
+                 (now.isoformat(timespec="seconds"), application_id, *pending))
     return pending
 
 

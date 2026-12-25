@@ -170,3 +170,48 @@ def test_the_option_chooser_sees_the_saved_answer_with_its_notes(monkeypatch):
     a.sensitive, got[:] = True, []
     FILL.fill_field(sp, f, a, {}, chooser=lambda f_, text, opts: got.append(text) or 0)
     assert got == []                                       # sensitive: no model choosing at all
+
+
+def test_salary_answers_carry_the_number_for_number_only_boxes():
+    from apply.answers import _salary_numbers
+    from kb.store import Entry
+    e = Entry(id=1, category="standard", company=None, question="Desired compensation (box takes numbers only)",
+              answer="45", sensitive=True, use_count=0)
+    words = Answer(key="c", label="What is your desired compensation?", kind="text", value="Negotiable")
+    already = Answer(key="d", label="Desired salary", kind="text", value="$45/h")
+    other = Answer(key="e", label="Why us?", kind="text", value="Negotiable")
+    _salary_numbers([words, already, other], [e])
+    assert words.digits_only == "45" and already.digits_only is None and other.digits_only is None
+
+
+@needs_chrome
+def test_a_box_that_keeps_digits_only_gets_the_number(tmp_path):
+    from apply.form import Field
+    from apply.fill import fill_field
+    html = """<html><body><input type="text" id="comp"
+      oninput="this.value = this.value.replace(/[^0-9]/g, '')"></body></html>"""
+    with browser(visible=False, profile_dir=tmp_path / "profile") as ctx:
+        pg = ctx.new_page()
+        pg.route(URL, lambda route: route.fulfill(status=200, content_type="text/html", body=html))
+        s = SafePage(pg, URL, shots_dir=tmp_path / "shots")
+        s.goto(URL)
+        f = Field(key="comp", label="What is your desired compensation?", kind="text", widget="input",
+                  selector="#comp", required=True)
+        a = Answer(key="comp", label=f.label, kind="text", value="Negotiable", digits_only="45")
+        note = fill_field(s, f, a, {})
+        assert pg.locator("#comp").input_value() == "45" and a.value == "45" and "numbers only" in note
+        b = Answer(key="comp", label=f.label, kind="text", value="50", digits_only="45")
+        fill_field(s, f, b, {})
+        assert pg.locator("#comp").input_value() == "50"
+
+
+@needs_chrome
+def test_a_box_ticked_earlier_that_is_not_the_answer_is_unticked(sp):
+    from apply.fill import fill_field
+    form = Adapter().read(sp)
+    f = form.get("langs[]")
+    sp.page.locator("input[name='langs[]'][value=fr]").check()          # e.g. saved by the site from an earlier try
+    a = Answer(key=f.key, label=f.label, kind="multi_choice", values=["English"])
+    fill_field(sp, f, a, {})
+    assert sp.page.locator("input[name='langs[]'][value=en]").is_checked()
+    assert not sp.page.locator("input[name='langs[]'][value=fr]").is_checked()

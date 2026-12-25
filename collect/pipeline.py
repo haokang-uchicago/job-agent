@@ -24,7 +24,7 @@ from collect.enrich import enrich_jobs
 from collect.h1b import update_h1b
 from collect.score import score_jobs
 from collect.sources import boards, github_lists, workday
-from collect.store import close_missing, get_baseline, set_baseline, upsert_jobs
+from collect.store import close_missing, get_baseline, keep_blocked_sites, set_baseline, upsert_jobs
 from collect.urls import board_key
 
 ALL_SOURCES = ("lists", "boards", "workday")
@@ -107,6 +107,10 @@ def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, 
         # the same posting can come from several sources: keep the first one seen (lists > boards > workday)
         unique = list({j.id: j for j in reversed(jobs)}.values())[::-1]
         res = upsert_jobs(conn, unique, now.isoformat(timespec="seconds"))
+        if isinstance(report.get("workday"), dict):          # blocked sites keep their jobs open today (D88)
+            blocked = report["workday"].pop("sites_blocked", [])
+            report["workday"]["sites_blocked"] = len(blocked)
+            report["workday"]["kept_on_blocked_sites"] = keep_blocked_sites(conn, blocked, now.isoformat(timespec="seconds"))
 
         # Full = every source ran and every GitHub list downloaded. Only full runs set the baseline
         # and count toward closing (D26, D31): a partial run must not make other sources' jobs look gone.

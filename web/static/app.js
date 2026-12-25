@@ -134,7 +134,7 @@ const STR = {
     apAll: '全选', apSort: '按匹配分排序', apMix: (n, i, g) => `${n} 份 · 实习 ${i} · 应届 ${g}`,
     apFootHint: '按匹配分从高到低提交，一份大约 3 分钟；提交时 Chrome 窗口会弹出来', apSel: n => `已选 ${n} 份`, apGo: n => `批准选中的 ${n} 份`,
     apConfirm: n => `批准这 ${n} 份？\n\n批准后如果某份申请的内容又改了（比如你改了答案、agent 重填），这份的批准会自动作废，要重新批准。`,
-    apNone: '现在没有已填好、等你批准的申请。', apMore: '展开 ▾', apLess: '收起 ▴', apScore: n => `匹配 ${Math.round(n)}`,
+    apNone: '现在没有已填好、等你批准的申请。', apLoading: '正在加载…', apOffline: '连不上 agent（可能正在重启），5 秒后自动重试。', apMore: '展开 ▾', apLess: '收起 ▴', apScore: n => `匹配 ${Math.round(n)}`,
     apIntern: '实习', apGrad: '应届', apTailor: n => `简历微调 ${n} 处`, apLetter: 'cover letter', apWritten: n => `agent 写的回答 ${n}`,
     apSens: n => `敏感题 ${n}：按你的答案`, apBlank: n => `${n} 道选填题留空`, apVoid: '改过，批准已作废',
     apTailorT: n => `简历：微调了 ${n} 处`, apTailorHint: '（只换用词和顺序，事实和数字没动）', apWrittenT: n => `agent 写的回答（${n} 道）`,
@@ -326,7 +326,7 @@ const STR = {
     apAll: 'Select all', apSort: 'Best match first', apMix: (n, i, g) => `${n} · ${i} internships · ${g} new grad`,
     apFootHint: 'Submitted best match first, about 3 minutes each; a Chrome window opens while it submits', apSel: n => `${n} selected`, apGo: n => `Approve ${n} selected`,
     apConfirm: n => `Approve these ${n}?\n\nIf an application changes after you approve it (you edit an answer, the agent fills it again), its approval no longer counts and it needs approving again.`,
-    apNone: 'Nothing is filled and waiting for approval right now.', apMore: 'More ▾', apLess: 'Less ▴', apScore: n => `Match ${Math.round(n)}`,
+    apNone: 'Nothing is filled and waiting for approval right now.', apLoading: 'Loading…', apOffline: 'Cannot reach the agent (it may be restarting); trying again in 5 seconds.', apMore: 'More ▾', apLess: 'Less ▴', apScore: n => `Match ${Math.round(n)}`,
     apIntern: 'Internship', apGrad: 'New grad', apTailor: n => `Resume tailored: ${n}`, apLetter: 'cover letter', apWritten: n => `Written by the agent: ${n}`,
     apSens: n => `Sensitive: ${n}, your answers`, apBlank: n => `${n} optional left blank`, apVoid: 'Changed, approval void',
     apTailorT: n => `Resume: ${n} changes`, apTailorHint: '(wording and order only; facts and numbers unchanged)', apWrittenT: n => `Written by the agent (${n})`,
@@ -479,6 +479,7 @@ function go(id) {
   window.scrollTo(0, 0);
   if (id === 'approve') {
     if (!apFocus || apFocus.startsWith('done:')) { apFocus = apFocusShown = null; apOff.clear(); }   // a plain visit: everything ticked again
+    if (!apData) { $('apBar').hidden = $('apFoot').hidden = true; $('apList').innerHTML = `<div class="ap-empty">${esc(S().apLoading)}</div>`; }
     loadApprove();
   }
 }
@@ -1441,7 +1442,20 @@ function approveOne(id) {
   go('approve');
 }
 async function loadApprove() {
-  try { apData = await api('/api/approve'); } catch (err) { flash(S().failed(err.message)); return; }
+  let got;
+  try { got = await api('/api/approve'); } catch (err) {
+    // the agent may be restarting: say so instead of leaving an empty frame, and try again (no silent stop)
+    clearTimeout(apTimer);
+    if ($('approve').classList.contains('on')) {
+      if (!apData) {
+        $('apBar').hidden = $('apFoot').hidden = true;
+        $('apList').innerHTML = `<div class="ap-empty">${esc(S().apOffline)}</div>`;
+      } else flash(S().apOffline);
+      apTimer = setTimeout(loadApprove, 5000);
+    }
+    return;
+  }
+  apData = got;
   if (apFocus && !apFocus.startsWith('done:')) {                       // tick only that one, once per click
     apData.items.forEach(it => { if (it.application_id !== apFocus) apOff.add(it.application_id); else apOff.delete(it.application_id); });
     apFocus = 'done:' + apFocus;
