@@ -11,7 +11,10 @@ from agent.scheduler import Agent, last_slot, mark_interrupted, slot_done
 from db.database import connect, init_db
 
 TZ = ZoneInfo("America/Chicago")
-CFG = load_config()                     # collect at 07:00, catch_up_on_start: true
+_REAL = load_config()
+# The tests fix their own times so the real schedule can change: collect 07:00, email 09:00 and 15:00, catch-up on.
+CFG = _REAL.model_copy(update={"schedule": _REAL.schedule.model_copy(update={
+    "collect": ["07:00"], "email_check": ["09:00", "15:00"], "catch_up_on_start": True})})
 
 
 def at(day, h, m=0):

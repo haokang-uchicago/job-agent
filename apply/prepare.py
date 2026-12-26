@@ -202,7 +202,9 @@ SKIP_REASONS = ("the form could not be opened", "filling stopped")
 def _not_opened(e: Exception) -> str:
     """Why the form did not open. A human check (captcha) is not a closed job: it stays in Take over
     for the user to apply on the site themselves, and is never skipped."""
-    from apply.adapters.base import HumanCheck
+    from apply.adapters.base import HumanCheck, SiteBusy
+    if isinstance(e, SiteBusy):
+        return f"the site is limiting requests right now; try again later or apply on the site yourself ({e})"
     if isinstance(e, HumanCheck):
         return f"the site showed a human check (captcha) before the form; apply on the site yourself ({e})"
     return f"the form could not be opened: {e}"

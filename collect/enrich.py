@@ -220,7 +220,7 @@ def parse_smartrecruiters(d: dict) -> Detail:
 # ---------------------------------------------------------------- fetching
 
 class HostLimiter:
-    """Minimum gap between requests to the same host (Workday: D29 rate; others: polite default)."""
+    """Minimum gap between requests to the same host (Workday: per server, D88; others: polite default)."""
 
     def __init__(self, workday_interval: float, default_interval: float = 0.5, sleep: Callable[[float], None] | None = None):
         self._wd, self._df = workday_interval, default_interval
@@ -230,6 +230,9 @@ class HostLimiter:
 
     def wait(self, host: str) -> None:
         gap = self._wd if "myworkday" in host else self._df
+        if "myworkday" in host:                   # companies on one Workday server share its pace (D88)
+            from collect.sources.workday import server_of
+            host = server_of(host)
         with self._lock:
             now = time.monotonic()
             at = max(now, self._next.get(host, 0.0))

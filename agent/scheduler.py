@@ -1,7 +1,7 @@
 """Scheduled tasks inside the program (APScheduler, no cron / launchd / Task Scheduler).
 
 Times come from config/schedule.yaml, in its timezone. Tasks: `collect` (collect + enrich +
-H-1B + score, 07:00) and `email` (read Gmail, classify, update applications, label job mail,
+H-1B + score, time in config/schedule.yaml) and `email` (read Gmail, classify, update applications, label job mail,
 09:00 and 15:00).
 The daily summary (phase 7) is added to TASK_TIMES when it exists.
 

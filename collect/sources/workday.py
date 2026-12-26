@@ -2,7 +2,10 @@
 
 Sites are discovered from myworkdayjobs.com links already seen (GitHub lists, earlier runs) plus
 `extra_sites`. Each site is searched with every enabled direction's `search_queries`.
-Rate limit (D29): per site at most `max_requests_per_minute`, at most `max_parallel_sites` at once.
+Rate limit (D29, D88): per site at most `max_requests_per_minute`; many companies share one Workday
+server (wd1, wd5 ... in the address), so all requests to one server together stay under
+`max_requests_per_minute_per_server`. Sites on one server are searched one after another; up to
+`max_parallel_servers` servers at once.
 A failing site is skipped; it never stops the other sources. A site that blocked us (rate limit, human
 check, server error) keeps its jobs open for the day instead of making them look closed (D88).
 """
@@ -27,6 +30,36 @@ def site_key(host: str, site: str) -> str:
     return f"{host}/{site}"
 
 
+SERVER = re.compile(r"(?:^|\.)(wd\d+)\.myworkday", re.I)
+
+
+def server_of(host: str) -> str:
+    """The Workday server a career site runs on: 'adobe.wd5.myworkdayjobs.com' -> 'wd5'."""
+    m = SERVER.search(host)
+    return m.group(1).lower() if m else host.lower()
+
+
+class ServerPacer:
+    """At most `per_minute` requests to one Workday server, counting every site on it (D88). Thread-safe."""
+
+    def __init__(self, per_minute: float, sleep: Callable[[float], None] | None = None,
+                 clock: Callable[[], float] | None = None):
+        self.gap = 60.0 / per_minute
+        self._next: dict[str, float] = {}
+        self._lock = threading.Lock()
+        self._sleep = sleep or time.sleep
+        self._clock = clock or time.monotonic
+
+    def wait(self, host: str) -> None:
+        key = server_of(host)
+        with self._lock:
+            now = self._clock()
+            at = max(now, self._next.get(key, now))
+            self._next[key] = at + self.gap
+        if at > now:
+            self._sleep(at - now)
+
+
 def posted_on(text: str | None, now: datetime) -> datetime | None:
     """'Posted Today' / 'Posted Yesterday' / 'Posted 3 Days Ago' / 'Posted 30+ Days Ago' -> datetime."""
     t = (text or "").lower()
@@ -43,7 +76,8 @@ BACKOFF_SECONDS = 60.0                # Workday asked us to slow down (429): wai
 
 
 def search_site(client: httpx.Client, host: str, site: str, queries: list[str], min_interval: float,
-                sleep: Callable[[float], None] | None = None) -> tuple[list[dict], int, bool, bool]:
+                sleep: Callable[[float], None] | None = None,
+                pacer: ServerPacer | None = None) -> tuple[list[dict], int, bool, bool]:
     """Run every query on one site. Returns (postings, requests made, site answered, blocked).
 
     Blocked: some query got no real answer (rate limited, a human check, a server error, no connection).
@@ -60,6 +94,8 @@ def search_site(client: httpx.Client, host: str, site: str, queries: list[str], 
         r = None
         for attempt in range(2):
             requests_made += 1
+            if pacer:
+                pacer.wait(host)
             try:
                 r = client.post(url, json={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q},
                                 headers={"Accept": "application/json"})
@@ -98,18 +134,25 @@ def collect(cfg: AppConfig, client: httpx.Client, now: datetime, sites: set[tupl
         return [], {"sites": len(all_sites), "queries": len(queries), "kept": 0}
 
     min_interval = 60.0 / wd.max_requests_per_minute
+    pacer = ServerPacer(wd.max_requests_per_minute_per_server, sleep)
     done, lock = [0], threading.Lock()
+    by_server: dict[str, list[tuple[str, str]]] = {}
+    for hs in sorted(all_sites):
+        by_server.setdefault(server_of(hs[0]), []).append(hs)
 
-    def work(hs: tuple[str, str]):
-        res = search_site(client, hs[0], hs[1], queries, min_interval, sleep)
-        with lock:
-            done[0] += 1
-            if progress:
-                progress(done[0], len(all_sites))
-        return hs, res
+    def work(group: list[tuple[str, str]]):        # one server's sites, one after another (D88)
+        out = []
+        for hs in group:
+            out.append((hs, search_site(client, hs[0], hs[1], queries, min_interval, sleep, pacer)))
+            with lock:
+                done[0] += 1
+                if progress:
+                    progress(done[0], len(all_sites))
+        return out
 
-    with ThreadPoolExecutor(wd.max_parallel_sites) as ex:
-        results = list(ex.map(work, sorted(all_sites)))
+    groups = sorted(by_server.values(), key=len, reverse=True)   # the busiest servers take longest: start them first
+    with ThreadPoolExecutor(wd.max_parallel_servers) as ex:
+        results = [r for part in ex.map(work, groups) for r in part]
 
     postings, requests_made, answered, blocked = [], 0, 0, []
     for (host, site), (rows, n, ok, stopped) in results:

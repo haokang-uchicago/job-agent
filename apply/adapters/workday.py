@@ -58,6 +58,7 @@ def decline_cookies(sp) -> None:
         sp.wait(600)
 
 
+GONE = {404, 410}                                   # only these mean the job is gone (D88)
 CLOSED_TEXT = re.compile(r"no longer (available|accepting)|doesn.t exist|page you are looking for|job (has been )?(closed|filled)", re.I)
 
 
@@ -70,19 +71,34 @@ def _body_text(page) -> str:
 
 def start(sp, job_url: str) -> None:
     """Job page → Apply → Apply Manually (never "Use My Last Application": it skips our answers)."""
+    from apply.adapters.base import HumanCheck, SiteBusy, human_check
+    refused: list[int] = []                         # the page and its job-data calls that the site turned down
+
+    def _seen(resp):
+        try:
+            if resp.status >= 400 and resp.status not in GONE and (resp.request.resource_type == "document"
+                                                                   or "/wday/cxs/" in resp.url):
+                refused.append(resp.status)
+        except Exception:
+            pass
+    sp.page.on("response", _seen)
     sp.goto(job_url)
-    from apply.adapters.base import HumanCheck, human_check
     from apply.browser import CONTINUE_APPLICATION
     apply_btn = _aid(sp.page, "adventureButton")
     again = sp.page.get_by_role("link", name=CONTINUE_APPLICATION).or_(sp.page.get_by_role("button", name=CONTINUE_APPLICATION))
     # Workday draws the page with JavaScript; a slow load is a blank page for a while,
     # which is not the same as a closed job.
+    # A human check ("Verifying...") often clears by itself within seconds: wait for it, never touch it (D88).
     for _ in range(25):
         sp.wait(1000)
-        if _visible(apply_btn) or _visible(again) or CLOSED_TEXT.search(_body_text(sp.page)) or human_check(sp.page):
+        if _visible(apply_btn) or _visible(again) or (CLOSED_TEXT.search(_body_text(sp.page)) and not human_check(sp.page)):
             break
+    sp.page.remove_listener("response", _seen)
     if not (_visible(apply_btn) or _visible(again)) and human_check(sp.page):
         raise HumanCheck("the Workday site showed a human check (captcha) before the job page")
+    if not (_visible(apply_btn) or _visible(again)) and refused:
+        # Rate-limited: Workday shows "doesn't exist" when its job data is refused, so that text means nothing here.
+        raise SiteBusy(f"the Workday site refused our requests (HTTP {refused[0]}); the job may still be open")
     decline_cookies(sp)
     if not _visible(apply_btn) and _visible(again):
         apply_btn = again                           # an application started on an earlier visit

@@ -105,3 +105,39 @@ def test_no_sites_no_requests(cfg):
     client = httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("no request expected")))
     jobs, rep = workday.collect(cfg, client, NOW, set(), {}, sleep=lambda s: None)
     assert jobs == [] and rep["kept"] == 0
+
+
+def test_server_of():
+    assert workday.server_of("adobe.wd5.myworkdayjobs.com") == "wd5"
+    assert workday.server_of("x.WD1.myworkdaysite.com") == "wd1"
+    assert workday.server_of("wd3.myworkdaysite.com") == "wd3"
+
+
+def test_the_pacer_counts_every_site_on_one_server():
+    clock, slept = [0.0], []
+    pacer = workday.ServerPacer(20, sleep=slept.append, clock=lambda: clock[0])     # one request per 3 s per server
+    pacer.wait("a.wd1.myworkdayjobs.com")
+    pacer.wait("b.wd1.myworkdayjobs.com")            # another company, same server: waits
+    pacer.wait("c.wd5.myworkdayjobs.com")            # a different server: no wait
+    pacer.wait("a.wd1.myworkdayjobs.com")
+    assert slept == [3.0, 6.0]
+
+
+def test_collect_searches_one_servers_sites_one_after_another(cfg):
+    import threading, time as _t
+    busy, worst, lock = {}, {}, threading.Lock()
+
+    def handler(request):
+        server = workday.server_of(request.url.host)
+        with lock:
+            busy[server] = busy.get(server, 0) + 1
+            worst[server] = max(worst.get(server, 0), busy[server])
+        _t.sleep(0.02)
+        with lock:
+            busy[server] -= 1
+        return httpx.Response(200, json={"jobPostings": []})
+
+    sites = {(f"c{i}.wd1.myworkdayjobs.com", "jobs") for i in range(4)} | {(f"d{i}.wd5.myworkdayjobs.com", "jobs") for i in range(4)}
+    jobs, rep = workday.collect(cfg, httpx.Client(transport=httpx.MockTransport(handler)), NOW, sites, {}, sleep=lambda s: None)
+    assert rep["sites_answered"] == 8
+    assert worst == {"wd1": 1, "wd5": 1}

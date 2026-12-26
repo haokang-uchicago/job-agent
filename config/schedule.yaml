@@ -1,5 +1,5 @@
 timezone: America/Chicago
-collect: ["07:00"]                 # 采集后自动准备申请
+collect: ["05:00"]                 # 采集后自动准备申请；D88 后采集约 3 小时，5 点开始 8 点左右跑完（电脑插电时不睡眠）
 email_check: ["09:00", "15:00"]
 daily_summary: "21:00"             # Discord 每晚汇总
 contacts_reminder_days: 30         # 联系人超过多少天没更新就提醒

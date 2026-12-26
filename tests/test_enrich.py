@@ -120,6 +120,8 @@ def test_host_limiter_spaces_requests_per_host():
         lim.wait("acme.wd5.myworkdayjobs.com")
     lim.wait("other.wd1.myworkdayjobs.com")
     assert len(slept) == 2 and slept[1] > slept[0] > 1.5
+    lim.wait("another.wd5.myworkdayjobs.com")        # another company on the same server waits its turn too (D88)
+    assert len(slept) == 3 and slept[2] > slept[1]
 
 
 # ------------------------------------------------------------ the whole step

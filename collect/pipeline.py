@@ -62,7 +62,7 @@ def enrich_and_h1b(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Clien
     say("Enrich: open check, JD, pay ...")
     tick = lambda done, total: say(f"  enrich {done}/{total}") if done % 200 == 0 or done == total else None  # noqa: E731
     er = enrich_jobs(conn, client, now, DATA_DIR / "cache" / "jd",
-                     workday_interval=60 / cfg.sources.workday.max_requests_per_minute, progress=tick)
+                     workday_interval=60 / cfg.sources.workday.max_requests_per_minute_per_server, progress=tick)
     say("H-1B lookup ...")
     tick = lambda done, total: say(f"  H-1B {done}/{total} employers")  # noqa: E731
     hr = update_h1b(conn, client, now, DATA_DIR / "cache" / "h1b_employers.json", progress=tick)

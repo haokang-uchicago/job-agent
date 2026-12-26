@@ -231,7 +231,8 @@ class WorkdayConfig(_Strict):
     extra_sites: list[WorkdaySite] = []
     queries_from_directions: bool = True
     max_requests_per_minute: int = Field(gt=0, le=120)   # per site (D29)
-    max_parallel_sites: int = Field(default=4, gt=0, le=16)
+    max_requests_per_minute_per_server: int = Field(default=20, gt=0, le=120)   # per Workday server: wd1, wd5 ... (D88)
+    max_parallel_servers: int = Field(default=4, gt=0, le=16)                   # servers searched at once (D88)
 
 
 class SourcesConfig(_Strict):

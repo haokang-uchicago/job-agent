@@ -24,6 +24,11 @@ class HumanCheck(FormNotFound):
     open, so this is never read as closed; the agent never tries to get past it."""
 
 
+class SiteBusy(FormNotFound):
+    """The site refused our requests for now (a rate limit such as HTTP 429). Workday then draws its
+    "page doesn't exist" message even for open jobs, so this is never read as closed (D88)."""
+
+
 HUMAN_CHECK = re.compile(r"verify you are human|security check|checking your browser|are you a robot|"
                          r"confirm you are (a )?human|press (and|&) hold", re.I)
 

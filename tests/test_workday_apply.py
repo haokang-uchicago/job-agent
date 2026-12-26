@@ -389,3 +389,54 @@ def test_a_human_check_stays_in_take_over_and_is_not_skipped():
     from apply.prepare import SKIP_REASONS, _not_opened
     assert not _not_opened(HumanCheck("x")).startswith(SKIP_REASONS)
     assert _not_opened(FormNotFound("closed")).startswith(SKIP_REASONS)
+
+
+CLEARS_PAGE = """<html><body><h1>Security Check</h1><p>Verifying...</p>
+<script>setTimeout(() => { document.body.innerHTML = '<a href="#" data-automation-id="adventureButton">Apply</a>';
+document.querySelector('a').addEventListener('click', e => { e.preventDefault(); window.applied = true; }); }, 3000);</script>
+</body></html>"""
+
+
+@needs_chrome
+def test_a_human_check_that_clears_by_itself_is_waited_for(ctx):
+    pg = ctx.new_page()
+    serve(pg, CLEARS_PAGE)
+    wd.start(SafePage(pg, URL), URL)
+    assert pg.evaluate("window.applied") is True
+
+
+def serve_with_job_data(page, html: str, status: int):
+    """The page loads, but the site answers the job-data call (Workday's /wday/cxs/ API) with `status`."""
+    def handle(route, request):
+        if request.resource_type == "document":
+            route.fulfill(status=200, content_type="text/html", body=html)
+        elif "/wday/cxs/" in request.url:
+            route.fulfill(status=status, content_type="application/json", body="{}")
+        else:
+            route.abort()
+    page.route("**/*", handle)
+
+
+GONE_AFTER_FETCH = """<html><body><p>Loading</p>
+<script>fetch('/wday/cxs/copart/copart/job/x/AI-Engineer-Intern_JR113247').finally(() => {
+document.body.innerHTML = "<h1>The page you are looking for doesn't exist.</h1>"; });</script></body></html>"""
+
+
+@needs_chrome
+def test_a_rate_limited_job_page_is_not_read_as_closed(ctx):
+    from apply.adapters.base import FormNotFound, SiteBusy
+    pg = ctx.new_page()
+    serve_with_job_data(pg, GONE_AFTER_FETCH, 429)
+    with pytest.raises(SiteBusy):
+        wd.start(SafePage(pg, URL), URL)
+    pg2 = ctx.new_page()                            # the job data says 404: the job really is gone
+    serve_with_job_data(pg2, GONE_AFTER_FETCH, 404)
+    with pytest.raises(FormNotFound) as e:
+        wd.start(SafePage(pg2, URL), URL)
+    assert not isinstance(e.value, SiteBusy)
+
+
+def test_a_rate_limited_site_stays_in_take_over_and_is_not_skipped():
+    from apply.adapters.base import SiteBusy
+    from apply.prepare import SKIP_REASONS, _not_opened
+    assert not _not_opened(SiteBusy("HTTP 429")).startswith(SKIP_REASONS)
