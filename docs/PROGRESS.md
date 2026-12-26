@@ -97,11 +97,12 @@
 
 | 步骤 | 状态 | 说明 |
 |---|---|---|
-| 账号细节（D83、D84） | 完成 | 2026-12-24 用户决定：Workday 注册后的验证邮箱链接可以由 agent 打开（只认发件人和链接都是 myworkday.com，硬规则 4 的唯一例外）；所有 Workday 账号用同一个密码，存在 `personal/accounts.yaml`（不进 git、权限 600）。`apply/accounts.py`：读密码、记录网站（数据库只存网站和用户名）、写操作日志；测试 `tests/test_accounts.py` |
+| 账号细节（D83、D84） | 完成 | 2026-12-24 用户决定：Workday 注册后的验证邮箱链接可以由 agent 打开（只认 Workday 发来的、链接在那家公司 Workday 网站上的验证邮件；2026-12-26 起发件人 workday.com 也认，硬规则 4 的唯一例外）；所有 Workday 账号用同一个密码，存在 `personal/accounts.yaml`（不进 git、权限 600）。`apply/accounts.py`：读密码、记录网站（数据库只存网站和用户名）、写操作日志；测试 `tests/test_accounts.py` |
 | 注册、登录、验证邮件 | 完成（Copart 真实注册成功） | `apply/adapters/workday.py`：岗位页 → Apply → Apply Manually → 注册（勾同意条款，不碰机器人陷阱框）或登录；账号已存在时 Workday 会直接换成登录框，就用密码登录；要验证邮箱时从 Gmail 找 Workday 的验证链接打开（D83）。Workday 所有按钮都标成提交类型，所以 `SafePage.click_step` 只放行它固定的步骤按钮（注册、登录、Save and Continue 等），按钮文字像提交的照拦，点击那一下临时放行表单事件、立刻恢复；拦提交请求的第 4 道锁一直开着。2026-12-24 在 Copart 真实建了账号，不需要验证邮件 |
 | 逐页读题、填写 | 完成（Copart 填到在线测试那一页；Crowe 填到 Review） | 读题：Workday 的下拉按钮、搜索选择框、日期（月/年、年、月/日/年）三种新控件（`listbox`、`prompt`、`monthyear`）；填写和读回接进 `apply/fill.py`。逐页：读题 → 定答案 → 填 → Save and Continue，走到 Review 停下，不提交；有要问你的题就停在那一页。电话去掉 +1；街道地址没有门牌号的答案改成问你。My Experience（D85）：按 `profile/experience.yaml` 填 3 段实习、2 所学校、LinkedIn / GitHub，Workday 存下的旧条目按内容对号入座、重复的删掉，同名简历不重复上传。修了：日期格被显示层盖住（不点击直接打字，月份和年份连着打，否则年份会倒过来）；第 4 道锁把 Workday 的保存请求当成提交（经历描述里有 “user-submitted”），Workday 改成只看请求地址。Copart 真实走到第 3 页 Application Questions，等你回答 3 道（期望开始日期、工作许可类型、期望薪资）。还没做：Voluntary Disclosures、Self Identify、Take Assessment 几页（等走到时看）；批准后的提交 / 交给你点 2026-12-24 续：页面加载慢时等最多 25 秒再判断岗位是否关闭；只收数字的薪资框填 45；单个无文字的条款框按 D68 勾上；多选框里不是答案、但网站之前存下的勾会取消；残疾登记表语言 English、日期当天；题目写成富文本（上传框）时也能读到文字；在线测试停下交给用户（D86）；不再需要回答的旧问题自动从“等你回答”页消失。Crowe 第一次就自动注册并过了前两页，回答 7 道题后填到 Review（简历、成绩单都已上传，未提交）。 2026-12-24 晚：岗位页显示 Continue Application 时也能打开；“I have a preferred name”被之前的尝试勾上时会取消；填完后重新读到的题也去掉电话里的 +1（之前会把号码改回 +1 开头，Workday 报格式错）；专业不在列表里时依次试 Data Science、Data Analytics、Statistics、Computer Science；“上传成功”提示不再当成错误。待查：国家代码、专业这类搜索选择框有时点不到，每次等 30 秒。 |
 | Workday 提交（D87） | 已做，待真实提交验证 | `apply/submit.py` 的 `_open_workday`：登录 → 用保存的答案逐页再填 → Review → 第 4 道检查 → 点 Submit。2026-12-24 在 Crowe 上用数据库副本演练到点 Submit 之前（登录、5 页、核对岗位、找到 Submit 按钮）全部通过。演练中修了：日期 6/2026 与 06/2026 视为相同；电话国家代码两种写法视为相同；搜索选择框里已有别的选项时先删掉再选、点输入框不被选项标签挡住。 |
 | Workday 限流（D88） | 已做 | `collect/sources/workday.py` 分清被挡和消失，429 等 60 秒重试一次，同时查 2 个站；`collect/store.py keep_blocked_sites` 让被挡站的岗位当天算看到；`apply/adapters/base.py HumanCheck` 让人机验证页停在“需要你接手”而不是被当成关闭跳过。起因：2026-12-25 早上采集时 Workday 大面积返回 429，Adobe 被误判为关闭。；填表时岗位数据被拒（429 等）不再误判为已关闭，留在接手（`apply/adapters/workday.py` 的 `SiteBusy`）；采集和查详情按 Workday 服务器合计限速（每台每分钟 20 次，`ServerPacer`） |
+| 小问题不问用户（D89） | 已做 | 2026-12-26：不敏感的必填选择题没有合适答案时由模型挑最合理的选项（`apply/answers.py _guess`），敏感题照旧问。同日修了：Workday 验证邮件发件人可以是 workday.com（Capital One 用 otp.workday.com），链接必须是这家公司的 Workday 网站，24 小时内上次收到的也能用（D83）；选项比对忽略 at / of / the（“University of Illinois at Urbana-Champaign”）；学位按级别试 Bachelors / Master's Degree 等写法；登录后页面卡在 Create Account/Sign In 时先等 30 秒再重新打开岗位 |
 
 ## 常用命令
 
@@ -114,7 +115,7 @@ uv run python -m agent collect          # 手动跑一次完整采集（含 Work
 uv run python -m agent collect --sources lists,boards   # 只跑清单和公司官网（约半分钟）
 uv run python -m agent enrich          # 只补全还没检查过的岗位 + H-1B
 uv run python -m agent score           # 用当前配置给所有在招岗位重新打分
-uv run python -m agent run             # 一直运行：07:00 采集、09:00 和 15:00 查邮件 + 网页 http://127.0.0.1:8000（Ctrl+C 停止）
+uv run python -m agent run             # 一直运行：05:00 采集、09:00 和 15:00 查邮件 + 网页 http://127.0.0.1:8000（Ctrl+C 停止）
 uv run python -m agent web             # 只开网页，不跑定时任务
 uv run python -m agent gmail-auth      # 连接 Gmail（只读 + 改标签）；7 天过期后重跑（D44）
 uv run python -m agent mail-preview --days 30 [--classify]   # 列出（并分类）候选邮件，不改任何东西

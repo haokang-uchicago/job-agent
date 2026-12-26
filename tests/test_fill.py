@@ -23,6 +23,9 @@ def test_best_option():
     assert best_option("United States", ["United States +1", "United States Minor Outlying Islands +1"]) == 0
     assert best_option("University of Chicago", ["University of Chicago\nUnited States\nuchicago.edu", "The Chicago School"]) == 0
     assert best_option("Yes", ["No"]) is None
+    uiuc = ["University of Illinois at Chicago", "University of Illinois at Urbana-Champaign", "Illinois State University"]
+    assert best_option("University of Illinois Urbana-Champaign", uiuc) == 1    # Capital One adds "at"
+    assert best_option("University of Illinois Chicago", ["University of Illinois at Urbana-Champaign"]) is None
 
 
 def test_dates():

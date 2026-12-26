@@ -12,4 +12,5 @@ tasks:
   answer_suggest:     {thinking: true}    # 等你回答的题：中文解释和几个推荐回答（D65）
   outreach_note:      {thinking: true}    # LinkedIn 附言
   answer_polish:      {thinking: false}   # 用户自己写的简答题，润色措辞（D74）
+  option_guess:       {thinking: false}   # 不敏感的小选择题没有合适答案时挑最合理的选项（D89）
 # 单个任务想换模型：在该任务下加 model: xxx

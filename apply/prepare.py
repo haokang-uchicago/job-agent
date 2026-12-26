@@ -175,7 +175,7 @@ def prepare(conn: sqlite3.Connection, app_id: str, ctx, llm, cfg: AppConfig, now
     """Prepare one application in an open guarded browser context. Returns a summary; the status is saved."""
     app = conn.execute("SELECT * FROM applications WHERE id = ?", (app_id,)).fetchone()
     job = conn.execute("SELECT * FROM jobs WHERE id = ?", (app["job_id"],)).fetchone()
-    jobd = {k: job[k] for k in ("company", "title", "job_type", "jd_text")}
+    jobd = {k: job[k] for k in ("company", "title", "job_type", "jd_text", "location")}
     _set_status(conn, app_id, now, "preparing")
     conn.commit()
     PROGRESS[app_id] = {"step": "start"}
@@ -386,7 +386,7 @@ def _fill_workday(conn, app_id, job, jobd, ctx, llm, cfg, now, folder, files, re
         try:
             how = wd.sign_in_or_create(sp, user, password, have_account=ac.known(conn, "workday", site))
             if how == "verify_email":
-                link = _workday_verify_link(cfg, now, sp)
+                link = _workday_verify_link(cfg, now, sp, site)
                 if not link:
                     return takeover("Workday sent an account verification email that was not found in Gmail",
                                     shot=stop_shot(sp))
@@ -448,7 +448,7 @@ def _rekey(form, like):
     return form
 
 
-def _workday_verify_link(cfg, now, sp) -> str | None:
+def _workday_verify_link(cfg, now, sp, site: str) -> str | None:
     from zoneinfo import ZoneInfo
     from agent.env import load_env
     from apply.adapters.workday import find_verify_link
@@ -457,7 +457,7 @@ def _workday_verify_link(cfg, now, sp) -> str | None:
         gmail = Gmail(token_provider(load_env().gmail_token_file))
     except Exception:
         return None
-    return find_verify_link(gmail, now, ZoneInfo(cfg.schedule.timezone), sp.wait)
+    return find_verify_link(gmail, now, ZoneInfo(cfg.schedule.timezone), sp.wait, site=site)
 
 
 # ---------------------------------------------------------------- answers coming back

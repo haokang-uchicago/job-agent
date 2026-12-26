@@ -136,7 +136,7 @@ def test_model_matches_are_checked(conn):
         {"key": "fake", "kb_id": 9999, "value": "Red", "confidence": 0.99},
     ]})
     plan = plan_answers(form, conn, llm, JOB, FACTS)
-    assert [c[0] for c in llm.calls] == ["form_match"]
+    assert [c[0] for c in llm.calls] == ["form_match", "option_guess", "option_guess"]    # heard, fake: minor (D89)
     assert plan.get("name").value == "Alex" and plan.get("name").source == "kb_semantic"
     assert plan.get("li").value == "https://www.linkedin.com/in/alex-example"
     assert plan.get("now").value == "No" and plan.get("now").problems          # sensitive matches are flagged for a look
@@ -146,7 +146,7 @@ def test_model_matches_are_checked(conn):
     assert plan.get("school").value == "State University" and plan.get("major").value == "Data Science"
     assert plan.get("race").values == ["Asian"]
     assert plan.get("loc").value == "Springfield, Illinois, United States"       # the full answer goes into the search box
-    assert plan.get("heard").status == "ask" and plan.get("fake").status == "ask"
+    assert plan.get("heard").status == "ask" and plan.get("fake").status == "ask"     # the agent could not pick either
     assert plan.needs_answer and plan.review_level() == "look"
     sent = json.loads(llm.calls[0][1].split("=== QUESTIONS ===\n")[1].split("\n=== KNOWLEDGE_BASE")[0])
     assert {q["key"] for q in sent} == {f.key for f in form.fields}
@@ -378,3 +378,37 @@ def test_transcript_attached_when_on_file(conn, monkeypatch, tmp_path):
     plan = plan_answers(form, conn, FakeLLM(), JOB, FACTS)
     assert (plan.get("tr").value, plan.get("tr").source, plan.get("tr").status) == ("transcript", "file", "ok")
     assert plan.get("ws").status == "ask"                     # other files are still the user's to give
+
+
+def test_minor_questions_are_picked_by_the_agent_and_sensitive_ones_still_wait(conn):
+    """D89 (2026-12-26): "这种不重要的问题你不用问我了…又不是什么敏感隐私". Capital One's "How Did You Hear About
+    Us?" has no LinkedIn option; the agent picks. A sponsorship question with no fitting answer still waits."""
+    heard_id = upsert(conn, "standard", "How did you hear about us?", "LinkedIn", NOW)
+    form = Form(ats="workday", url="https://x", fields=[
+        F("heard", "How Did You Hear About Us?", kind="choice", widget="listbox",
+          options=["Capital One Event", "College / University Recruiting", "Contacted by Recruiter", "Internet", "Walk In"]),
+        F("visa", "Which visa will you need?", kind="choice", widget="select", options=["H-1B", "O-1", "None"]),
+        F("office", "Preferred office", kind="choice", widget="select", required=False, options=["NYC", "Chicago"]),
+    ])
+    llm = FakeLLM(form_match={"matches": [
+        {"key": "heard", "kb_id": heard_id, "value": "Internet", "confidence": 0.72},
+        {"key": "visa", "kb_id": None, "note": "no entry"},
+        {"key": "office", "kb_id": None, "note": "no entry"},
+    ]}, option_guess={"index": 3, "confidence": 0.8})
+    plan = plan_answers(form, conn, llm, JOB, FACTS)
+    heard = plan.get("heard")
+    assert (heard.status, heard.value, heard.source) == ("ok", "Internet", "guessed") and "D89" in heard.note
+    guess_data = [d for t, d in llm.calls if t == "option_guess"]
+    assert len(guess_data) == 1 and "How did you hear about us?: LinkedIn" in guess_data[0]   # the saved answer is a hint
+    assert plan.get("visa").status == "ask"                                       # sensitive: only the user's answer
+    assert plan.get("office").status == "blank"                                   # optional: still left blank (D54)
+
+
+def test_a_guess_off_the_list_or_a_model_failure_still_asks(conn):
+    form = Form(ats="greenhouse", url="https://x", fields=[
+        F("pref", "Preferred contact method", kind="choice", widget="select", options=["Email", "Phone"])])
+    llm = FakeLLM(form_match={"matches": [{"key": "pref", "kb_id": None, "note": "no entry"}]},
+                  option_guess={"index": 7, "confidence": 0.9})
+    assert plan_answers(form, conn, llm, JOB, FACTS).get("pref").status == "ask"
+    llm = FakeLLM(form_match={"matches": [{"key": "pref", "kb_id": None, "note": "no entry"}]})
+    assert plan_answers(form, conn, llm, JOB, FACTS).get("pref").status == "ask"

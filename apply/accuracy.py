@@ -275,7 +275,7 @@ def summarize(res: dict) -> dict:
     }
 
 
-SRC_ZH = {"kb_exact": "知识库原话", "kb_semantic": "知识库（模型对上的）", "generated": "模型写的", "file": "文件", "none": ""}
+SRC_ZH = {"kb_exact": "知识库原话", "kb_semantic": "知识库（模型对上的）", "generated": "模型写的", "guessed": "agent 自己选的小问题（D89）", "file": "文件", "none": ""}
 STATUS_ZH = {"ok": "已填", "ask": "会问你", "blank": "留空"}
 
 
@@ -330,7 +330,7 @@ def render(run_dir: Path, results: list[dict], planned: int, now: datetime) -> s
     asks: dict[str, dict] = {}
     for r in filled:
         for q in rows(r):
-            if q["status"] == "ok" and (q["source"] in ("kb_semantic", "generated") or q["by_model"]):
+            if q["status"] == "ok" and (q["source"] in ("kb_semantic", "generated", "guessed") or q["by_model"]):
                 why = "模型挑的选项" if q["by_model"] else SRC_ZH[q["source"]]
                 k = (normalize(q["label"]), q["value"] if q["source"] != "generated" else r["folder"], why)
                 d = check.setdefault(k, {"label": q["label"], "value": q["picked"] or q["value"], "why": why,

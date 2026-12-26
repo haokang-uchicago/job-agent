@@ -125,6 +125,9 @@ class FillReport(BaseModel):
 
 # ---------------------------------------------------------------- choosing an option by its text
 
+FILLER = {"the", "of", "at", "and", "in", "for", "&"}      # words lists add or drop in a name
+
+
 def best_option(wanted: str, options: list[str]) -> int | None:
     """Index of the option that is the answer: same words, then starts with it, then contains it."""
     def norm(x: str) -> str:
@@ -133,8 +136,10 @@ def best_option(wanted: str, options: list[str]) -> int | None:
     if not w:
         return None
     first = [norm(o.split("\n")[0]) for o in options]      # Ashby: "University of Chicago\nUnited States\nuchicago.edu"
+    core = lambda x: [t for t in x.split() if t not in FILLER]
     for test in (lambda o: o == w, lambda o: o.startswith(w + " ") or w.startswith(o + " ") and len(o) > 3,
-                 lambda o: f" {w} " in f" {o} "):
+                 lambda o: f" {w} " in f" {o} ",
+                 lambda o: core(o) == core(w) and len(core(w)) > 1):   # "University of Illinois at Urbana-Champaign"
         hits = [i for i, o in enumerate(first) if o and test(o)]
         if hits:
             return min(hits, key=lambda i: len(first[i]))

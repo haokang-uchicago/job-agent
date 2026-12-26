@@ -32,7 +32,7 @@ from apply.form import Field, Form
 from kb.store import Entry, add_pending, all_entries, find_alias, find_exact, kb_wording, looks_sensitive, normalize
 from llm.client import LLMError, load_prompt
 
-Source = Literal["kb_exact", "kb_semantic", "generated", "file", "rule", "none"]
+Source = Literal["kb_exact", "kb_semantic", "generated", "guessed", "file", "rule", "none"]
 Status = Literal["ok", "ask", "blank"]
 SENSITIVE_SECTIONS = re.compile(r"eeo|diversity|demographic|survey|self.?identif|consent|voluntary", re.I)
 def transcript_path():
@@ -307,6 +307,7 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=No
         to_model.append((f, hit))
 
     open_fields: list[Field] = []
+    to_guess: list[tuple[Field, Entry | None, "Match | None", str]] = []
     if to_model:
         matches = _match(llm, job, to_model, entries)
         for f, hit in to_model:
@@ -327,7 +328,12 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=No
                     a.source, a.kb_id, a.confidence = "rule", None, 1.0
                     a.note = "demographic question not in your answers: declined by your rule"
                     continue
+                if not a.sensitive and f.required and f.kind in ("choice", "checkbox", "multi_choice") and f.options:
+                    to_guess.append((f, hit, m, problem))    # a minor question: the agent picks (D89)
+                    continue
                 _unanswered(a, f, problem)
+    if to_guess:
+        _guess(llm, job, to_guess, answers, entries)
     if open_fields:
         _write_open(llm, job, source, open_fields, answers)
     _salary_numbers(answers.values(), entries.values())
@@ -346,6 +352,35 @@ def _salary_numbers(answers, entries) -> None:
     for a in answers:
         if a.kind == "text" and a.value and SALARY_Q.search(a.label) and not re.search(r"\d", a.value):
             a.digits_only = number
+
+
+GUESSED = "a minor question: picked by the agent (your rule, D89)"
+
+
+def _guess(llm, job: dict, items: list, answers: dict[str, Answer], entries: dict[int, Entry]) -> None:
+    """Required, non-sensitive choice questions with no confirmed answer that fits: the model picks the most
+    reasonable option, using the user's related saved answers as hints. Never for sensitive questions."""
+    for f, hit, m, why in items:
+        a = answers[f.key]
+        hints = list({e.id: e for e in (hit, entries.get(m.kb_id) if m and m.kb_id else None)
+                      if e and not PRIVATE.search(e.question)}.values())
+        opts = f.options[:200]
+        listed = "\n".join(f"{i}. {o.splitlines()[0]}" for i, o in enumerate(opts))
+        where = f" ({job['location']})" if job.get("location") else ""
+        data = (f"JOB: {job.get('title')} at {job.get('company')}{where}\nQUESTION: {f.label}\n"
+                + (f"DESCRIPTION: {f.description[:300]}\n" if f.description else "")
+                + "HINTS:\n" + ("\n".join(f"- {e.question}: {e.answer}" for e in hints) or "(none)")
+                + f"\nOPTIONS:\n{listed}\n")
+        try:
+            p = llm.ask("option_guess", load_prompt("option_guess"), data, Pick, max_tokens=500)
+        except LLMError:
+            p = None
+        if p is None or p.index is None or not 0 <= p.index < len(opts):
+            _unanswered(a, f, why)
+            continue
+        pick = opts[p.index]
+        a.value, a.values = (None, [pick]) if f.kind == "multi_choice" else (pick, [])
+        a.status, a.source, a.kb_id, a.confidence, a.note = "ok", "guessed", None, p.confidence, GUESSED
 
 
 def _unanswered(a: Answer, f: Field, why: str) -> None:

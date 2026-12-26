@@ -400,6 +400,10 @@ def fill_prompt(sp, f, wanted: str, chooser=None) -> str:
             sp.type(loc, attempt, delay=30)
             sp.press(loc, "Enter")
         sp.wait(1500)
+        now = loc.evaluate(PROMPT_SELECTED_JS)          # one hit: Workday picks it by itself on Enter
+        if now and _pick(sp, [now[-1]], wanted, f, None, [9]) is not None:
+            sp.page.keyboard.press("Escape")
+            return now[-1]
         for _ in range(3):                               # a category opens its own list: pick again inside it
             opts = sp.page.evaluate(LISTBOX_OPTIONS_JS)
             seen = opts or seen
@@ -521,14 +525,31 @@ def _workday_host(url: str) -> bool:
     return any(host == d or host.endswith("." + d) for d in ("myworkday.com", "myworkdayjobs.com", "myworkdaysite.com"))
 
 
-def verify_link_in(message: dict) -> str | None:
-    """The account-verification link in a Workday email, or None. Only when the sender and the link are both
-    Workday's (D83); every other email's links stay untouched."""
+VERIFY_SENDERS = ("myworkday.com", "workday.com")     # e.g. acme@myworkday.com, capitalone@otp.workday.com
+
+
+def _for_site(url: str, site: str | None) -> bool:
+    """The link leads to this company's own Workday site: its tenant host (acme.wd5.myworkdayjobs.com), or a
+    myworkday.com address whose path starts with the tenant (wd5.myworkday.com/acme/...)."""
+    if not site:
+        return True
+    u, site = urlparse(url), site.lower()
+    host, tenant = (u.hostname or "").lower(), site.split(".", 1)[0]
+    if host == site:
+        return True
+    first = (u.path.strip("/").split("/") or [""])[0].lower()
+    return (host == "myworkday.com" or host.endswith(".myworkday.com")) and first == tenant
+
+
+def verify_link_in(message: dict, site: str | None = None) -> str | None:
+    """The account-verification link in a Workday email, or None. Only when the sender is Workday's
+    (myworkday.com or workday.com) and the link is on Workday's application site, for this company when `site`
+    is given (D83); every other email's links stay untouched."""
     from email.utils import parseaddr
     from mail.fetch import _b64
     headers = {h["name"].lower(): h["value"] for h in (message.get("payload") or {}).get("headers", [])}
     sender = parseaddr(headers.get("from", ""))[1].lower()
-    if not (sender.endswith("@myworkday.com") or sender.endswith(".myworkday.com")):
+    if not any(sender.endswith("@" + d) or sender.endswith("." + d) for d in VERIFY_SENDERS):
         return None
     raw: list[str] = []
 
@@ -543,18 +564,22 @@ def verify_link_in(message: dict) -> str | None:
     import html as _html
     for url in LINK_RE.findall(_html.unescape("\n".join(raw))):
         url = url.rstrip(".,;")
-        if _workday_host(url) and VERIFY_WORDS.search(url):
+        if _workday_host(url) and VERIFY_WORDS.search(url) and _for_site(url, site):
             return url
     return None
 
 
-def find_verify_link(gmail, since, tz, wait, wait_s: int = 180, poll_s: int = 10) -> str | None:
-    """Look in Gmail for Workday's verification email that arrived after `since` (read-only)."""
+def find_verify_link(gmail, since, tz, wait, site: str | None = None, wait_s: int = 180,
+                     poll_s: int = 10) -> str | None:
+    """Look in Gmail for Workday's verification email (read-only). With `site`, only a link to that company's
+    Workday site counts, so an email from an earlier try within the link's 24 hours is used too; without it,
+    only one that arrived after `since`."""
     from datetime import datetime, timedelta
-    cutoff, waited = since - timedelta(seconds=60), 0
+    cutoff, waited = since - (timedelta(hours=24) if site else timedelta(seconds=60)), 0
+    query = "newer_than:1d (" + " OR ".join(f"from:{d}" for d in VERIFY_SENDERS) + ")"
     while True:
         try:
-            ids = gmail.list_ids("newer_than:1d from:myworkday.com", max_pages=1)
+            ids = gmail.list_ids(query, max_pages=1)
         except Exception:
             return None
         for i in ids[:10]:
@@ -564,7 +589,7 @@ def find_verify_link(gmail, since, tz, wait, wait_s: int = 180, poll_s: int = 10
                 continue
             if datetime.fromtimestamp(int(m.get("internalDate", "0")) / 1000, tz) < cutoff:
                 continue
-            link = verify_link_in(m)
+            link = verify_link_in(m, site)
             if link:
                 return link
         if waited >= wait_s:
@@ -736,6 +761,22 @@ def add_entries(sp, experience: dict, links: list[str]) -> dict[str, int]:
     return mapping
 
 
+DEGREE_LEVELS = {        # how degree lists name each level ("Bachelor of Arts (B.A.)" is "Bachelors" on Capital One's)
+    "bachelor": ["Bachelors", "Bachelor's Degree", "Bachelor's", "Bachelor", "Bachelor Degree"],
+    "master": ["Masters", "Master's Degree", "Master's", "Master", "Master Degree"],
+    "doctor": ["Doctoral", "Doctorate", "PhD", "Ph.D."],
+    "associate": ["Associates", "Associate's Degree", "Associate's", "Associate"],
+}
+
+
+def degree_alternatives(degree: str) -> list[str]:
+    """Other names for the same level of degree, tried in order when the list lacks the resume's wording."""
+    m = re.match(r"\s*(bachelor|master|doctor|associate)", degree or "", re.I)
+    if not m and re.match(r"\s*ph\.?\s?d", degree or "", re.I):
+        return DEGREE_LEVELS["doctor"]
+    return list(DEGREE_LEVELS[m.group(1).lower()]) if m else []
+
+
 def experience_answers(form, experience: dict, links: list[str], mapping: dict[str, int] | None = None) -> dict:
     """Answers for the entry fields (Work Experience 1, Education 2, Websites 1 ...), straight from
     profile/experience.yaml and the knowledge-base links; everything else on the step is planned as usual.
@@ -777,6 +818,8 @@ def experience_answers(form, experience: dict, links: list[str], mapping: dict[s
             a.value, a.source, a.note = str(val), "rule", "from the resume (profile/experience.yaml)"
             if part == "Education" and name == "fieldOfStudy":
                 a.alternatives = [str(x) for x in (e.get("field_if_missing") or [])]
+            if part == "Education" and name == "degree":
+                a.alternatives = degree_alternatives(str(val))
         else:
             a.status, a.note = "blank", "not on the resume"
         out[f.key] = a
@@ -810,6 +853,24 @@ ASSESSMENT_STEP = re.compile(r"assessment", re.I)
 ASSESSMENT_REASON = "this application has an online assessment (test) you need to take yourself on the Workday site"
 
 
+ACCOUNT_STEP = re.compile(r"create account|sign in", re.I)
+
+
+def leave_account_step(sp, url: str, wait_s: int = 30) -> str:
+    """Signed in, yet the bar still shows Create Account/Sign In with only a loading bar (Capital One,
+    2026-12-26, signing in to an account made earlier): wait for Workday to move on; if it does not, open the
+    job again, which leads to the application through Apply / Continue Application. Returns the step then."""
+    for _ in range(2):
+        for _ in range(wait_s):
+            step = current_step(sp.page)
+            if not ACCOUNT_STEP.search(step) or on_account_step(sp.page):
+                return step
+            sp.wait(1000)
+        start(sp, url)
+        sp.wait(3000)
+    return current_step(sp.page)
+
+
 def run_steps(sp, url: str, plan_for, fill, shot_prefix: str = "workday", max_steps: int = 9,
               experience: dict | None = None, links: list[str] | None = None):
     """Read, plan and fill each step, then Save and Continue, until the Review step (never submits).
@@ -821,6 +882,8 @@ def run_steps(sp, url: str, plan_for, fill, shot_prefix: str = "workday", max_st
     fields, answers, reports = [], [], []
     for n in range(max_steps):
         step = current_step(sp.page)
+        if ACCOUNT_STEP.search(step) and not on_account_step(sp.page):
+            step = leave_account_step(sp, url)
         if STOP_STEPS.match(step):
             sp.screenshot("workday-review")
             return fields, answers, reports, True, None

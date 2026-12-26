@@ -102,6 +102,46 @@ def test_verify_link_only_from_workday_to_workday():
     assert wd.verify_link_in(_msg("acme@myworkday.com", other)) is None                       # no Workday verify link
 
 
+
+def test_verify_link_from_workday_com_and_only_for_this_company():
+    link = "https://capitalone.wd12.myworkdayjobs.com/Capital_One/activate/abc123/?redirect=%2Fen-US"
+    body = f"Click this link to confirm your email address {link} The link will expire after 24 hours."
+    sender = "CapitalOneHRWorkday <capitalone@otp.workday.com>"
+    assert wd.verify_link_in(_msg(sender, body)) == link                                     # workday.com counts
+    assert wd.verify_link_in(_msg(sender, body), "capitalone.wd12.myworkdayjobs.com") == link
+    assert wd.verify_link_in(_msg(sender, body), "copart.wd12.myworkdayjobs.com") is None    # another company's
+    assert wd.verify_link_in(_msg("x <hr@notworkday.com>", body)) is None                    # look-alike sender
+    old = '<a href="https://wd5.myworkday.com/acme/login.htmld?verifyEmail=abc">Verify</a>'
+    assert wd.verify_link_in(_msg("acme@myworkday.com", old), "acme.wd5.myworkdayjobs.com") is not None
+    assert wd.verify_link_in(_msg("acme@myworkday.com", old), "other.wd5.myworkdayjobs.com") is None
+
+
+class _FakeGmail:
+    def __init__(self, messages):
+        self.messages, self.queries = messages, []
+
+    def list_ids(self, query, max_pages=1):
+        self.queries.append(query)
+        return list(self.messages)
+
+    def get(self, i):
+        return self.messages[i]
+
+
+def test_find_verify_link_uses_an_earlier_email_for_the_same_company():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("America/Chicago")
+    now = datetime(2026, 12, 26, 1, 0, tzinfo=tz)
+    link = "https://capitalone.wd12.myworkdayjobs.com/Capital_One/activate/abc123/"
+    m = _msg("capitalone@otp.workday.com", f"confirm {link}")
+    m["internalDate"] = str(int((now - timedelta(minutes=20)).timestamp() * 1000))     # from the first try
+    g = _FakeGmail({"1": m})
+    assert wd.find_verify_link(g, now, tz, lambda ms: None, site="capitalone.wd12.myworkdayjobs.com") == link
+    assert "from:workday.com" in g.queries[0] and "from:myworkday.com" in g.queries[0]
+    assert wd.find_verify_link(g, now, tz, lambda ms: None, site="copart.wd12.myworkdayjobs.com", wait_s=0) is None
+    assert wd.find_verify_link(g, now, tz, lambda ms: None, wait_s=0) is None              # no site: only new mail
+
 # ------------------------------------------------------------------ in the browser
 
 @needs_chrome
@@ -315,6 +355,20 @@ def test_experience_answers_carry_the_nearby_majors():
     assert a.value == "Applied Data Science" and a.alternatives == ["Data Science", "Statistics"]
 
 
+
+def test_degrees_get_the_names_lists_use_for_their_level():
+    form = Form(ats="workday", url=URL, fields=[
+        Field(key="My Experience::education-2--degree", label="Degree", kind="choice", widget="listbox",
+              selector="#d", section="Education 2")])
+    exp = {"education": [{"school": "U"}, {"school": "UIUC", "degree": "Bachelor of Arts (B.A.)"}]}
+    a = wd.experience_answers(form, exp, [], {"Education 2": 1})["My Experience::education-2--degree"]
+    assert a.value == "Bachelor of Arts (B.A.)" and a.alternatives[0] == "Bachelors"
+    from apply.fill import best_option
+    capone = ["Juris Doctor (JD)", "High School/GED/Equivalent", "Associates", "Bachelors", "Masters", "Doctoral"]
+    assert best_option(wd.degree_alternatives("Master of Science (M.S.)")[0], capone) == 4
+    assert wd.degree_alternatives("PhD in Statistics")[0] == "Doctoral"
+    assert wd.degree_alternatives("High School Diploma") == []
+
 PREFERRED = """<html><body>
 <div data-automation-id="formField-preferredCheck"><label for="pc">I have a preferred name</label><input type="checkbox" id="pc" checked></div>
 </body></html>"""
@@ -440,3 +494,42 @@ def test_a_rate_limited_site_stays_in_take_over_and_is_not_skipped():
     from apply.adapters.base import SiteBusy
     from apply.prepare import SKIP_REASONS, _not_opened
     assert not _not_opened(SiteBusy("HTTP 429")).startswith(SKIP_REASONS)
+
+
+STUCK_AFTER_SIGN_IN = """<html><body>
+<div data-automation-id="progressBar"><div id="s" data-automation-id="progressBarActiveStep">current step 1 of 7 Create Account/Sign In</div></div>
+<div class="loading"></div>
+<script>setTimeout(() => { document.getElementById('s').innerText = 'current step 2 of 7 My Information'; }, 2500);</script>
+</body></html>"""
+
+
+@needs_chrome
+def test_a_page_still_loading_on_the_account_step_after_sign_in_is_waited_for(ctx):
+    pg = ctx.new_page()
+    serve(pg, STUCK_AFTER_SIGN_IN)
+    sp = SafePage(pg, URL)
+    assert wd.current_step(pg) == "Create Account/Sign In" and not wd.on_account_step(pg)
+    assert wd.leave_account_step(sp, URL, wait_s=10) == "My Information"
+
+
+AUTO_PICK = """<html><body>
+<div data-automation-id="formField-school"><label for="sch">School or University</label>
+ <div data-automation-id="multiSelectContainer"><ul data-automation-id="selectedItemList" id="sel"></ul>
+  <input id="sch" data-automation-id="searchBox" data-uxi-widget-type="selectinput"></div></div>
+<script>document.getElementById('sch').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const v = e.target.value; e.target.value = '';
+  if (/urbana/i.test(v)) document.getElementById('sel').innerHTML =
+    '<li data-automation-id="promptOption">University of Illinois at Urbana-Champaign</li>';
+  else document.body.insertAdjacentHTML('beforeend', '<div role="listbox"><div role="option">No Items.</div></div>');
+});</script></body></html>"""
+
+
+@needs_chrome
+def test_a_search_that_workday_picks_by_itself_is_taken(ctx):
+    """Capital One, 2026-12-26: the only hit for "Urbana-Champaign" was chosen on Enter, with no list to click."""
+    pg = ctx.new_page()
+    serve(pg, AUTO_PICK)
+    f = Field(key="school", label="School or University", kind="choice", widget="prompt", selector="#sch")
+    got = wd.fill_prompt(SafePage(pg, URL), f, "University of Illinois Urbana-Champaign")
+    assert got == "University of Illinois at Urbana-Champaign"
