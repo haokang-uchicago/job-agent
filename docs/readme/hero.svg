@@ -39,7 +39,7 @@
     <circle r="32" fill="#0f62fe"/>
     <g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><circle cx="-3" cy="-3" r="10"/><line x1="5" y1="5" x2="13" y2="13"/></g>
     <text y="64" text-anchor="middle" class="k">Collect</text>
-    <text y="84" text-anchor="middle" class="d">every day 07:00</text>
+    <text y="84" text-anchor="middle" class="d">every day 05:00</text>
   </g>
   <g transform="translate(365,300)">
     <circle r="32" fill="#6929c4"/>
@@ -75,6 +75,6 @@
     <rect x="348" width="82" height="32" rx="16" class="pill"/><text x="389" y="21" text-anchor="middle" class="pt">SQLite</text>
     <rect x="64" y="42" width="112" height="32" rx="16" class="pill"/><text x="120" y="63" text-anchor="middle" class="pt">LLM: text only</text>
     <rect x="186" y="42" width="112" height="32" rx="16" class="pill"/><text x="242" y="63" text-anchor="middle" class="pt">Runs locally</text>
-    <rect x="308" y="42" width="122" height="32" rx="16" class="pill"/><text x="369" y="63" text-anchor="middle" class="pt">550 tests ✓</text>
+    <rect x="308" y="42" width="122" height="32" rx="16" class="pill"/><text x="369" y="63" text-anchor="middle" class="pt">680+ tests ✓</text>
   </g>
 </svg>

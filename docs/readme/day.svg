@@ -26,7 +26,7 @@
   <!-- agent cards -->
   <g transform="translate(44,78)">
     <rect width="200" height="160" rx="10" class="card"/>
-    <text x="16" y="28" class="time">07:00 DAILY</text>
+    <text x="16" y="28" class="time">05:00 DAILY</text>
     <text x="16" y="54" class="t">Collect jobs</text>
     <text x="16" y="78" class="d">Greenhouse · Lever · Ashby</text>
     <text x="16" y="96" class="d">Workday · community lists</text>

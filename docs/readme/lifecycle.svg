@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 640" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/><stop offset="0.55" stop-color="#141b3a"/><stop offset="1" stop-color="#2a1250"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.92" cy="0.12" r="0.5"><stop offset="0" stop-color="#a56eff" stop-opacity="0.32"/><stop offset="1" stop-color="#a56eff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="glowB" cx="0.04" cy="0.96" r="0.45"><stop offset="0" stop-color="#4589ff" stop-opacity="0.28"/><stop offset="1" stop-color="#4589ff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="main" gradientUnits="userSpaceOnUse" x1="40" y1="0" x2="1290" y2="0">
+      <stop offset="0" stop-color="#4589ff"/><stop offset="0.35" stop-color="#42be65"/><stop offset="0.5" stop-color="#ee5396"/><stop offset="0.68" stop-color="#a56eff"/><stop offset="1" stop-color="#08bdba"/>
+    </linearGradient>
+    <filter id="gold" x="-40%" y="-60%" width="180%" height="220%"><feGaussianBlur stdDeviation="9"/></filter>
+    <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c6c9e0"/>
+    </marker>
+    <style>
+      .ttl{fill:#fff;font-size:31px;font-weight:700;letter-spacing:-0.5px}
+      .sub{fill:#c6c9e0;font-size:16.5px}
+      .nt{fill:#fff;font-size:20px;font-weight:650}
+      .ns{fill:#b4b8d6;font-size:14.5px}
+      .tag{font-size:10.5px;font-weight:700;letter-spacing:1.2px}
+      .el{fill:#b4b8d6;font-size:13px}
+      .edge{fill:none;stroke:#6f7499;stroke-width:2}
+      .back{fill:none;stroke:#ff832b;stroke-width:2;stroke-dasharray:5 6}
+      .flow{fill:none;stroke:url(#main);stroke-width:3;stroke-dasharray:7 12;animation:flow 1.4s linear infinite}
+      .lg{fill:#b4b8d6;font-size:14px}
+      @keyframes flow{to{stroke-dashoffset:-38}}
+      @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
+      .pulse{animation:pulse 2.4s ease-in-out infinite}
+    </style>
+  </defs>
+
+  <rect width="1500" height="640" rx="26" fill="url(#bg)"/>
+  <rect width="1500" height="640" rx="26" fill="url(#glowA)"/>
+  <rect width="1500" height="640" rx="26" fill="url(#glowB)"/>
+
+  <text x="48" y="62" class="ttl">The life of an application</text>
+  <text x="48" y="92" class="sub">Everything before the pink gate happens on its own. Nothing reaches a company until you approve it.</text>
+
+  <!-- main path, animated -->
+  <path class="flow" d="M44,330 L70,330 M250,330 L330,330 M510,330 L575,330 M705,330 L770,330 M950,330 L1030,330 M1210,330 L1290,330"/>
+
+  <!-- edges -->
+  <circle cx="36" cy="330" r="9" fill="#4589ff"/>
+  <circle cx="36" cy="330" r="16" fill="none" stroke="#4589ff" stroke-opacity="0.45" class="pulse"/>
+  <text x="36" y="372" class="el" text-anchor="middle">new job</text>
+
+  <path class="edge" d="M46,330 L66,330" marker-end="url(#ah)"/>
+  <path class="edge" d="M252,330 L326,330" marker-end="url(#ah)"/>
+  <text x="290" y="318" class="el" text-anchor="middle">fills it</text>
+
+  <path class="edge" d="M150,297 C150,215 230,175 324,175" marker-end="url(#ah)"/>
+  <text x="170" y="252" class="el">unseen question</text>
+  <path class="back" d="M392,208 C392,262 300,272 214,295" marker-end="url(#ah)"/>
+  <text x="404" y="246" class="el" style="fill:#ffb784">answer once, reused</text>
+
+  <path class="edge" d="M150,363 C150,445 230,485 324,485" marker-end="url(#ah)"/>
+  <text x="170" y="418" class="el">captcha · odd page</text>
+
+  <path class="edge" d="M512,330 L571,330" marker-end="url(#ah)"/>
+  <path class="edge" d="M707,330 L766,330" marker-end="url(#ah)"/>
+
+  <path class="edge" d="M512,485 C760,485 860,455 860,370" marker-end="url(#ah)"/>
+  <text x="645" y="476" class="el" text-anchor="middle">you submit by hand</text>
+
+  <path class="edge" d="M952,330 C995,330 990,175 1026,175" marker-end="url(#ah)"/>
+  <path class="edge" d="M952,330 L1026,330" marker-end="url(#ah)"/>
+  <path class="edge" d="M952,330 C995,330 990,485 1026,485" marker-end="url(#ah)"/>
+  <text x="970" y="268" class="el" text-anchor="end">Gmail</text>
+
+  <path class="edge" d="M1120,208 L1120,293" marker-end="url(#ah)"/>
+  <path class="edge" d="M1212,330 L1286,330" marker-end="url(#ah)"/>
+
+  <!-- nodes: colored left edge + thin border -->
+  <g>
+    <rect x="70" y="297" width="180" height="66" rx="13" fill="#4589ff"/>
+    <rect x="75" y="298.5" width="173.5" height="63" rx="11.5" fill="#151b38"/>
+    <text x="92" y="326" class="nt">Preparing</text>
+    <text x="92" y="347" class="ns">resume · letter · form</text>
+    <text x="250" y="285" class="tag" fill="#4589ff" text-anchor="end">AGENT</text>
+  </g>
+  <g>
+    <rect x="330" y="142" width="180" height="66" rx="13" fill="#ff832b"/>
+    <rect x="335" y="143.5" width="173.5" height="63" rx="11.5" fill="#151b38"/>
+    <text x="352" y="171" class="nt">Needs answer</text>
+    <text x="352" y="192" class="ns">a new question</text>
+    <text x="510" y="130" class="tag" fill="#ff832b" text-anchor="end">YOU</text>
+  </g>
+  <g>
+    <rect x="330" y="297" width="180" height="66" rx="13" fill="#42be65"/>
+    <rect x="335" y="298.5" width="173.5" height="63" rx="11.5" fill="#151b38"/>
+    <text x="352" y="326" class="nt">Ready</text>
+    <text x="352" y="347" class="ns">filled + screenshot</text>
+    <text x="510" y="285" class="tag" fill="#42be65" text-anchor="end">AGENT</text>
+  </g>
+  <g>
+    <rect x="330" y="452" width="180" height="66" rx="13" fill="#fa4d56"/>
+    <rect x="335" y="453.5" width="173.5" height="63" rx="11.5" fill="#151b38"/>
+    <text x="352" y="481" class="nt">Take over</text>
+    <text x="352" y="502" class="ns">agent fills, you finish</text>
+    <text x="510" y="440" class="tag" fill="#fa4d56" text-anchor="end">YOU</text>
+  </g>
+
+  <!-- the gate -->
+  <g>
+    <rect x="575" y="288" width="130" height="84" rx="16" fill="#ee5396" opacity="0.18"/>
+    <rect x="575" y="288" width="130" height="84" rx="16" fill="none" stroke="#ee5396" stroke-width="2.5"/>
+    <path d="M640,300 l13,5 v9 c0,8 -6,13 -13,16 c-7,-3 -13,-8 -13,-16 v-9 z" fill="#ee5396"/>
+    <path d="M634,314 l4,4 l8,-8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="640" y="349" class="nt" text-anchor="middle" style="font-size:16px">You approve</text>
+    <text x="640" y="366" class="ns" text-anchor="middle" style="font-size:12.5px">+ 5 safety checks</text>
+  </g>
+
+  <g>
+    <rect x="770" y="297" width="180" height="66" rx="13" fill="#a56eff"/>
+    <rect x="775" y="298.5" width="173.5" height="63" rx="11.5" fill="#151b38"/>
+    <text x="792" y="326" class="nt">Submitted</text>
+    <text x="792" y="347" class="ns">screenshot as proof</text>
+    <text x="950" y="285" class="tag" fill="#a56eff" text-anchor="end">AGENT</text>
+  </g>
+  <g>
+    <rect x="1030" y="142" width="180" height="66" rx="13" fill="#33b1ff"/>
+    <rect x="1035" y="143.5" width="173.5" height="63" rx="11.5" fill="#151b38"/>
+    <text x="1052" y="171" class="nt">Assessment</text>
+    <text x="1052" y="192" class="ns">online test, due date</text>
+    <text x="1210" y="130" class="tag" fill="#33b1ff" text-anchor="end">EMAIL</text>
+  </g>
+  <g>
+    <rect x="1030" y="297" width="180" height="66" rx="13" fill="#08bdba"/>
+    <rect x="1035" y="298.5" width="173.5" height="63" rx="11.5" fill="#151b38"/>
+    <text x="1052" y="326" class="nt">Interview</text>
+    <text x="1052" y="347" class="ns">on your Today page</text>
+    <text x="1210" y="285" class="tag" fill="#08bdba" text-anchor="end">EMAIL</text>
+  </g>
+  <g>
+    <rect x="1030" y="452" width="180" height="66" rx="13" fill="#8d8d8d"/>
+    <rect x="1035" y="453.5" width="173.5" height="63" rx="11.5" fill="#151b38"/>
+    <text x="1052" y="481" class="nt">Rejected</text>
+    <text x="1052" y="502" class="ns">kept in your history</text>
+    <text x="1210" y="440" class="tag" fill="#a8a8a8" text-anchor="end">EMAIL</text>
+  </g>
+  <g>
+    <rect x="1290" y="297" width="170" height="66" rx="13" fill="#f1c21b" filter="url(#gold)" opacity="0.55" class="pulse"/>
+    <rect x="1290" y="297" width="170" height="66" rx="13" fill="#f1c21b"/>
+    <rect x="1295" y="298.5" width="163.5" height="63" rx="11.5" fill="#1d1a2e"/>
+    <path d="M1320,316 l3.6,7.4 8.1,1.2 -5.9,5.7 1.4,8.1 -7.2,-3.8 -7.2,3.8 1.4,-8.1 -5.9,-5.7 8.1,-1.2 z" fill="#f1c21b"/>
+    <text x="1340" y="336" class="nt">Offer</text>
+    <text x="1340" y="352" class="ns" style="font-size:12.5px">the whole point</text>
+  </g>
+
+  <!-- legend -->
+  <g transform="translate(48,580)">
+    <rect x="0" y="-12" width="22" height="14" rx="4" fill="#4589ff"/>
+    <text x="32" y="0" class="lg">AGENT: runs by itself</text>
+    <rect x="210" y="-12" width="22" height="14" rx="4" fill="#ff832b"/>
+    <text x="242" y="0" class="lg">YOU: only when a decision is needed</text>
+    <rect x="525" y="-12" width="22" height="14" rx="4" fill="#33b1ff"/>
+    <text x="557" y="0" class="lg">EMAIL: status updated from Gmail twice a day</text>
+    <path d="M905,-5 h30" class="back"/>
+    <text x="945" y="0" class="lg">back to the agent</text>
+    <path d="M1100,-5 h30" fill="none" stroke="url(#main)" stroke-width="3" stroke-dasharray="7 12"/>
+    <text x="1140" y="0" class="lg">the usual path</text>
+  </g>
+</svg>

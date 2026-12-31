@@ -13,7 +13,7 @@
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-dashboard-009688?logo=fastapi&logoColor=white">
   <img alt="Playwright" src="https://img.shields.io/badge/Playwright-Chrome-2EAD33?logo=playwright&logoColor=white">
   <img alt="SQLite" src="https://img.shields.io/badge/SQLite-single%20file-003B57?logo=sqlite&logoColor=white">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-550%20passing-24a148">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-680%2B%20passing-24a148">
   <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%7C%20Windows-local-8a3ffc">
 </p>
 
@@ -21,7 +21,7 @@
 
 ## What it looks like
 
-**Today.** One page answers one question: *what do I need to do today?* Everything that waits on you is a single row with a single button.
+**Today.** One page answers one question: *what do I need to do today?* It shows this morning's collection (what came in, which jobs you want, how far the agent got with each), then everything that waits on you as a single row with a single button.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/today-dark.png">
@@ -79,24 +79,9 @@ An agent that can click "Submit" on your behalf has to be boring and strict. The
   <img src="docs/readme/arch.svg" alt="Sources feed the agent on your laptop; the LLM only reads and writes text; only submit.py, after your approval, opens the company form" width="100%">
 </p>
 
-**The life of an application**
-
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> preparing: new matching job
-    preparing --> needs_answer: unseen question
-    needs_answer --> preparing: you answer once
-    preparing --> needs_takeover: captcha · odd page
-    preparing --> ready: filled, screenshot saved
-    ready --> submitted: you approve + 5 checks
-    needs_takeover --> submitted: you submit by hand
-    submitted --> assessment: email
-    submitted --> interview: email
-    submitted --> rejected: email
-    assessment --> interview
-    interview --> offer
-```
+<p align="center">
+  <img src="docs/readme/lifecycle.svg" alt="The life of an application: the agent prepares and fills it, asks you only for new questions or captchas, waits at your approval gate, submits, then follows the outcome in Gmail" width="100%">
+</p>
 
 ### What makes it smart
 
@@ -127,7 +112,7 @@ uv run python -m agent collect       # collect jobs now
 uv run python -m agent prepare       # prepare the queue now (never submits)
 uv run python -m agent form-read <job>  # list a form's questions, fill nothing
 uv run python -m agent gmail-auth    # connect Gmail (read + labels only)
-uv run pytest                        # 550 tests, no live websites
+uv run pytest                        # 680+ tests, no live websites
 ```
 
 <details>
