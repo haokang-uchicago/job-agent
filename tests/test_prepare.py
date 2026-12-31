@@ -25,6 +25,7 @@ NOW = datetime(2026, 11, 10, 9, 0, tzinfo=TZ)
 CFG = load_config()
 CFG.preferences.application.auto_prepare_directions = None      # the defaults (D63), whatever preferences.yaml says
 CFG.preferences.application.auto_prepare_old_jobs = False
+CFG.preferences.application.auto_prepare_min_score = None
 
 
 @pytest.fixture
@@ -50,19 +51,19 @@ def test_eligible_jobs_best_first_and_filtered(conn):
     job(conn, "a", 61)
     job(conn, "b", 88)
     job(conn, "c", 70, first_seen=NOW - timedelta(days=3))                                   # before the baseline: not new
-    job(conn, "d", 90, url="https://acme.wd5.myworkdayjobs.com/Ext/job/x")                 # Workday: phase 6
+    job(conn, "d", 90, url="https://acme.wd5.myworkdayjobs.com/Ext/job/x")                 # Workday too (D90)
     job(conn, "e", 80, flag="citizenship_required")
     job(conn, "f", 79, flag="explicitly_no", job_type="new_grad")                          # full-time, no sponsorship (D8)
     job(conn, "g", 78, flag="explicitly_no", job_type="intern")                            # internships stay (D24)
     job(conn, "h", 77, direction=None)
-    assert [r["id"] for r in P.eligible_jobs(conn, CFG, NOW)] == ["b", "g", "a"]
+    assert [r["id"] for r in P.eligible_jobs(conn, CFG, NOW)] == ["d", "b", "g", "a"]
     cfg = CFG.model_copy(deep=True)
     cfg.preferences.application.auto_prepare_min_score = 70
-    assert [r["id"] for r in P.eligible_jobs(conn, cfg, NOW)] == ["b", "g"]
+    assert [r["id"] for r in P.eligible_jobs(conn, cfg, NOW)] == ["d", "b", "g"]
     cfg.preferences.application.auto_prepare_min_score = None
     cfg.preferences.application.daily_prepare_limit = 2
     P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = 'b'").fetchone(), NOW)     # one already today
-    assert [r["id"] for r in P.eligible_jobs(conn, cfg, NOW)] == ["g"]
+    assert [r["id"] for r in P.eligible_jobs(conn, cfg, NOW)] == ["d"]
 
 
 def test_only_some_directions_and_older_jobs_too(conn):
@@ -127,7 +128,7 @@ def fakes(monkeypatch, tmp_path):
     import apply.answers as ANS
     import apply.fill as FILL
 
-    monkeypatch.setattr(A, "adapter_for", lambda url: None if "myworkdayjobs" in url else FakeAdapter(state["fail_open"]))
+    monkeypatch.setattr(A, "adapter_for", lambda url: None if any(x in url for x in ("myworkdayjobs", "icims")) else FakeAdapter(state["fail_open"]))
 
     def plan(form, conn, llm, job, source=None):
         heard = Answer(key="heard", label="How did you hear about us?", kind="choice", status="ask", source="none") \
@@ -329,3 +330,44 @@ def test_jobs_missed_by_the_newest_full_collection_are_skipped(conn):
     assert [i for _, i in P.queue_order(conn, CFG, later)] == ["seen"]
     P.request_now(conn, app, None, later)                                             # the user asks: it runs
     assert [i for _, i in P.queue_order(conn, CFG, later)] == [app, "seen"]
+
+
+def test_a_workday_server_keeping_us_out_makes_its_jobs_wait_not_a_takeover(conn, monkeypatch):
+    """D90: a rate limit or human check on a Workday server is not the user's job: that application goes back
+    to the queue, the server's other jobs wait a few hours, and the circuit breaker does not count it."""
+    job(conn, "w1", 90, url="https://acme.wd5.myworkdayjobs.com/Ext/job/x")
+    job(conn, "w2", 85, url="https://other.wd5.myworkdayjobs.com/Ext/job/y")     # same server
+    job(conn, "w3", 80, url="https://third.wd1.myworkdayjobs.com/Ext/job/z")     # another server
+    job(conn, "g", 70)
+    app_id = P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = 'w1'").fetchone(), NOW)
+    monkeypatch.setattr(P, "fill_workday", lambda *a, **k: P.WorkdayStop(
+        "the site showed a human check (captcha) before the form; apply on the site yourself (x)"))
+    jobrow = conn.execute("SELECT * FROM jobs WHERE id = 'w1'").fetchone()
+
+    def no_takeover(*a, **k):
+        raise AssertionError("not a takeover")
+    r = P._fill_workday(conn, app_id, jobrow, {}, None, None, CFG, NOW, None, {}, None, None, no_takeover, None)
+    assert r["status"] == "server_busy"
+    row = conn.execute("SELECT status, last_event FROM applications WHERE id = ?", (app_id,)).fetchone()
+    assert tuple(row) == ("preparing", "waiting_for_server")
+    assert P.busy_servers(conn, NOW) == {"wd5"}
+    assert [r["id"] for r in P.eligible_jobs(conn, CFG, NOW)] == ["w3", "g"]           # wd5 waits
+    assert ("app", app_id) not in P.queue_order(conn, CFG, NOW)
+    P.request_now(conn, app_id, None, NOW)                                             # the user asks: it goes
+    assert P.queue_order(conn, CFG, NOW)[0] == ("app", app_id)
+    later = NOW + timedelta(hours=P.BUSY_HOURS, minutes=1)
+    assert P.busy_servers(conn, later) == set()
+    assert "w2" in [r["id"] for r in P.eligible_jobs(conn, CFG, later)]
+    # a stop after some pages were filled is a real stop: the user takes over
+    monkeypatch.setattr(P, "fill_workday", lambda *a, **k: P.WorkdayStop("the site is limiting requests right now", partial=(1, 2, 3)))
+    assert P._fill_workday(conn, app_id, jobrow, {}, None, None, CFG, later, None, {}, None, None,
+                           lambda reason, shot=None: {"status": "needs_takeover"}, None)["status"] == "needs_takeover"
+
+
+def test_the_same_posting_under_two_rows_is_filled_once(conn):
+    """KLA, 2026-12-26: two rows for one Workday posting (address case differs) make one application, not two."""
+    job(conn, "k1", 70, url="https://kla.wd1.myworkdayjobs.com/Search/job/Ann-Arbor-MI/AI-ML_2641701-1")
+    job(conn, "k2", 70, url="https://kla.wd1.myworkdayjobs.com/search/job/Ann-Arbor-MI/AI-ML_2641701-1")
+    assert len(P.eligible_jobs(conn, CFG, NOW)) == 1
+    P.start_application(conn, P.eligible_jobs(conn, CFG, NOW)[0], NOW)
+    assert P.eligible_jobs(conn, CFG, NOW) == []

@@ -53,6 +53,16 @@ def test_same_company_title_type_merged(conn):
     assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
 
 
+
+def test_a_workday_address_differing_only_in_case_is_the_same_posting(conn):
+    """KLA, 2026-12-26: one posting listed as "KLA" under /Search/ and as "KLA Corporation" under /search/."""
+    a = _job(source="workday", company="KLA", title="AI/ML Software Engineer - Intern",
+             url="https://kla.wd1.myworkdayjobs.com/Search/job/Ann-Arbor-MI/AI-ML-Software-Engineer---Intern_2641701-1")
+    b = _job(source="workday", company="KLA Corporation", title="AI/ML Software Engineer - Intern",
+             url="https://kla.wd1.myworkdayjobs.com/search/job/Ann-Arbor-MI/AI-ML-Software-Engineer---Intern_2641701-1")
+    assert upsert_jobs(conn, [a, b], _iso(D1)).counts() == {"inserted": 1, "updated": 0, "merged": 1}
+    assert upsert_jobs(conn, [b], _iso(D1 + timedelta(days=1))).counts() == {"inserted": 0, "updated": 0, "merged": 1}
+
 def test_intern_and_new_grad_not_merged(conn):
     upsert_jobs(conn, [_job(), _job(job_type="new_grad", url="https://boards.greenhouse.io/acme/jobs/2")], _iso(D1))
     assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 2

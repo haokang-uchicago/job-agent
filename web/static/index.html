@@ -42,14 +42,16 @@
     <span class="small"><span data-i18n="authRun">在终端运行</span> <code>uv run python -m agent gmail-auth</code></span>
   </div>
 
-  <div class="block">
-    <div class="block-head"><h3 data-i18n="todoTitle">需要你处理</h3></div>
-    <div class="list todo" id="todoList"></div>
+  <div class="block collect">
+    <div class="block-head"><h3 data-i18n="collectTitle">今天的采集</h3><span class="small"><span id="collectWhen"></span> · <button class="link" data-goto="jobs" id="seeAll"></button></span></div>
+    <div class="stats" id="collectTiles"></div>
+    <div class="live" id="collectLive" hidden></div>
+    <div class="list jobs nj" id="newList" hidden></div>
   </div>
 
   <div class="block">
-    <div class="block-head"><h3 data-i18n="newTitle">今天新出现的岗位</h3><button class="link" data-goto="jobs" id="seeAll" data-i18n="seeAll">查看全部岗位</button></div>
-    <div class="list jobs" id="newList"></div>
+    <div class="block-head"><h3 data-i18n="todoTitle">需要你处理</h3></div>
+    <div class="list todo" id="todoList"></div>
   </div>
 
   <div class="stats" id="stats"></div>

@@ -3,6 +3,8 @@
 - Same id                        -> same posting: refresh last_seen, reopen if it was closed.
 - Same company + title + type    -> same posting under another URL (D25): merged into the
                                     existing row (locations combined), no new row.
+- Same address but for letter case (Workday: ".../Search/job/..." and ".../search/job/...", listed by
+  two company names) -> the same posting, merged the same way.
 - Otherwise                      -> new row, first_seen = last_seen = this run.
 - Not seen in N consecutive full collections -> closed (D31). Seen again -> reopened.
 - The first full collection is the baseline (D26): its jobs are never "new".
@@ -25,6 +27,12 @@ def job_key(company: str, title: str, job_type: str) -> tuple[str, str, str]:
     return norm(company), norm(title), job_type or ""
 
 
+def url_key(url: str | None) -> str:
+    """The address with letter case ignored: Workday serves the same posting under /Search/ and /search/."""
+    from collect.urls import normalize_url
+    return normalize_url(url or "").lower()
+
+
 def _merge_locations(old: str | None, new: str) -> str | None:
     parts = [p for p in (old or "").split("; ") if p]
     parts += [p for p in new.split("; ") if p and p not in parts]
@@ -45,12 +53,15 @@ def upsert_jobs(conn: sqlite3.Connection, jobs: list[Job], now_iso: str) -> Upse
     res = UpsertResult()
     by_id: dict[str, sqlite3.Row] = {}
     by_key: dict[tuple, str] = {}
-    for row in conn.execute("SELECT id, company, title, job_type, location FROM jobs ORDER BY first_seen, id"):
+    by_url: dict[str, str] = {}
+    for row in conn.execute("SELECT id, company, title, job_type, location, url FROM jobs ORDER BY first_seen, id"):
         by_id[row["id"]] = row
         by_key.setdefault(job_key(row["company"], row["title"], row["job_type"]), row["id"])
+        by_url.setdefault(url_key(row["url"]), row["id"])
 
     for j in jobs:
-        target = j.id if j.id in by_id else by_key.get(job_key(j.company, j.title, j.job_type))
+        target = (j.id if j.id in by_id else by_key.get(job_key(j.company, j.title, j.job_type))
+                  or by_url.get(url_key(j.url)))
         if target:
             loc = _merge_locations(by_id[target]["location"], j.location)
             conn.execute(
@@ -77,6 +88,7 @@ def upsert_jobs(conn: sqlite3.Connection, jobs: list[Job], now_iso: str) -> Upse
         )
         by_id[j.id] = {"id": j.id, "company": j.company, "title": j.title, "job_type": j.job_type, "location": j.location or None}
         by_key[job_key(j.company, j.title, j.job_type)] = j.id
+        by_url.setdefault(url_key(j.url), j.id)
         res.inserted.append(j.id)
     conn.commit()
     return res

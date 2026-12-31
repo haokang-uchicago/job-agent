@@ -1,4 +1,4 @@
-"""Fill accuracy test on jobs outside the user's directions (D40, phase 4 step ⑦).
+"""Fill accuracy test on jobs outside the user's directions (D40: phase 4 step ⑦; Workday in phase 6).
 
 Unrelated = a US posting on one of the configured Greenhouse / Lever / Ashby boards whose title
 matches none of the enabled directions (the collector drops it, the dashboard never shows it).
@@ -83,6 +83,8 @@ def candidates(postings, names: dict[tuple[str, str], str], rules, supported) ->
         title = " ".join(p.title.split())
         if not title or not p.url or rules.classify(title) or not is_us(p.locations, title) or not supported(p.url):
             continue
+        if p.ats == "workday" and not p.locations:      # "3 Locations" in the list says nothing: may not be the US
+            continue
         company = names.get((p.ats, p.slug)) or p.company or p.slug.replace("-", " ").title()
         c = Candidate(p.ats, p.slug, company, title, p.url, "; ".join(p.locations[:3]), function_of(title))
         out.setdefault(c.url, c)
@@ -90,11 +92,11 @@ def candidates(postings, names: dict[tuple[str, str], str], rules, supported) ->
 
 
 def pick(cands: list[Candidate], per_ats: int, per_company: int = 2, seed: int = 0,
-         skip: set[str] = frozenset()) -> list[Candidate]:
+         skip: set[str] = frozenset(), systems: tuple[str, ...] = SYSTEMS) -> list[Candidate]:
     """`per_ats` from each system, spread over functions and companies (same seed, same pick)."""
     rng = random.Random(seed)
     chosen: list[Candidate] = []
-    for ats in SYSTEMS:
+    for ats in systems:
         pool = [c for c in cands if c.ats == ats and c.url not in skip]
         by_fn: dict[str, list[Candidate]] = defaultdict(list)
         for c in sorted(pool, key=lambda c: (c.company, c.title, c.url)):
@@ -125,6 +127,44 @@ def pick(cands: list[Candidate], per_ats: int, per_company: int = 2, seed: int =
     return chosen
 
 
+def workday_postings(client: httpx.Client, sites: list[tuple[str, str]], enough, pacer=None,
+                     say=lambda m: None) -> list:
+    """Each site's newest postings (no search words), site by site, until `enough(postings)` says stop.
+    A server that does not answer (rate limited, a human check) is skipped from then on (D88)."""
+    from collect.sources.boards import Posting
+    from collect.sources.workday import server_of, site_key
+    bad: set[str] = set()
+    out: list = []
+    for host, site in sites:
+        server = server_of(host)
+        if server in bad:
+            continue
+        if pacer:
+            pacer.wait(host)
+        r = None
+        try:
+            r = client.post(f"https://{host}/wday/cxs/{host.split('.')[0]}/{site}/jobs",
+                            json={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""},
+                            headers={"Accept": "application/json"})
+            rows = (r.json().get("jobPostings") or []) if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            rows = None
+        if rows is None:
+            if r is None or r.status_code not in (404, 410):
+                bad.add(server)
+                say(f"  server {server} does not answer ({r.status_code if r is not None else 'no connection'}): skipped")
+            continue
+        for x in rows:
+            loc = x.get("locationsText") or ""
+            if x.get("externalPath"):
+                out.append(Posting(ats="workday", slug=site_key(host, site), company=None, title=x.get("title", ""),
+                                   url=f"https://{host}/{site}{x['externalPath']}",
+                                   locations=[loc] if loc and "locations" not in loc.lower() else [], posted=None))
+        if enough(out):
+            break
+    return out
+
+
 # ---------------------------------------------------------------- one job
 
 GH_ID = re.compile(r"(?:gh_jid=|/jobs/)(\d+)")
@@ -153,6 +193,19 @@ def no_letter(plan, files: dict) -> None:
             a.status, a.source, a.value, a.note = "blank", "none", None, "test run: no cover letter is written for these jobs"
 
 
+BLOCKED = ("human check", "limiting requests")     # the site kept us out: not a result about filling (D88)
+
+
+def blocked(res: dict) -> bool:
+    """The form never opened because the site was blocking us: try again in a later --continue."""
+    return res.get("status") == "could_not_open" and any(w in (res.get("reason") or "") for w in BLOCKED)
+
+
+def done(folder: Path) -> bool:
+    f = folder / "result.json"
+    return f.exists() and not blocked(json.loads(f.read_text(encoding="utf-8")))
+
+
 def job_folder(run_dir: Path, n: int, c: Candidate) -> Path:
     return run_dir / f"{n:02d}_{c.ats}_{slug(c.company, 24)}_{slug(c.title, 40)}"
 
@@ -173,6 +226,8 @@ def run_one(ctx, c: Candidate, folder: Path, resume: Path, conn: sqlite3.Connect
     job = {"company": c.company, "title": c.title, "job_type": None, "jd_text": jd or None}
     res = {"job": asdict(c), "folder": folder.name, "started": datetime.now().isoformat(timespec="seconds")}
     t = time.time()
+    if c.ats == "workday":
+        return _run_workday(ctx, c, folder, resume, conn, llm, jd, files, res, t)
     adapter = adapter_for(c.url)
     page = ctx.new_page()
     sp = SafePage(page, c.url, shots_dir=folder / "screenshots")
@@ -199,7 +254,7 @@ def run_one(ctx, c: Candidate, folder: Path, resume: Path, conn: sqlite3.Connect
         plan = planner(form)
         conn.commit()                                  # model calls log usage on their own connection
         form, plan, rep = fill_form(sp, form, plan, files, reread=lambda: adapter.read(sp, data),
-                                    planner=planner, chooser=option_chooser(llm))
+                                    planner=planner, chooser=option_chooser(llm, job=job))
         res.update(status="filled", form=form.model_dump(), plan=plan.model_dump(), report=rep.model_dump(),
                    screenshots=rep.screenshots, still_on=sp.page.url)
     except Exception as e:                             # a page that broke under us
@@ -210,6 +265,45 @@ def run_one(ctx, c: Candidate, folder: Path, resume: Path, conn: sqlite3.Connect
         except sqlite3.Error:
             pass
         page.close()
+    return _finish(folder, res, t)
+
+
+def _run_workday(ctx, c: Candidate, folder: Path, resume: Path, conn, llm, jd: str, files: dict, res: dict,
+                 t: float) -> dict:
+    """Workday: sign in or create the account, fill step by step, stop at Review (never submits).
+    A run that stopped on a later step still counts what it filled before; why it stopped is kept."""
+    from zoneinfo import ZoneInfo
+    from agent.config import load_config
+    from apply.answers import transcript_path
+    from apply.prepare import WorkdayStop, fill_workday
+    cfg = load_config()
+    now = datetime.now(ZoneInfo(cfg.schedule.timezone))
+    if (tr := transcript_path()) is not None:
+        name = find_exact(conn, "Full name")
+        files = {**files, **upload_copies(folder, name.answer if name else None, {"transcript": tr})}
+    job = {"company": c.company, "title": c.title, "location": c.location, "job_type": None, "jd_text": jd or None}
+    try:
+        got = fill_workday(conn, ctx, llm, cfg, now, c.url, job, files, resume, folder)
+    except Exception as e:
+        got = WorkdayStop(f"{type(e).__name__}: {str(e)[:300]}")
+    if isinstance(got, WorkdayStop):
+        shots = [str(got.shot)] if got.shot else []
+        if got.partial and got.partial[1].answers:
+            form, plan, rep = got.partial
+            res.update(status="filled", form=form.model_dump(), plan=plan.model_dump(), report=rep.model_dump(),
+                       screenshots=rep.screenshots + shots, reached_review=False, stop_reason=got.reason)
+        else:
+            unopened = got.reason.startswith(("the form could not be opened", "the site "))
+            res.update(status="could_not_open" if unopened else "stopped", reason=got.reason[:300], screenshots=shots)
+    else:
+        form, plan, rep, review = got
+        reason = None if review else "stopped before Review: questions the user would answer first"
+        res.update(status="filled", form=form.model_dump(), plan=plan.model_dump(), report=rep.model_dump(),
+                   screenshots=rep.screenshots, reached_review=review, stop_reason=reason)
+    try:
+        conn.commit()
+    except sqlite3.Error:
+        pass
     return _finish(folder, res, t)
 
 
@@ -275,7 +369,8 @@ def summarize(res: dict) -> dict:
     }
 
 
-SRC_ZH = {"kb_exact": "知识库原话", "kb_semantic": "知识库（模型对上的）", "generated": "模型写的", "guessed": "agent 自己选的小问题（D89）", "file": "文件", "none": ""}
+SRC_ZH = {"kb_exact": "知识库原话", "kb_semantic": "知识库（模型对上的）", "generated": "模型写的", "guessed": "agent 自己选的小问题（D89）", "file": "文件",
+          "rule": "固定规则（简历、地址、Workday 账号页等）", "none": ""}
 STATUS_ZH = {"ok": "已填", "ask": "会问你", "blank": "留空"}
 
 
@@ -331,7 +426,7 @@ def render(run_dir: Path, results: list[dict], planned: int, now: datetime) -> s
     for r in filled:
         for q in rows(r):
             if q["status"] == "ok" and (q["source"] in ("kb_semantic", "generated", "guessed") or q["by_model"]):
-                why = "模型挑的选项" if q["by_model"] else SRC_ZH[q["source"]]
+                why = "模型挑的选项" if q["by_model"] else SRC_ZH.get(q["source"], q["source"])
                 k = (normalize(q["label"]), q["value"] if q["source"] != "generated" else r["folder"], why)
                 d = check.setdefault(k, {"label": q["label"], "value": q["picked"] or q["value"], "why": why,
                                          "sensitive": q["sensitive"], "conf": q["confidence"], "jobs": []})
@@ -370,6 +465,8 @@ def render(run_dir: Path, results: list[dict], planned: int, now: datetime) -> s
         for m in x["page_filled"]:
             problems.append((r, "本该留空、页面自己填了", m))
     for r in results:
+        if r["status"] == "filled" and r.get("stop_reason"):
+            problems.append((r, "没填到最后一页（Review）", r["stop_reason"]))
         if r["status"] != "filled":
             problems.append((r, "表打不开" if r["status"] == "could_not_open" else "填到一半停了", r.get("reason", "")))
     prob_rows = "".join(f"<tr><td>{link(r)} · {e(r['job']['title'])}</td><td>{e(kind)}</td><td>{e(str(what))}</td></tr>"
@@ -404,10 +501,10 @@ th,td{{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;verti
 <p>{now:%Y-%m-%d %H:%M} 更新。每份只填到提交前一步，没有提交（拦下的提交动作 {tot('blocked_submits')} 次{blocked_to}）。
 这些岗位不进“我的申请”，会问你的题也没有进“等你回答”，只记在这里。没有为这些岗位写 cover letter，cover letter 的框留空。</p>
 <p>计划 {planned} 个，已跑 {len(results)} 个：填完 {len(filled)} 个，表打不开 {sum(r['status'] == 'could_not_open' for r in results)} 个，
-中途停下 {sum(r['status'] == 'stopped' for r in results)} 个。按系统：{'、'.join(f'{a} {by_ats[(a, "filled")]}/{sum(v for (x, _), v in by_ats.items() if x == a)}' for a in SYSTEMS)}。</p>
+中途停下 {sum(r['status'] == 'stopped' for r in results)} 个。按系统：{'、'.join(f'{a} {by_ats[(a, "filled")]}/{sum(v for (x, _), v in by_ats.items() if x == a)}' for a in dict.fromkeys(r['job']['ats'] for r in results))}。</p>
 <p>填完的 {len(filled)} 份共 {tot('questions')} 道题：agent 填了 {tot('answered')} 道，会问你 {tot('ask')} 道（{n_ask_jobs} 份里有），选填留空 {tot('blank')} 道。
 填了的题读回来和要填的一致：{tot('read_ok')}/{tot('filled')}（{pct(tot('read_ok'), tot('filled'))}）；必填题该填却没填上的 {sum(len(x['stuck']) for x in s)} 道。
-答案来源：{'、'.join(f'{SRC_ZH[k]} {v}' for k, v in src.most_common())}。</p>
+答案来源：{'、'.join(f'{SRC_ZH.get(k, k)} {v}' for k, v in src.most_common())}。</p>
 
 <h3>1. 请你抽查：模型对上的、模型写的、模型挑的选项（{len(check)} 种）</h3>
 <p>同一道题、同一个答案合并成一行。敏感题排在最前。点公司名看那份表的全部答案。</p>
@@ -433,8 +530,8 @@ def write_report(run_dir: Path, planned: int, now: datetime) -> Path:
 
 # ---------------------------------------------------------------- the whole run
 
-def new_run(now: datetime, root: Path = TESTS_DIR) -> Path:
-    run_dir = root / f"{now:%Y-%m-%d_%H%M}_phase4"
+def new_run(now: datetime, root: Path = TESTS_DIR, suffix: str = "phase4") -> Path:
+    run_dir = root / f"{now:%Y-%m-%d_%H%M}_{suffix}"
     run_dir.mkdir(parents=True, exist_ok=False)
     return run_dir
 

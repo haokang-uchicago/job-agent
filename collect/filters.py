@@ -30,7 +30,10 @@ NON_US = re.compile(
     r"montenegro|bosnia|kosovo|cyprus|tbilisi|armenia|yerevan|azerbaijan|kazakhstan|pakistan|karachi|lahore|"
     r"bangladesh|dhaka|sri lanka|colombo|nepal|morocco|tunisia|ghana|europe|emea|apac|latam|"
     r"montréal|calgary|edmonton|ottawa|winnipeg|halifax|glasgow|newcastle|cheltenham|stevenage|knutsford|rotterdam|"
-    r"eindhoven|oslo|milano|pozzuoli|praha|gdynia|cluj|rotkreuz|schwalbach|costa rica|panama|taguig|putrajaya|petaling jaya)\b|^(?:SGP|POL|IND|CAN|GBR|DEU|FRA|MEX|BRA|CHN|JPN|IRL|NLD|ESP|ITA|ROU|PHL|MYS)\s*-|,\s*(ON|BC|QC|AB|NS|MB)\b",
+    r"eindhoven|oslo|milano|pozzuoli|praha|gdynia|cluj|rotkreuz|schwalbach|costa rica|panama|taguig|putrajaya|petaling jaya|"
+    # Workday career sites (2026-12-26): "Basel", "Petah-Tikva", "CRI-Sabana", "DUNDEE, GBR", "IT-FI-FLORENCE-..."
+    r"basel|geneva|lausanne|petah[- ]tikva|herzliya|haifa|yokneam|jerusalem|dundee|aberdeen|moscow|queretaro|querétaro|"
+    r"jeddah|frankfurt|hamburg|stuttgart|sorocaba|campinas|veghel|heredia|sabana)\b|^(?:SGP|POL|IND|CAN|GBR|DEU|FRA|MEX|BRA|CHN|JPN|IRL|NLD|ESP|ITA|ROU|PHL|MYS|CRI|ISR|CHE|ARG|COL|SAU|ARE|CZE|HUN|AUT|BEL|DNK|SWE|NOR|FIN|PRT|GRC|TUR|VNM|THA|IDN|KOR|TWN|HKG|AUS|NZL|ZAF|EGY)\s*-|,\s*(?:SGP|POL|IND|CAN|GBR|DEU|FRA|MEX|BRA|CHN|JPN|IRL|NLD|ESP|ITA|ROU|PHL|MYS|CRI|ISR|CHE|ARG|COL|SAU|ARE|CZE|HUN|AUT|BEL|DNK|SWE|NOR|FIN|PRT|GRC|TUR|VNM|THA|IDN|KOR|TWN|HKG|AUS|NZL|ZAF|EGY)\s*$|^(?!US-)[A-Z]{2}-[A-Z]{2}-[A-Z]|,\s*(ON|BC|QC|AB|NS|MB)\b",
     re.I,
 )
 US_HINT = re.compile(r"\b(us|usa|united states|u\.s\.)\b", re.I)

@@ -43,6 +43,12 @@ def transcript_path():
 RESUME = re.compile(r"resume|\bcv\b|curriculum vitae", re.I)
 COVER = re.compile(r"cover\s*letter", re.I)
 TRANSCRIPT_Q = re.compile(r"transcript", re.I)
+# "Current company / employer" alone: Hao is a full-time student, his last internship ended (D93).
+# Not "current or most recent ..." or "previous ...", which still take the most recent job.
+CURRENT_CO = re.compile(r"\bcurrent(ly)?\s+(company|employer|organi[sz]ation|workplace)\b|"
+                        r"\bwhere do you (currently )?work\b|\bcompany you (currently )?work (for|at)\b", re.I)
+NOT_CURRENT_ONLY = re.compile(r"most recent|previous|past|former|recent or current|agreement|bonded|"
+                              r"non-?compete|relative|family|employ(ed|ee)s? (of|at|by)", re.I)
 MIN_CONF, MIN_CONF_SENSITIVE = 0.75, 0.85
 OPTIONS_SENT = 80
 # contact details never go to the model: it only picks the entry, the program copies the answer
@@ -64,7 +70,7 @@ CONSENT = re.compile(r"\bagree\b|arbitration agreement|consent|acknowledg|\bacce
                      r"i (?:have )?read|i understand|confirm (?:that|i)|truthful|accurate|electronic signature|"
                      r"authori[sz]e .{0,60}(?:verify|check|contact|process|share|retain|store|record)", re.I)
 NOT_CONSENT = re.compile(r"sponsor|visa|authori[sz]ed to work|work authori|legally (?:authori|eligible|able|permitted|allowed)|citizen|clearance|salary|compensation|"
-                         r"criminal|convict|felony|misdemeanor|years of age|\b18\b|related to|relative|employed by|"
+                         r"criminal|convict|felony|misdemeanor|years of age|\b18\b|related to (?:a|an|any|anyone|someone)\b|relative|employed by|"
                          r"worked (?:at|for)|previously|export|u\.?s\.? person|eligib|relocat|travel|on-?site|commute|"
                          r"start date|graduat|degree|gpa|non-?compete|notice period", re.I)
 AFFIRM = re.compile(r"^\s*(?:yes\b|i\s+(?:\w+\s+)?(?:agree|acknowledge|accept|consent|confirm|certify|understand|have read|"
@@ -82,12 +88,20 @@ FACT_QUESTION = re.compile(r"^\s*(?:do|have|are|were|did|is|was|will|would|can|c
 
 def consent_option(f: Field) -> str | None:
     """The option that agrees, for a required consent / acknowledgement / terms question (D68)."""
-    if not f.required or f.kind not in ("choice", "checkbox") or not f.options:
+    one_box = f.kind == "multi_choice" and len(f.options or []) == 1      # a group of one box ("I have read ...")
+    if not f.required or (f.kind not in ("choice", "checkbox") and not one_box) or not f.options:
         return None
     text = " ".join(x for x in (f.label, f.description[:400], f.section or "") if x)
+    only = f.options[0] if len(f.options) == 1 else None
+    if (only and len(f.label) > 150 and AFFIRM.search(only) and not NEG.search(only)
+            and CONSENT.search(f"{text} {only}")):
+        return only        # a long statement whose one option affirms it (TRI, ASM): mentioning export or citizenship
+                           # in the legal text does not make it a question with another answer
     if not CONSENT.search(text) or NOT_CONSENT.search(f.label) or FACT_QUESTION.search(f.label):
         return None
-    if f.kind == "checkbox" and len(f.options) == 1:
+    if one_box and not AFFIRM.search(f.options[0]):
+        return None
+    if f.kind == "checkbox" and len(f.options) == 1 or one_box:
         return f.options[0]                          # ticking the one box is agreeing
     ok = [o for o in f.options if AFFIRM.search(o) and not NEG.search(o) and not re.search(r"disagree|decline", o, re.I)]
     return ok[0] if ok else None
@@ -255,6 +269,70 @@ def kb_for(conn: sqlite3.Connection, company: str | None) -> list[Entry]:
 
 # ---------------------------------------------------------------- the plan
 
+# Questions the user answered once "for any wording" (D91): the model's matching was unsure about these
+# (0.55-0.6 for "desired annual salary"), so plain patterns point at the user's entry instead.
+_PAY = r"(?:salary|compensation|\bpay\b|\bctc\b|cost to company|wage)"
+ANY_WORDING = [
+    (re.compile(r"^\W*(?:name|full name|your name|your full name|legal name|full legal name|signature|"
+                r"electronic signature|signature \(type your full name\))\W*$", re.I),
+     "Full name", ("text",)),                       # the disability form's "Name" (Worldpac, 2026-12-27)
+    (re.compile(r"\b(?:relative|related|family|familial)\b[^?]{0,80}\b(?:public official|government official|"
+                r"senior public|politically exposed)|\bpolitically exposed person", re.I),
+     "Are you a relative of a public official (any wording)?", ("choice", "checkbox")),
+    (re.compile(r"\b(?:citizen|national|resident|citizenship)\b[^?]{0,80}\b(?:cuba|iran|north korea|syria|sudan|crimea)\b", re.I),
+     "Are you a citizen of a sanctioned country such as Cuba, Iran, North Korea, Syria (any wording)?", ("choice", "checkbox")),
+    (re.compile(r"\b(?:related to|relatives?|family members?|familial|romantic|close personal relationship|know anyone|"
+                r"know someone|friends? or relatives?|acquainted with)\b[^?]{0,80}\b(?:works?|working|employ\w*|staff|current)", re.I),
+     "Are you related to, or do you know, anyone who works at this company (any wording)?", ("choice", "checkbox")),
+    (re.compile(r"^\W*if (?:yes|so)\b[^?]{0,80}\b(?:relationship|relative|related|the individual|the person|"
+                r"the employee|their name|institution name)", re.I),
+     "If yes, give the person's name / relationship (follow-up to a relative or connection question, any wording)",
+     ("text", "long_text")),
+    (re.compile(r"^\W*have you\b[^?]{0,40}\b(?:convicted|pled guilty|plead guilty|pleaded guilty)", re.I),
+     "Have you ever been convicted of a crime (any wording)?", ("choice", "checkbox")),
+    (re.compile(r"\b(?:are there any|do you (?:need|require)|will you (?:need|require)|would you (?:need|require))"
+                r" (?:any )?(?:reasonable )?accommodations?\b", re.I),
+     "Will you need any accommodation to do the job (any wording)?", ("choice", "checkbox")),
+    (re.compile(r"\bcurrent\b[^?]{0,40}\b(?:salary|compensation|ctc|cost to company|bonus|payout|rsus?|stock|pay|wage)\b", re.I),
+     "Current salary / compensation / CTC / bonus / stock (any wording)", ("text", "long_text")),
+    (re.compile(r"\bbonded\b|\bservice bond\b", re.I),
+     "Are you bonded to your current employer or school (any wording)?", ("text", "long_text", "choice")),
+    (re.compile(r"\b(?:consent|agree|willing|authori[sz]e|submit|undergo)\b[^?]{0,60}\bbackground (?:check|screen|investigation)", re.I),
+     "Are you willing to consent to a background check (any wording)?", ("choice", "checkbox")),
+    (re.compile(r"^\W*(?:will|do|would) you\b(?:[^?]{0,40}\bnow or\b[^?]{0,30}\bfuture\b[^?]{0,40}\bsponsor"
+                r"|[^?]{0,60}\bsponsor[^?]{0,60}\bnow or\b[^?]{0,20}\bfuture)", re.I),
+     "Will you now or in the future require visa sponsorship (e.g. H-1B)?", ("choice",)),
+    (re.compile(r"\b(?:legally )?(?:permitted|authori[sz]ed|eligible|able)\s+to\s+(?:legally\s+)?work\s+in\s+"
+                r"(?:the|this)\s+(?:country|united states|u\.?\s?s\.?)\b", re.I),
+     "Are you legally authorized to work in the United States?", ("choice",)),   # Axos, Finastra (2026-12-28): always Yes
+    (re.compile(rf"(?:desired|expected|expectations?|requirements?|target)\b[^?]{{0,40}}{_PAY}|{_PAY}[^?]{{0,30}}"
+                r"\b(?:expectations?|requirements?|desired|expected)\b", re.I),
+     "Desired salary / expected compensation (any wording)", ("text", "long_text")),
+]
+NOT_DESIRED = re.compile(r"\b(?:current|previous|last|prior)\b", re.I)
+
+
+DISABILITY_FORM = "Disability status (Form CC-305)"
+
+
+def any_wording(f: Field, entries: dict[int, "Entry"]) -> "Entry | None":
+    if f.kind in ("choice", "multi_choice", "checkbox") and any(re.search(r"\bhave (?:a|had a) disability", o, re.I) for o in f.options):
+        # the federal disability form (CC-305): its question is often just "Please check one of the boxes below"
+        return next((e for e in entries.values() if normalize(e.question) == normalize(DISABILITY_FORM)), None)
+    for pattern, question, kinds in ANY_WORDING:
+        if f.kind not in kinds or not pattern.search(f.label):
+            continue
+        if question.startswith("Desired") and NOT_DESIRED.search(f.label):
+            continue
+        if question.startswith("Will you now") and re.search(r"\bwithout\b|authori[sz]ed", f.label, re.I):
+            continue                                 # "authorized to work without sponsorship now or in the future" is the opposite
+        if question.startswith("Are you legally") and re.search(r"\bwithout\b|\bsponsor|\brestriction|\b(?:any|all) employers?\b",
+                                                                f.label, re.I):
+            continue                                 # "...without sponsorship / for any employer" has its own answer (No)
+        return next((e for e in entries.values() if normalize(e.question) == normalize(question)), None)
+    return None
+
+
 def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=None) -> Plan:
     """`job`: company, title, job_type ("intern" | "new_grad"), jd_text. `source`: the resume uploaded with
     this application, read as a ResumeSource (D61): open questions may only use what it says."""
@@ -275,6 +353,14 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=No
             else:
                 a.status, a.note = ("ask", "a file only you can give") if f.required else ("blank", "optional file")
             continue
+        if (CURRENT_CO.search(f.label) and not NOT_CURRENT_ONLY.search(f.label)
+                and f.kind in ("text", "long_text")):
+            if f.required:                           # D93: a student now; the internship has ended
+                a.value, a.source, a.confidence = "University of Chicago", "rule", 1.0
+                a.note = "current company: a full-time student (your rule)"
+            else:
+                a.status, a.note = "blank", "current company: left blank, you are a student (your rule)"
+            continue
         # saved with its part of the form ("Start date month (Education)"), else by the wording alone
         hit = (find_exact(conn, kb_wording(f.label, f.section), company, f.description)
                or find_exact(conn, f.label, company, f.description))
@@ -282,6 +368,8 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=No
             al = find_alias(conn, f.label, company, f.description, f.section)
             if al:
                 hit = Entry(al.kb_id, "alias", al.company, al.question, al.answer, a.sensitive, 0)
+        if hit is None:                              # a question the user answered once for every wording
+            hit = any_wording(f, entries)
         if hit and not f.searchable:
             if f.kind == "multi_choice" and f.options:
                 parts = [x for x in re.split(r"\s*;\s*", hit.answer) if x]       # "Mandarin; Cantonese"
@@ -301,7 +389,8 @@ def plan_answers(form: Form, conn: sqlite3.Connection, llm, job: dict, source=No
                 continue
         opt = consent_option(f)
         if opt:                                      # the user's rule: required agreements are agreed to (D68)
-            a.value, a.values, a.source, a.confidence = opt, [], "rule", 1.0
+            a.value, a.values = (None, [opt]) if f.kind == "multi_choice" else (opt, [])
+            a.source, a.confidence = "rule", 1.0
             a.note = "required agreement: agreed by your rule"
             continue
         to_model.append((f, hit))
@@ -357,13 +446,18 @@ def _salary_numbers(answers, entries) -> None:
 GUESSED = "a minor question: picked by the agent (your rule, D89)"
 
 
+# who the user is, shown with every minor pick ("Are you pursuing a PhD?" needs the current degree)
+EDUCATION = re.compile(r"^(?:school / university|degree|previous degree|expected graduation date)$", re.I)
+
+
 def _guess(llm, job: dict, items: list, answers: dict[str, Answer], entries: dict[int, Entry]) -> None:
     """Required, non-sensitive choice questions with no confirmed answer that fits: the model picks the most
     reasonable option, using the user's related saved answers as hints. Never for sensitive questions."""
     for f, hit, m, why in items:
         a = answers[f.key]
-        hints = list({e.id: e for e in (hit, entries.get(m.kb_id) if m and m.kb_id else None)
-                      if e and not PRIVATE.search(e.question)}.values())
+        about = [e for e in entries.values() if e.category == "fixed" and not e.company and EDUCATION.search(e.question)]
+        hints = list({e.id: e for e in (hit, entries.get(m.kb_id) if m and m.kb_id else None, *about)
+                      if e and not PRIVATE.search(e.question) and not e.sensitive}.values())
         opts = f.options[:200]
         listed = "\n".join(f"{i}. {o.splitlines()[0]}" for i, o in enumerate(opts))
         where = f" ({job['location']})" if job.get("location") else ""
@@ -564,17 +658,30 @@ class Pick(BaseModel):
     confidence: float = PField(default=0, ge=0, le=1)
 
 
-def option_chooser(llm, min_conf: float = 0.7):
+def option_chooser(llm, min_conf: float = 0.7, job: dict | None = None):
     """For the filler: when a picker's list has no option with the answer's words, the model may pick
-    the option that means the same (never for sensitive questions; the filler checks that)."""
+    the option that means the same (never for sensitive questions; the filler checks that). A required,
+    non-sensitive question whose answer is on no option at all ("LinkedIn" on a list without it) then gets
+    the agent's own reasonable pick, as at planning time (D89)."""
     def choose(f: Field, wanted: str, options: list[str]) -> int | None:
-        listed = "\n".join(f"{i}. {o.splitlines()[0]}" for i, o in enumerate(options[:200]))
+        opts = options[:200]
+        listed = "\n".join(f"{i}. {o.splitlines()[0]}" for i, o in enumerate(opts))
         data = f"QUESTION: {f.label}\nANSWER: {wanted}\nOPTIONS:\n{listed}\n"
         try:
             p = llm.ask("form_match", load_prompt("option_pick"), data, Pick, max_tokens=500)
         except LLMError:
+            p = None
+        if p is not None and p.index is not None and 0 <= p.index < len(opts) and p.confidence >= min_conf:
+            return p.index
+        if not f.required or is_sensitive(f):
             return None
-        if p.index is None or not 0 <= p.index < min(len(options), 200) or p.confidence < min_conf:
+        j = job or {}
+        where = f" ({j['location']})" if j.get("location") else ""
+        data = (f"JOB: {j.get('title')} at {j.get('company')}{where}\nQUESTION: {f.label}\n"
+                + f"HINTS:\n- {f.label}: {wanted}\nOPTIONS:\n{listed}\n")
+        try:
+            g = llm.ask("option_guess", load_prompt("option_guess"), data, Pick, max_tokens=500)
+        except LLMError:
             return None
-        return p.index
+        return g.index if g is not None and g.index is not None and 0 <= g.index < len(opts) else None
     return choose

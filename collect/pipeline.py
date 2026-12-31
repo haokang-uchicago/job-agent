@@ -19,6 +19,7 @@ import httpx
 from agent.config import AppConfig
 from agent.paths import DATA_DIR
 from agent.runs import finish_run, start_run
+from collect import live
 from collect.models import Job
 from collect.enrich import enrich_jobs
 from collect.h1b import update_h1b
@@ -60,11 +61,20 @@ def enrich_and_h1b(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Clien
                    say: Callable[[str], None]) -> dict:
     """Steps 5-6 for every open job not checked yet (see collect/enrich.py, collect/h1b.py)."""
     say("Enrich: open check, JD, pay ...")
-    tick = lambda done, total: say(f"  enrich {done}/{total}") if done % 200 == 0 or done == total else None  # noqa: E731
+    live.step("enrich")
+
+    def tick(done, total, company=None, status=None):
+        live.done(done, total, note={"name": company, "status": status} if company else None)
+        if done % 200 == 0 or done == total:
+            say(f"  enrich {done}/{total}")
     er = enrich_jobs(conn, client, now, DATA_DIR / "cache" / "jd",
                      workday_interval=60 / cfg.sources.workday.max_requests_per_minute_per_server, progress=tick)
     say("H-1B lookup ...")
-    tick = lambda done, total: say(f"  H-1B {done}/{total} employers")  # noqa: E731
+    live.step("h1b")
+
+    def tick(done, total):  # noqa: F811
+        live.done(done, total)
+        say(f"  H-1B {done}/{total} employers")
     hr = update_h1b(conn, client, now, DATA_DIR / "cache" / "h1b_employers.json", progress=tick)
     return {"enrich": er, "h1b": hr}
 
@@ -75,6 +85,7 @@ def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, 
     now = now or datetime.now(ZoneInfo(cfg.schedule.timezone))
     say = progress or (lambda msg: None)
     run_id = start_run(conn, "collect", now)
+    live.begin(now.tzinfo)
     try:
         report: dict = {}
         jobs: list[Job] = []
@@ -82,6 +93,7 @@ def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, 
 
         if "lists" in sources:
             say("GitHub lists ...")
+            live.step("lists")
             found, rep, disc = github_lists.collect(cfg, client, now, DATA_DIR / "cache")
             jobs += found
             report.update(rep)
@@ -91,6 +103,7 @@ def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, 
         if "boards" in sources:
             due = _unresolved_due(conn, now)
             say(f"Company boards (Greenhouse / Lever / Ashby){' + weekly retry of unresolved slugs' if due else ''} ...")
+            live.step("boards")
             found, report["boards"] = boards.collect(cfg, client, now, names, include_unresolved=due)
             jobs += found
             if due:
@@ -100,8 +113,9 @@ def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, 
 
         if "workday" in sources:
             say(f"Workday: {len(sites)} career sites ...")
+            live.step("workday", total=len(sites))
             tick = lambda done, total: say(f"  Workday {done}/{total} sites") if done % 50 == 0 or done == total else None  # noqa: E731
-            found, report["workday"] = workday.collect(cfg, client, now, sites, names, progress=tick)
+            found, report["workday"] = workday.collect(cfg, client, now, sites, names, progress=tick, watch=_watch_workday)
             jobs += found
 
         # the same posting can come from several sources: keep the first one seen (lists > boards > workday)
@@ -133,6 +147,7 @@ def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, 
             extra["enrich"]["closed"] = len(gone)
             new_ids = [i for i in new_ids if i not in gone]        # verified closed: nothing to prepare
         say("Scoring ...")
+        live.step("score")
         extra["score"] = score_jobs(conn, cfg, now)
 
         summary = {
@@ -154,3 +169,14 @@ def run_collect(conn: sqlite3.Connection, cfg: AppConfig, client: httpx.Client, 
     except Exception:
         finish_run(conn, run_id, datetime.now(now.tzinfo), ok=False, error=traceback.format_exc()[-2000:])
         raise
+    finally:
+        live.end()
+
+
+def _watch_workday(event: str, server: str, name: str, done: int = 0, total: int = 0, rows: int = 0,
+                   blocked: bool = False) -> None:
+    """Each Workday site as it is searched, for the Today page (D92)."""
+    if event == "start":
+        live.working(server, name)
+    else:
+        live.done(done, total, slot=server, note={"name": name, "server": server, "rows": rows, "blocked": blocked})

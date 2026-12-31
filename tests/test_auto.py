@@ -89,11 +89,13 @@ def test_breaker_keeps_preparing_off_until_turned_back_on(conn, monkeypatch):
 
 def test_auto_state_through_every_state(conn, tmp_path, fakes):
     job(conn, "a", 90, company="Acme")
-    job(conn, "w", 95, url="https://acme.wd5.myworkdayjobs.com/Ext/job/x")
+    job(conn, "w", 95, url="https://acme.wd5.myworkdayjobs.com/Ext/job/x")             # Workday is filled too (D90)
+    job(conn, "o", 99, url="https://careers-acme.icims.com/jobs/123/job")                # a system with no adapter
+    assert ST.auto_state(conn, CFG, "o", NOW)["state"] == "unsupported"
     s = ST.auto_state(conn, CFG, "w", NOW)
-    assert s["state"] == "unsupported"
+    assert s["state"] == "idle" and s["queue"]["position"] == 1
     s = ST.auto_state(conn, CFG, "a", NOW)
-    assert s["state"] == "idle" and s["queue"]["position"] == 1 and s["resume"] == "DS"
+    assert s["state"] == "idle" and s["queue"]["position"] == 2 and s["resume"] == "DS"
     app = P.start_application(conn, conn.execute("SELECT * FROM jobs WHERE id = 'a'").fetchone(), NOW)
     assert ST.auto_state(conn, CFG, "a", NOW)["state"] == "queued"
     P.PROGRESS[app] = {"step": "fill", "done": 3, "total": 9}
@@ -286,8 +288,8 @@ def test_pause_resume_and_quit(conn, client):
 def test_start_answer_and_see_it_from_the_dashboard(conn, tmp_path, fakes, client):
     c, ag, _ = client
     job(conn, "a", 90, company="Acme")
-    job(conn, "w", 95, url="https://acme.wd5.myworkdayjobs.com/Ext/job/x")
-    assert c.post("/api/jobs/w/auto/start", json={}).status_code == 400   # Workday: phase 6
+    job(conn, "w", 95, url="https://careers-acme.icims.com/jobs/123/job")
+    assert c.post("/api/jobs/w/auto/start", json={}).status_code == 400   # no adapter for iCIMS
     assert c.get("/api/jobs/w/auto").json()["state"] == "unsupported"
     tags = {j["id"]: j for j in c.get("/api/jobs").json()["jobs"]}
     assert tags["a"]["auto"] == {"state": "queued", "n": 1} and tags["w"]["auto_ok"] is False
@@ -327,3 +329,14 @@ def test_turning_preparing_back_on_after_the_breaker(conn, client):
     assert c.get("/api/today").json()["auto"]["stopped"]["reason"].startswith("3 applications")
     assert c.post("/api/agent/prepare-on").json()["stopped"] is None and ag.kicks == 1
     assert json.loads(conn.execute("SELECT detail FROM action_log WHERE action = 'prepare_resumed_by_user'").fetchone()["detail"])["was"]
+
+
+def test_the_system_is_named_from_the_link_when_the_agent_does_not_know_it():
+    from apply.status import ats_name
+    assert ats_name("workday", "https://x.wd1.myworkdayjobs.com/a") == "Workday"
+    assert ats_name("other", "https://ats.rippling.com/loop/jobs/1") == "Rippling"
+    assert ats_name("other", "https://eeho.fa.us2.oraclecloud.com/hcmUI/x") == "Oracle"
+    assert ats_name("other", "https://career4.successfactors.com/x") == "SuccessFactors"
+    assert ats_name("other", "https://careers.cloud.sap/job/1") == "SuccessFactors"
+    assert ats_name("other", "https://lifeattiktok.com/search/1") is None   # a company's own site
+    assert ats_name(None, None) is None

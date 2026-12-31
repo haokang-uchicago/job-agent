@@ -28,7 +28,30 @@ const STR = {
     openGmail: '在 Gmail 里打开', goSort: '去归类',
     pendingRow: n => `${n} 封求职邮件对不上你的申请记录`, due: d => `${d} 截止`, receivedOn: d => `${d} 收到`,
     suspiciousNote: '已打上“可疑”标签，留在收件箱',
-    newTitle: '今天新出现的岗位', seeAll: '查看全部岗位',
+    collectTitle: '今天的采集', wantedTitle: '你要的新岗位', collectDaily: t => `每天 ${t} 自动采集`,
+    seeAllNew: n => (n ? `查看全部岗位（今天新增 ${n} 个）` : '查看全部岗位'),
+    cState: {done: '✓ 已采集', running: '正在采集…', not_started: '还没开始', missed: '今天没有采集', failed: '采集出错'},
+    cDoneSub: (a, b) => `${a} 开始 · ${b} 完成`, cRunningSub: a => `${a} 开始，采完自动统计`,
+    cNotStartedSub: t => `今天 ${t} 开始（电脑要开着）`, cMissedSub: t => `${t} 时电脑没开或在睡眠；开着 agent 会补跑`,
+    cFailedSub: (b, e) => `${b} 停止${e ? ' · ' + e : ''}`,
+    tNew: '新岗位', tNewSub: '所有方向，已去掉重复', tWanted: '你要的岗位', tFilled: '已自动填好，等你批准',
+    tLater: '采集完再统计', wantedRule: (dirs, min) => [dirs, min != null ? `${min} 分以上` : ''].filter(Boolean).join(' · '),
+    fBusy: n => `${n} 个在等服务器`, fManual: n => `${n} 个需手动申请`, fOther: n => `${n} 个在排队或处理中`,
+    lStep: {lists: 'GitHub 岗位清单', boards: '公司招聘页', workday: 'Workday 招聘网站', enrich: '补全岗位信息', h1b: '查 H-1B 记录', score: '打分'},
+    lTodo: {lists: '', boards: 'Greenhouse / Lever / Ashby', workday: '', enrich: 'JD、薪资、是否还开着', h1b: '公司以前办没办过', score: '算出“你要的岗位”'},
+    lUnit: {workday: '家', enrich: '个岗位', h1b: '家公司'}, lNow: (i, name) => `第 ${i} 步：${name}`,
+    lChecking: (first, n) => `正在查 ${first}${n > 1 ? ` 等 ${n} 家` : ''}`, lJust: name => `刚看完 ${name}`,
+    lElapsed: (h, m) => `已用 ${h ? h + ' 小时 ' : ''}${m} 分`, lEta: t => `按现在的速度，这一步约 ${t} 做完`,
+    lSecs: n => `${n} 秒`, lMins: n => `${n} 分钟`, lHrs: (h, m) => `${h} 小时 ${m} 分`,
+    lFeedWd: (name, srv, rows, blocked) => `${name}（${srv}）` + (blocked ? '这台服务器在限流，跳过，下次再查' : rows ? `搜到 ${rows} 个岗位` : '没有相关岗位'),
+    lFeedEnrich: (name, st) => `${name}：` + (st === 'closed' ? '岗位已关闭' : '看完了'),
+    hProgress: 'agent 进度', noWanted: '今天还没有你要的新岗位。', wantedLater: '采集完会列在这里。',
+    secWanted: n => `你要的 ${n} 个`, secNoWanted: n => `今天没有你要的新岗位 · 其他 ${n} 个新岗位（不自动填）`,
+    secOthers: n => `其他 ${n} 个新岗位（不自动填，按分数排）`, hWhy: '为什么不是你要的', noNewToday: '今天没有新岗位。',
+    whyDir: d => `方向 ${d}，不自动填`, whyScore: (sc, min) => `${sc} 分，没到 ${min}`,
+    newTitle: '今天的新岗位', njAll: '全部', njNone: '今天这个方向没有新岗位。',
+    showAll: n => `展开全部 ${n} 个`, showLess: '收起', showTop: n => `· 先显示分数最高的 ${n} 个`,
+    wProg: {ready: () => '已填好，去批准', server_busy: t => `约 ${t} 再填`, manual: () => '需手动申请', citizen: () => '只招公民，不自动填'},
     baselineToday: '今天的第一次采集是基准，之后新出现的岗位会显示在这里。', noNewYet: '今天还没有新出现的岗位。',
     applied: '已申请', waiting: '等待回复', interview: '面试中', rejected: '被拒',
     view: '查看', newToday: '今天新出现', today: '今天', yesterday: '昨天', daysAgo: n => `${n} 天前`,
@@ -158,7 +181,7 @@ const STR = {
     stoppedRow: '自动准备停了：连续 3 份都需要接手',
     stoppedSub: '可能是网站有变化。看过这几份后可以重新打开；你在岗位详情里点的“现在开始”照常会做。', prepareOn: '继续自动准备',
     autoBtn: {idle: '自动申请', queued: '自动申请 · 排队中', preparing: '自动申请 · 正在填写', needs_answer: n => `自动申请 · 等你回答 ${n}`,
-              needs_takeover: '自动申请 · 需要接手', ready: '自动申请 · 已填好', unsupported: ats => `自动申请（${ats || '这个系统'}还不支持）`},
+              needs_takeover: '自动申请 · 需要接手', ready: '自动申请 · 已填好', unsupported: ats => `自动申请（${ats ? ats + ' ' : '这个系统'}还不支持）`},
     autoTitle: '自动申请',
     autoIntro: 'agent 会选简历、写 cover letter、打开申请页填好每个问题，停在提交前一步。知识库里没有答案的问题会停下来问你。不会提交。',
     whileFill: '填写时', watch: '看着它填', watchD: '会弹出浏览器窗口，填的时候别点它', bg: '后台填', bgD: '看不到窗口，填完可以看截图', dflt: '（默认）',
@@ -200,7 +223,7 @@ const STR = {
     stoppedNote: '自动准备停了（连续 3 份需要接手），但你点的“现在开始”照常会做。',
     pausedNote: 'agent 已暂停：点“现在开始”会排在最前，继续后马上开始。',
     noScheduler: '现在只开了网页，没有定时任务在运行：要等 agent 启动后才会开始。',
-    unsupportedText: ats => `${ats || '这个招聘系统'}的申请表还不能自动填（Workday 在阶段 6）。可以用手动申请。`,
+    unsupportedText: ats => `${ats ? ats + ' ' : '这个招聘系统'}的申请表 agent 还不会自动填，请用手动申请。`,
     kbFromOne: (co, n, titles) => (n > 1 ? `${co} · ${n} 份申请（${titles}）` : `${co} · ${titles}`),
     kbFromMany: (cos, n) => `${cos} · 共 ${n} 份申请`, kbMore: n => `另外 ${n} 个问题`,
   },
@@ -220,7 +243,30 @@ const STR = {
     openGmail: 'Open in Gmail', goSort: 'Sort them',
     pendingRow: n => `${n} job email${n === 1 ? '' : 's'} could not be matched to your applications`, due: d => `due ${d}`, receivedOn: d => `received ${d}`,
     suspiciousNote: 'Labelled "Suspicious" and left in the inbox',
-    newTitle: 'New today', seeAll: 'See all jobs',
+    collectTitle: "Today's collection", wantedTitle: 'New jobs you want', collectDaily: t => `Runs every day at ${t}`,
+    seeAllNew: n => (n ? `See all jobs (${n} new today)` : 'See all jobs'),
+    cState: {done: '✓ Collected', running: 'Collecting…', not_started: 'Not started', missed: 'No collection today', failed: 'Collection failed'},
+    cDoneSub: (a, b) => `Started ${a} · finished ${b}`, cRunningSub: a => `Started ${a}; counts appear when it finishes`,
+    cNotStartedSub: t => `Starts today at ${t} (keep the computer on)`, cMissedSub: t => `The computer was off or asleep at ${t}; the agent catches up when it runs`,
+    cFailedSub: (b, e) => `Stopped ${b}${e ? ' · ' + e : ''}`,
+    tNew: 'New jobs', tNewSub: 'All directions, duplicates removed', tWanted: 'Jobs you want', tFilled: 'Filled, waiting for your approval',
+    tLater: 'Counted when collection finishes', wantedRule: (dirs, min) => [dirs, min != null ? `score ${min}+` : ''].filter(Boolean).join(' · '),
+    fBusy: n => `${n} waiting for the server`, fManual: n => `${n} to apply by hand`, fOther: n => `${n} in line or in progress`,
+    lStep: {lists: 'GitHub job lists', boards: 'Company boards', workday: 'Workday career sites', enrich: 'Job details', h1b: 'H-1B records', score: 'Scoring'},
+    lTodo: {lists: '', boards: 'Greenhouse / Lever / Ashby', workday: '', enrich: 'JD, pay, still open?', h1b: 'Has the company sponsored before?', score: 'Finds the jobs you want'},
+    lUnit: {workday: 'sites', enrich: 'jobs', h1b: 'companies'}, lNow: (i, name) => `Step ${i}: ${name}`,
+    lChecking: (first, n) => `checking ${first}${n > 1 ? ` and ${n - 1} more` : ''}`, lJust: name => `just did ${name}`,
+    lElapsed: (h, m) => `${h ? h + ' h ' : ''}${m} min so far`, lEta: t => `this step done around ${t} at this pace`,
+    lSecs: n => `${n} s`, lMins: n => `${n} min`, lHrs: (h, m) => `${h} h ${m} min`,
+    lFeedWd: (name, srv, rows, blocked) => `${name} (${srv}): ` + (blocked ? 'server is limiting us, skipped until next time' : rows ? `${rows} matching jobs` : 'nothing matching'),
+    lFeedEnrich: (name, st) => `${name}: ` + (st === 'closed' ? 'job closed' : 'done'),
+    hProgress: 'Agent progress', noWanted: 'No new jobs you want today yet.', wantedLater: 'They will be listed here after collection.',
+    secWanted: n => `${n} you want`, secNoWanted: n => `No new jobs you want today · ${n} other new jobs (not filled automatically)`,
+    secOthers: n => `${n} other new jobs (not filled automatically, by score)`, hWhy: 'Why not', noNewToday: 'No new jobs today.',
+    whyDir: d => `${d}, not filled automatically`, whyScore: (sc, min) => `${sc} points, below ${min}`,
+    newTitle: "Today's new jobs", njAll: 'All', njNone: 'No new jobs in this direction today.',
+    showAll: n => `Show all ${n}`, showLess: 'Show less', showTop: n => `· the top ${n} by score`,
+    wProg: {ready: () => 'Filled, approve it', server_busy: t => `Retry ~${t}`, manual: () => 'Apply by hand', citizen: () => 'Citizens only, not filled'},
     baselineToday: "Today's first collection is the baseline; jobs that appear after it show up here.", noNewYet: 'No new jobs have appeared today yet.',
     applied: 'Applied', waiting: 'Waiting', interview: 'Interviewing', rejected: 'Rejected',
     view: 'View', newToday: 'New today', today: 'Today', yesterday: 'Yesterday', daysAgo: n => `${n} days ago`,
@@ -396,7 +442,7 @@ const STR = {
     stoppedNote: 'Auto-preparing is stopped (3 takeovers in a row), but “Start now” still works.',
     pausedNote: 'The agent is paused: “Start now” puts this first, and it starts after you resume.',
     noScheduler: 'Only the dashboard runs now, no scheduled tasks: it starts once the agent runs.',
-    unsupportedText: ats => `${ats || 'This hiring system'}'s forms cannot be filled automatically yet (Workday comes in phase 6). Apply manually.`,
+    unsupportedText: ats => `${ats || 'This hiring system'}'s forms cannot be filled automatically yet. Apply manually.`,
     kbFromOne: (co, n, titles) => (n > 1 ? `${co} · ${n} applications (${titles})` : `${co} · ${titles}`),
     kbFromMany: (cos, n) => `${cos} · ${n} applications`, kbMore: n => `${n} more question${n === 1 ? '' : 's'}`,
   },
@@ -574,11 +620,131 @@ function renderToday() {
     $('authTitle').textContent = auth.state === 'expired' ? s.authExpired : s.authMissing;
     $('authText').textContent = auth.state === 'expired' ? s.authExpiredText(md(auth.at) + ' ' + auth.at.slice(11, 16)) : s.authMissingText;
   }
-  $('newList').innerHTML = t.new_top.length ? t.new_top.map(j => jobRow(j, true)).join('')
-    : `<div class="empty-row">${esc(t.baseline_today ? s.baselineToday : s.noNewYet)}</div>`;
+  renderCollect(t.collect, t.baseline_today);
   const st = t.stats;
   $('stats').innerHTML = [[st.applied, s.applied], [st.waiting, s.waiting], [st.interview, s.interview], [st.rejected, s.rejected]]
     .map(([n, l]) => `<div class="tile"><b>${n}</b><span>${esc(l)}</span></div>`).join('');
+}
+
+const PROG_CLS = {...AUTO_CLS, server_busy: 't-teal', manual: 't-gray', citizen: 't-gray'};
+function progressTag(p) {
+  const s = S(), hm = iso => (iso || '').slice(11, 16);
+  const f = s.wProg[p.state] || s.autoTag[p.state];
+  if (!f) return '';
+  const arg = p.state === 'server_busy' ? hm(p.until) : p.state === 'applied' ? md(p.date) : p.n;
+  return `<span class="tag sm ${PROG_CLS[p.state] || 't-gray'}">${esc(f(arg))}</span>`;
+}
+function renderCollect(c, baselineToday) {     // "today's collection": did it run, how many new jobs, which ones you want
+  if (!c) return;
+  const s = S(), hm = iso => (iso || '').slice(11, 16);
+  $('collectWhen').textContent = s.collectDaily(c.next_at);
+  const sub = {done: s.cDoneSub(hm(c.started_at), hm(c.finished_at)), running: s.cRunningSub(hm(c.started_at)),
+               not_started: s.cNotStartedSub(c.next_at), missed: s.cMissedSub(c.next_at), failed: s.cFailedSub(hm(c.finished_at), c.error)}[c.state];
+  const cls = {done: 'ok', running: 'run', not_started: 'wait', missed: 'bad', failed: 'bad'}[c.state];
+  const tile = (big, lines, extra = '') => `<div class="tile ${extra}">${big}${lines.filter(Boolean).map(l => `<span>${esc(l)}</span>`).join('')}</div>`;
+  const later = c.state === 'running';
+  const n = v => `<b>${later ? '—' : v}</b>`;
+  const rule = c.wanted_rule || {};
+  const others = c.wanted.length - c.filled - c.server_busy - c.manual;
+  const filledSub = later ? s.tLater : [c.server_busy && s.fBusy(c.server_busy), c.manual && s.fManual(c.manual), others > 0 && s.fOther(others)]
+    .filter(Boolean).join(' · ');
+  $('collectTiles').innerHTML = [
+    tile(`<b class="state ${cls}">${esc(s.cState[c.state])}</b>`, [sub]),
+    tile(n(c.new_count), [s.tNew, later ? s.tLater : s.tNewSub]),
+    tile(n(c.wanted.length), [s.tWanted, s.wantedRule((rule.directions || []).map(label).join(' / '), rule.min_score)], 'hi'),
+    tile(n(c.filled), [s.tFilled, filledSub]),
+  ].join('');
+  $('seeAll').textContent = s.seeAllNew(c.new_count);
+  renderNewJobs(c, later, baselineToday);
+  renderLive(c.live);
+  clearTimeout(collectTimer);                    // while collecting: just this block, every 10 seconds (D92)
+  collectTimer = later ? setTimeout(pollCollect, 10000) : null;
+}
+let collectTimer = null;
+const TOP_OTHERS = 5, FOLD_OVER = 8;           // fold the other new jobs when there are more than 8 (D92)
+function renderNewJobs(c, later, baselineToday) {   // today's new jobs under the tiles, by direction: wanted ones first, then the rest
+  const box = $('newList'), s = S();
+  box.hidden = later || c.state === 'not_started' || c.state === 'missed' || (c.state === 'failed' && !c.new_count);
+  if (box.hidden) return;
+  if (!c.new_count) { box.innerHTML = `<div class="empty-row">${esc(baselineToday ? s.baselineToday : s.noNewToday)}</div>`; return; }
+  const all = [...c.wanted, ...(c.others || [])];
+  const dirs = [...new Set(all.map(j => j.direction))].sort((a, b) => all.filter(j => j.direction === b).length - all.filter(j => j.direction === a).length);
+  let dir = localStorage.getItem('newJobsDir') || 'all';
+  if (dir !== 'all' && !dirs.includes(dir)) dir = 'all';
+  const pick = list => dir === 'all' ? list : list.filter(j => j.direction === dir);
+  const wanted = pick(c.wanted), others = pick(c.others || []);
+  const btn = (v, text, n) => `<button type="button" data-njdir="${esc(v)}" class="${v === dir ? 'on' : ''}">${esc(text)} ${n}</button>`;
+  let html = `<div class="njbar"><h4>${esc(s.newTitle)}</h4><div class="seg" role="group">${btn('all', s.njAll, all.length)}`
+    + dirs.map(d => btn(d, label(d), all.filter(j => j.direction === d).length)).join('') + '</div></div>';
+  const cells = (j, last) => `<div class="row click" data-id="${esc(j.id)}"><span class="co">${esc(j.company)}</span><span>${esc(j.title)}</span>`
+    + `<span class="tag ${TAG[j.direction] || ''}">${esc(label(j.direction))}</span><span class="small">${esc(shortLoc(j.location))}</span>`
+    + `<span class="score">${Math.round(j.score)}</span>${last}</div>`;
+  const why = j => j.why.kind === 'direction' ? s.whyDir(label(j.direction)) : s.whyScore(Math.round(j.score), j.why.min);
+  const hdr = last => `<div class="row hdr">${[s.hCo, s.hTitle, s.hDir, s.hLoc, s.hScore, last].map(h => `<span>${esc(h)}</span>`).join('')}</div>`;
+  if (wanted.length) {
+    html += `<div class="sec">${esc(s.secWanted(wanted.length))}</div>` + hdr(s.hProgress)
+      + wanted.map(j => cells(j, `<span>${progressTag(j.progress)}</span>`)).join('');
+    if (others.length) html += `<div class="sec">${esc(s.secOthers(others.length))}</div>`;
+  } else if (others.length) {
+    if (dir === 'all') html += `<div class="sec">${esc(s.secNoWanted(others.length))}</div>`;
+    html += hdr(s.hWhy);
+  } else {
+    html += `<div class="empty-row">${esc(s.njNone)}</div>`;
+  }
+  const fold = others.length > FOLD_OVER, open = localStorage.getItem('newJobsOpen') === '1';
+  const shown = fold && !open ? others.slice(0, TOP_OTHERS) : others;
+  html += shown.map(j => cells(j, `<span class="why">${esc(why(j))}</span>`)).join('');
+  if (fold) html += `<div class="more"><button class="link" id="newJobsFold">${esc(open ? s.showLess : s.showAll(others.length))}</button>`
+    + (open ? '' : ` <span class="small">${esc(s.showTop(TOP_OTHERS))}</span>`) + '</div>';
+  box.innerHTML = html;
+}
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-njdir]');
+  if (d) localStorage.setItem('newJobsDir', d.dataset.njdir);                                     // remembered (D92)
+  else if (e.target.closest('#newJobsFold')) localStorage.setItem('newJobsOpen', localStorage.getItem('newJobsOpen') === '1' ? '0' : '1');
+  else return;
+  if (todayData) renderNewJobs(todayData.collect, todayData.collect.state === 'running', todayData.baseline_today);
+});
+async function pollCollect() {
+  try {
+    const t = await api('/api/today');
+    if (t.collect && t.collect.state !== 'running') return refresh(true);
+    todayData = t;
+    renderToday();
+  } catch (err) {
+    collectTimer = setTimeout(pollCollect, 10000);
+  }
+}
+function renderLive(L) {
+  const box = $('collectLive');
+  box.hidden = !L;
+  if (!L) return;
+  const s = S(), hm = iso => (iso || '').slice(11, 16), ms = iso => new Date(iso).getTime();
+  const clock = t => new Date(t).toTimeString().slice(0, 5);
+  const dur = (a, b) => { const sec = Math.max(0, Math.round((ms(b) - ms(a)) / 1000)); const min = Math.round(sec / 60); return sec < 90 ? s.lSecs(sec) : min < 90 ? s.lMins(min) : s.lHrs(Math.floor(min / 60), min % 60); };
+  const i = L.steps.findIndex(x => x.key === L.step), cur = L.steps[i] || {};
+  const total = cur.total || 0, done = cur.done || 0;
+  let what = '';
+  if (L.step === 'workday' && L.current.length) what = s.lChecking(L.current[0], L.current.length);
+  else if (L.step === 'enrich' && L.feed.length && L.feed[0].name) what = s.lJust(L.feed[0].name);
+  const count = total ? `${done} / ${total} ${s.lUnit[L.step] || ''}` : '';
+  const up = Math.round((Date.now() - ms(L.started_at)) / 60000);
+  let right = s.lElapsed(Math.floor(up / 60), up % 60);
+  if (total && done >= 5 && cur.started) {
+    const left = (Date.now() - ms(cur.started)) / done * (total - done);
+    right += ' · ' + s.lEta(clock(Date.now() + left));
+  }
+  const steps = L.steps.map(x => {
+    const cls = x.finished ? 'done' : x.key === L.step ? 'on' : 'todo';
+    const sub = x.finished ? `${hm(x.started)} · ${dur(x.started, x.finished)}`
+      : x.key === L.step ? (x.total ? `${x.done} / ${x.total} ${s.lUnit[x.key] || ''}` : '') : s.lTodo[x.key];
+    return `<div class="step ${cls}"><b>${x.finished ? '✓ ' : ''}${esc(s.lStep[x.key])}</b>${esc(sub)}</div>`;
+  }).join('');
+  const feed = L.feed.map(f => `<span>${esc(hm(f.at))}</span>${esc(L.step === 'workday' ? s.lFeedWd(f.name, f.server, f.rows, f.blocked) : s.lFeedEnrich(f.name, f.status))}`).join('<br>');
+  box.innerHTML = `<div class="now"><span><b>${esc(s.lNow(i + 1, s.lStep[L.step] || ''))}</b>${count ? ' · ' + esc(count) : ''}${what ? ' · ' + esc(what) : ''}</span>`
+    + `<span class="small">${esc(right)}</span></div>`
+    + `<div class="bar"><i style="width:${total ? Math.round(100 * done / total) : 0}%"></i></div>`
+    + `<div class="steps">${steps}</div>` + (feed ? `<div class="feed">${feed}</div>` : '');
 }
 
 // ---------------------------------------------------------------- jobs

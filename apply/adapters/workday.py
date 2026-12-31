@@ -115,7 +115,12 @@ def start(sp, job_url: str) -> None:
 
 
 def on_account_step(page) -> bool:
-    return _visible(_aid(page, "email")) and _visible(_aid(page, "password"))
+    # not the step's name alone: right after signing in, the bar still says "Create Account/Sign In" while loading
+    return (_visible(_aid(page, "email")) and _visible(_aid(page, "password"))) or _visible(_aid(page, EMAIL_CHOICE))
+
+
+EMAIL_CHOICE = "SignInWithEmailButton"   # some sites first offer Apple / Google / email: only email is ever used
+EMAIL_FORM = ", ".join(f"[data-automation-id={a}]" for a in ("createAccountLink", "verifyPassword", "signInSubmitButton"))
 
 
 def _signed_in(page) -> bool:
@@ -126,13 +131,48 @@ VERIFY_TEXT = re.compile(r"verif(y|ication)[^.]{0,60}e-?mail|e-?mail[^.]{0,60}ve
 EXISTS_TEXT = re.compile(r"already (exists|in use|registered|have an account)|account with this e-?mail", re.I)
 
 
-def sign_in_or_create(sp, user: str, password: str, have_account: bool = False) -> str:
+def _settle(sp, least_ms: int = 5000, most_s: int = 30) -> None:
+    """After Create Account / Sign In: wait until the page shows where it went (the next step, the email choice,
+    a form, an error, a "verify your email" note), not a fixed 8 seconds. Postman, 2026-12-27, still showed only
+    a spinner after 8 seconds and was read as "did not create the account"."""
+    page = sp.page
+    sp.wait(least_ms)
+    for _ in range(most_s - least_ms // 1000):
+        try:
+            if (_signed_in(page) or _visible(_aid(page, EMAIL_CHOICE)) or _visible(_aid(page, "signInSubmitButton"))
+                    or _visible(_aid(page, "verifyPassword")) or _errors(page)
+                    or VERIFY_TEXT.search(page.locator("body").inner_text())):
+                return
+        except Exception:
+            pass
+        sp.wait(1000)
+
+
+def sign_in_or_create(sp, user: str, password: str, have_account: bool = False, _retried: bool = False) -> str:
     """On the Create Account / Sign In step: create the account (or sign in when we made one here before).
     An email that already has an account makes Workday switch to its Sign In form without a message, so that
-    is the fallback. Returns created / signed_in / verify_email; raises AccountProblem when neither works."""
+    is the fallback. Returns created / signed_in / verify_email; raises AccountProblem when neither works.
+    A recorded account that the site does not know (wrong email or password) gets one sign-up try: an earlier
+    run could record one by mistake (Finastra, 2026-12-26); if the site then says it exists, the user takes over."""
     page = sp.page
+    if ACCOUNT_STEP.search(current_step(page)):         # the step is showing: wait for its form, not a guess
+        # (Finastra, 2026-12-26: the form drew itself seconds after its progress bar, which read as signed in)
+        try:
+            page.locator(f"{EMAIL_FORM}, [data-automation-id={EMAIL_CHOICE}]").first.wait_for(state="visible", timeout=15000)
+        except Exception:
+            pass
+    if _visible(_aid(page, EMAIL_CHOICE)):
+        sp.click_step(_aid(page, EMAIL_CHOICE).first)
+        try:                                            # the email form can take a few seconds: wait for it, not a guess
+            page.locator(EMAIL_FORM).first.wait_for(state="visible", timeout=15000)
+        except Exception:
+            pass
+        sp.wait(1000)
     if _signed_in(page):
         return "signed_in"
+    if not have_account and _visible(_aid(page, "createAccountLink")) and not _visible(_aid(page, "verifyPassword")):
+        sp.click_step(_aid(page, "createAccountLink").first)     # the email choice opens on Sign In: sign up first
+        sp.wait(2500)
     if have_account and _visible(_aid(page, "signInLink")) and not _visible(_aid(page, "signInSubmitButton")):
         sp.click_step(_aid(page, "signInLink").first)
         sp.wait(2500)
@@ -144,12 +184,15 @@ def sign_in_or_create(sp, user: str, password: str, have_account: bool = False) 
         if _visible(box) and not box.first.is_checked():
             box.first.check()                           # accepting the site's terms to apply (user's standing rule)
         sp.click_step(_aid(page, "createAccountSubmitButton").first)
-        sp.wait(8000)
+        _settle(sp)
         if _signed_in(page):
             return "created"
         body = page.locator("body").inner_text()
         if VERIFY_TEXT.search(body) and not EXISTS_TEXT.search(body):
             return "verify_email"
+        if _visible(_aid(page, EMAIL_CHOICE)) and not _errors(page):
+            return "verify_email"         # back on the Apple / Google / email choice: the new account waits for its
+                                          # email check (Relativity, NVIDIA, Postman, 2026-12-26: "Verify your candidate account")
         if not _visible(_aid(page, "signInSubmitButton")):
             link = _aid(page, "signInLink")
             if EXISTS_TEXT.search(body + " " + _errors(page)) and _visible(link):
@@ -161,17 +204,38 @@ def sign_in_or_create(sp, user: str, password: str, have_account: bool = False) 
         sp.click_step(_aid(page, "signInLink").first)
         sp.wait(2500)
     if not _visible(_aid(page, "signInSubmitButton")):
+        from apply.adapters.base import HumanCheck, human_check
+        if human_check(page):                           # Cloudflare can step in on the sign-in step too (D88)
+            raise HumanCheck("the Workday site showed a human check (captcha) on the sign-in step")
         raise AccountProblem("Workday showed neither a sign-up nor a sign-in form")
     _aid(page, "email").first.fill(user)
     _aid(page, "password").first.fill(password)
     sp.click_step(_aid(page, "signInSubmitButton").first)
-    sp.wait(8000)
+    _settle(sp)
     if _signed_in(page):
         return "signed_in"
     body = page.locator("body").inner_text()
     if VERIFY_TEXT.search(body):
         return "verify_email"
+    if have_account and not _retried and _visible(_aid(page, "createAccountLink")):
+        return sign_in_or_create(sp, user, password, have_account=False, _retried=True)
     raise AccountProblem(f"Workday sign-in failed: {_errors(page) or 'wrong password or locked account?'}")
+
+
+RESEND_VERIFY = re.compile(r"resend (account )?verification|request (a )?(new )?verification e-?mail", re.I)
+
+
+def resend_verification(sp) -> bool:
+    """On the sign-in step of an account still waiting for its email check: ask the site to send a new
+    verification email (an old link can expire; signing in again does not send one). False if there is no
+    such link. Only the site's own link is clicked; the email itself is read in Gmail, never answered."""
+    page = sp.page
+    loc = page.get_by_role("link", name=RESEND_VERIFY).or_(page.get_by_role("button", name=RESEND_VERIFY))
+    if not _visible(loc):
+        return False
+    sp.click(loc.first)
+    sp.wait(3000)
+    return True
 
 
 def current_step(page) -> str:
@@ -210,7 +274,10 @@ STEP_JS = r"""
                    f.querySelector('[id^=rich-label], [data-automation-id=richText]');
       label = rich ? txt(rich).replace(/\*\s*$/, '').trim() : '';
     }
-    const required = !!f.querySelector('abbr') || !!f.querySelector('[aria-required=true]');
+    // some tenants draw the red * with CSS only (Worldpac's disability boxes: aria-required="false")
+    const star = lab && ['::after', '::before'].some(ps => /\*/.test(getComputedStyle(lab, ps).content || '') ||
+                                                         /\*/.test(getComputedStyle(lab.querySelector('label') || lab, ps).content || ''));
+    const required = !!f.querySelector('abbr') || !!f.querySelector('[aria-required=true]') || !!star;
     const id = (el) => el.id ? `#${CSS.escape(el.id)}` : null;
     const base = `[data-automation-id="formField-${aid}"]`;
     let widget = 'input', kind = 'text', selector = null, options = [], multi = false;
@@ -251,7 +318,7 @@ STEP_JS = r"""
       selector = id(input) || `${base} input`;
       const k = (aid + ' ' + label).toLowerCase();
       kind = /phonenumber|phone number/.test(k) ? 'phone' : /email/.test(k) ? 'email'
-           : /url|website|linkedin|github/.test(k) ? 'url' : 'text';
+           : /\burl\b|website|linkedin|github/.test(k) ? 'url' : 'text';     // \b: "hourly rate" has "url" in it
     } else return;
     // the section heading above it (Legal Name, Address, Phone, Work Experience 1 ...)
     let section = gname;
@@ -301,12 +368,36 @@ PLACEHOLDER = re.compile(r"^\s*(select one|select|search|choose|--)\s*$", re.I)
 def listbox_options(sp, selector: str) -> list[str]:
     """Open a Workday dropdown just long enough to read its options."""
     btn = sp.page.locator(selector).first
-    sp.click(btn)
-    sp.wait(700)
-    opts = [o for o in sp.page.evaluate(LISTBOX_OPTIONS_JS) if o and not PLACEHOLDER.match(o)]
+    opts = [o for o in open_listbox(sp, btn) if o and not PLACEHOLDER.match(o)]
+    close_listbox(sp, btn)
+    return opts
+
+
+def open_listbox(sp, btn) -> list[str]:
+    """Click the dropdown and read its options; a click that only closed another popup (a search list left
+    open by the question before) gets another try. Worldpac, 2026-12-27: Education 2's degree list never opened."""
+    for _ in range(3):
+        sp.click(btn)
+        sp.wait(700)
+        opts = sp.page.evaluate(LISTBOX_OPTIONS_JS)
+        if opts:
+            return opts
+        sp.page.keyboard.press("Escape")
+        sp.wait(400)
+    return []
+
+
+OPEN_POPUP_JS = "() => [...document.querySelectorAll('[role=listbox] [role=option]')].some(e => e.offsetWidth || e.offsetHeight)"
+
+
+def close_listbox(sp, btn) -> None:
+    """Escape, and if Workday leaves the list open, a second click on its button. A list left open keeps the
+    keyboard: Worldpac, 2026-12-26, took later typing as type-ahead and set Education 1's degree to A.A.S."""
     sp.page.keyboard.press("Escape")
     sp.wait(300)
-    return opts
+    if sp.page.evaluate(OPEN_POPUP_JS):
+        sp.click(btn)
+        sp.wait(300)
 
 
 def read_step(sp, url: str):
@@ -346,12 +437,19 @@ def _same_code(chosen: str, wanted: str) -> bool:
     return bool(a) and a == b
 
 
-def _pick(sp, opts: list[str], wanted: str, f, chooser, asked: list[int]) -> int | None:
+NO_ITEMS = re.compile(r"^\s*(no items|no results|no matches)\b", re.I)
+
+
+def _pick(sp, opts: list[str], wanted: str, f, chooser, asked: list[int], skip=()) -> int | None:
+    """The option that is the answer, else the chooser's (at most 4 times per question), never one in `skip`
+    (a category already opened that had nothing to pick)."""
     from apply.fill import best_option
     i = best_option(wanted, opts) if opts else None
-    if i is None and opts and chooser is not None and asked[0] < 2:
+    left = [j for j, o in enumerate(opts or []) if not NO_ITEMS.match(o) and o not in skip]
+    if i is None and left and chooser is not None and asked[0] < 4:   # "No Items." is not a list to pick from
         asked[0] += 1
-        i = chooser(f, wanted, opts)
+        k = chooser(f, wanted, [opts[j] for j in left])
+        i = left[k] if k is not None and 0 <= k < len(left) else None
     return i
 
 
@@ -361,12 +459,10 @@ def fill_listbox(sp, f, wanted: str, chooser=None) -> str:
     btn = sp.page.locator(f.selector).first
     if not PLACEHOLDER.match(btn.inner_text() or "") and _pick(sp, [btn.inner_text()], wanted, f, None, [9]) is not None:
         return btn.inner_text().strip()                  # already shows it (Workday's defaults: Country, Mobile)
-    sp.click(btn)
-    sp.wait(700)
-    opts = sp.page.evaluate(LISTBOX_OPTIONS_JS)
+    opts = open_listbox(sp, btn)
     i = _pick(sp, opts, wanted, f, chooser, [0])
     if i is None:
-        sp.page.keyboard.press("Escape")
+        close_listbox(sp, btn)
         raise FillError(f"no option matching {wanted!r}", [o for o in opts if o and not PLACEHOLDER.match(o)])
     sp.click(sp.page.locator(f'[data-agent-option="{i}"]').first)
     sp.wait(500)
@@ -392,7 +488,8 @@ def fill_prompt(sp, f, wanted: str, chooser=None) -> str:
     asked = [0]
     seen: list[str] = []
     from apply.fill import search_terms
-    tries = list(dict.fromkeys([wanted, *search_terms(wanted)])) + [""]    # shorter words, then the whole list
+    tries = list(dict.fromkeys([wanted, *search_terms(wanted)])) + ["", ""]    # shorter words, then the whole list
+    dead: set[str] = set()                               # categories opened that had nothing to pick
     for attempt in tries:
         sp.click(loc, force=True)                        # the chosen item's pill lies over the search box
         loc.fill("")
@@ -404,20 +501,29 @@ def fill_prompt(sp, f, wanted: str, chooser=None) -> str:
         if now and _pick(sp, [now[-1]], wanted, f, None, [9]) is not None:
             sp.page.keyboard.press("Escape")
             return now[-1]
+        category = None
         for _ in range(3):                               # a category opens its own list: pick again inside it
             opts = sp.page.evaluate(LISTBOX_OPTIONS_JS)
             seen = opts or seen
-            i = _pick(sp, opts, wanted, f, chooser, asked)
+            i = _pick(sp, opts, wanted, f, chooser, asked, dead)
             if i is None:
+                if category:
+                    dead.add(category)                   # "Social Media" had nothing for "LinkedIn": try another
                 break
+            category = opts[i]
             sp.click(sp.page.locator(f'[data-agent-option="{i}"]').first)
-            sp.wait(1200)
-            now = loc.evaluate(PROMPT_SELECTED_JS)
+            for _ in range(3):                           # the pill can take a moment to show up
+                sp.wait(1000)
+                now = loc.evaluate(PROMPT_SELECTED_JS)
+                if now:
+                    break
             if now:
                 sp.page.keyboard.press("Escape")
                 return now[-1]
         sp.page.keyboard.press("Escape")
         sp.wait(300)
+    sp.page.keyboard.press("Tab")                        # Escape leaves Workday's popup open over the next question
+    sp.wait(500)
     raise FillError(f"no option matching {wanted!r}", seen)
 
 
@@ -526,6 +632,12 @@ def _workday_host(url: str) -> bool:
 
 
 VERIFY_SENDERS = ("myworkday.com", "workday.com")     # e.g. acme@myworkday.com, capitalone@otp.workday.com
+SCHOOL_SENDERS = ("uchicago.edu",)                     # rule 4 / D45: school mail is never acted on
+VERIFY_SUBJECTS = ("verify", "verification", "activate", "activation", "confirm")
+
+
+def _from_domain(sender: str, domains) -> bool:
+    return any(sender.endswith("@" + d) or sender.endswith("." + d) for d in domains)
 
 
 def _for_site(url: str, site: str | None) -> bool:
@@ -542,14 +654,17 @@ def _for_site(url: str, site: str | None) -> bool:
 
 
 def verify_link_in(message: dict, site: str | None = None) -> str | None:
-    """The account-verification link in a Workday email, or None. Only when the sender is Workday's
-    (myworkday.com or workday.com) and the link is on Workday's application site, for this company when `site`
-    is given (D83); every other email's links stay untouched."""
+    """The account-verification link in a Workday email, or None (D83). With `site`, any sender will do (some
+    companies send it from their own domain, e.g. workday@nc.gov) as long as the link is on that company's own
+    Workday site; without it, only Workday's own senders (myworkday.com, workday.com) count. Never school mail;
+    every other email's links stay untouched."""
     from email.utils import parseaddr
     from mail.fetch import _b64
     headers = {h["name"].lower(): h["value"] for h in (message.get("payload") or {}).get("headers", [])}
     sender = parseaddr(headers.get("from", ""))[1].lower()
-    if not any(sender.endswith("@" + d) or sender.endswith("." + d) for d in VERIFY_SENDERS):
+    if _from_domain(sender, SCHOOL_SENDERS):
+        return None
+    if not site and not _from_domain(sender, VERIFY_SENDERS):
         return None
     raw: list[str] = []
 
@@ -570,19 +685,24 @@ def verify_link_in(message: dict, site: str | None = None) -> str | None:
 
 
 def find_verify_link(gmail, since, tz, wait, site: str | None = None, wait_s: int = 180,
-                     poll_s: int = 10) -> str | None:
+                     poll_s: int = 10, fresh: bool = False, exclude: set | None = None) -> str | None:
     """Look in Gmail for Workday's verification email (read-only). With `site`, only a link to that company's
-    Workday site counts, so an email from an earlier try within the link's 24 hours is used too; without it,
-    only one that arrived after `since`."""
+    Workday site counts, so an email from an earlier try in the last 7 days is used too (Workday does not
+    send a new one when an unverified account signs in again; a link that no longer works just leaves the
+    account asking to be verified, and the caller stops); without it, only one that arrived after `since`."""
     from datetime import datetime, timedelta
-    cutoff, waited = since - (timedelta(hours=24) if site else timedelta(seconds=60)), 0
-    query = "newer_than:1d (" + " OR ".join(f"from:{d}" for d in VERIFY_SENDERS) + ")"
+    cutoff, waited = since - (timedelta(days=7) if site and not fresh else timedelta(seconds=60)), 0
+    exclude = exclude or set()      # `fresh`: only one sent after `since` (after asking for a new one)
+    terms = [f"from:{d}" for d in VERIFY_SENDERS]
+    if site:                       # a company that sends it from its own domain: found by the subject
+        terms += [f"subject:{w}" for w in VERIFY_SUBJECTS]
+    query = ("newer_than:7d (" if site else "newer_than:1d (") + " OR ".join(terms) + ")"
     while True:
         try:
             ids = gmail.list_ids(query, max_pages=1)
         except Exception:
             return None
-        for i in ids[:10]:
+        for i in ids[:20]:
             try:
                 m = gmail.get(i)
             except Exception:
@@ -590,7 +710,7 @@ def find_verify_link(gmail, since, tz, wait, site: str | None = None, wait_s: in
             if datetime.fromtimestamp(int(m.get("internalDate", "0")) / 1000, tz) < cutoff:
                 continue
             link = verify_link_in(m, site)
-            if link:
+            if link and link not in exclude:
                 return link
         if waited >= wait_s:
             return None
@@ -770,11 +890,16 @@ DEGREE_LEVELS = {        # how degree lists name each level ("Bachelor of Arts (
 
 
 def degree_alternatives(degree: str) -> list[str]:
-    """Other names for the same level of degree, tried in order when the list lacks the resume's wording."""
+    """Other names for the same degree, tried in order when the list lacks the resume's wording: its short
+    form first ("Master of Science (M.S.)" is "MS" on SPS Commerce's list), then the level's names."""
+    short = re.search(r"\(([A-Za-z]\.?(?:[A-Za-z]\.?){1,3})\)", degree or "")
+    out = [short.group(1).replace(".", ""), short.group(1)] if short else []
     m = re.match(r"\s*(bachelor|master|doctor|associate)", degree or "", re.I)
     if not m and re.match(r"\s*ph\.?\s?d", degree or "", re.I):
-        return DEGREE_LEVELS["doctor"]
-    return list(DEGREE_LEVELS[m.group(1).lower()]) if m else []
+        out += DEGREE_LEVELS["doctor"]
+    elif m:
+        out += DEGREE_LEVELS[m.group(1).lower()]
+    return list(dict.fromkeys(out))
 
 
 def experience_answers(form, experience: dict, links: list[str], mapping: dict[str, int] | None = None) -> dict:
@@ -871,6 +996,24 @@ def leave_account_step(sp, url: str, wait_s: int = 30) -> str:
     return current_step(sp.page)
 
 
+LOADED_JS = """() => [...document.querySelectorAll('[data-automation-id^="formField-"], [data-automation-id=pageFooterNextButton]')]
+  .some(e => e.offsetWidth || e.offsetHeight) && ![...document.querySelectorAll('[data-automation-id*=oading], [aria-busy=true]')]
+  .some(e => (e.offsetWidth || e.offsetHeight) && !e.closest('[data-automation-id^="formField-"]'))"""
+
+
+def wait_for_questions(sp, wait_s: int = 20) -> None:
+    """A step can show its title and a spinner for seconds before its questions (Trafigura, 2026-12-26: read
+    while loading, nothing was filled and Next brought back four "required" errors). Wait, then read."""
+    for _ in range(wait_s * 2):
+        try:
+            if sp.page.evaluate(LOADED_JS) and sp.page.locator('[data-automation-id^="formField-"]').count():
+                sp.wait(500)                          # the rest of the step settles
+                return
+        except Exception:
+            pass
+        sp.wait(500)
+
+
 def run_steps(sp, url: str, plan_for, fill, shot_prefix: str = "workday", max_steps: int = 9,
               experience: dict | None = None, links: list[str] | None = None):
     """Read, plan and fill each step, then Save and Continue, until the Review step (never submits).
@@ -890,6 +1033,7 @@ def run_steps(sp, url: str, plan_for, fill, shot_prefix: str = "workday", max_st
         if ASSESSMENT_STEP.search(step) and _visible(sp.page.get_by_role("button", name=ASSESSMENT_STEP)):
             sp.screenshot("workday-assessment")      # a test only the user may take (D86)
             return fields, answers, reports, False, ASSESSMENT_REASON
+        wait_for_questions(sp)
         if step == "My Information":
             untick_preferred_name(sp)
         mapping = None
@@ -905,7 +1049,11 @@ def run_steps(sp, url: str, plan_for, fill, shot_prefix: str = "workday", max_st
         planned = {a.key: a for a in plan_for(rest).answers} if rest.fields else {}
         plan = Plan(answers=[given.get(f.key) or planned[f.key] for f in form.fields if f.key in given or f.key in planned])
         tidy_answers(form, plan)
-        form, plan, rep = fill(form, plan, f"{shot_prefix}-{n + 1}-{re.sub(r'[^A-Za-z]+', '-', step)}")
+        shot = f"{shot_prefix}-{n + 1}-{re.sub(r'[^A-Za-z]+', '-', step)}"
+        if experience and mapping is not None:        # entry fields the page shows again after a change keep the resume's answers
+            form, plan, rep = fill(form, plan, shot, lambda nf, m=mapping: experience_answers(nf, experience, links or [], m))
+        else:
+            form, plan, rep = fill(form, plan, shot)
         fields += form.fields
         answers += plan.answers
         reports.append(rep)

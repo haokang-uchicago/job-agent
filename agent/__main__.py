@@ -594,11 +594,13 @@ def cmd_form_fill(query: str, show: bool, keep: bool) -> int:
 
 
 def cmd_accuracy_test(count: int, resume_file: str | None, cont: str | None, pick_only: bool, show: bool, seed: int,
-                      limit: int | None = None) -> int:
-    """D40: unrelated jobs on the three systems, filled up to (never past) submit, one report."""
+                      limit: int | None = None, system: str = "boards") -> int:
+    """D40: unrelated jobs filled up to (never past) submit, one report. `system`: "boards" = Greenhouse,
+    Lever, Ashby (phase 4); "workday" = one job per Workday company, a new account on each (phase 6)."""
     from concurrent.futures import ThreadPoolExecutor
     from datetime import datetime
     from pathlib import Path
+    from urllib.parse import urlparse
     from zoneinfo import ZoneInfo
 
     from agent.paths import DATA_DIR, ROOT
@@ -631,18 +633,38 @@ def cmd_accuracy_test(count: int, resume_file: str | None, cont: str | None, pic
             if resume is None or not resume.exists():
                 print(f"no resume file at {resume}", file=sys.stderr)
                 return 1
-            boards = cfg.sources.company_boards
-            tasks = [(ats, s) for ats in acc.SYSTEMS for s in getattr(boards, ats)]
-            print(f"Reading {len(tasks)} job boards ...", flush=True)
-            with ThreadPoolExecutor(8) as ex:
-                postings = [p for res in ex.map(lambda t: fetch_board(client, *t), tasks) if res for p in res]
-            names, _ = _known_from_db(conn)
-            cands = acc.candidates(postings, names, acc.all_direction_rules(cfg), lambda u: adapter_for(u) is not None)
+            names, wd_sites = _known_from_db(conn)
+            rules = acc.all_direction_rules(cfg)
             done = {c.url for p in TESTS_DIR.glob("*/picks.json") for c in acc.load_picks(p.parent)}
-            picks = acc.pick(cands, per_ats=count // len(acc.SYSTEMS), seed=seed, skip=done)
+            if system == "workday":
+                import random
+                from apply.adapters.workday import is_workday
+                from collect.sources.workday import ServerPacer
+                have = {r[0] for r in conn.execute("SELECT company FROM accounts WHERE ats = 'workday'")}
+                tested = {c.slug for p in TESTS_DIR.glob("*/picks.json") for c in acc.load_picks(p.parent) if c.ats == "workday"}
+                sites = sorted(s for s in wd_sites if s[0] not in have and f"{s[0]}/{s[1]}" not in tested)
+                random.Random(seed).shuffle(sites)
+                print(f"Reading Workday sites ({len(sites)} without an account yet) ...", flush=True)
+
+                def enough(ps):
+                    return len({c.company for c in acc.candidates(ps, names, rules, is_workday)}) >= count * 2
+
+                postings = acc.workday_postings(client, sites, enough,
+                                                ServerPacer(cfg.sources.workday.max_requests_per_minute_per_server),
+                                                say=lambda m: print(m, flush=True))
+                cands = acc.candidates(postings, names, rules, is_workday)
+                picks = acc.pick(cands, per_ats=count, per_company=1, seed=seed, skip=done, systems=("workday",))
+            else:
+                boards = cfg.sources.company_boards
+                tasks = [(ats, s) for ats in acc.SYSTEMS for s in getattr(boards, ats)]
+                print(f"Reading {len(tasks)} job boards ...", flush=True)
+                with ThreadPoolExecutor(8) as ex:
+                    postings = [p for res in ex.map(lambda t: fetch_board(client, *t), tasks) if res for p in res]
+                cands = acc.candidates(postings, names, rules, lambda u: adapter_for(u) is not None)
+                picks = acc.pick(cands, per_ats=count // len(acc.SYSTEMS), seed=seed, skip=done)
             print(f"{len(postings)} postings, {len(cands)} unrelated US ones; picked {len(picks)}"
                   + (f" (skipping {len(done)} tested before)" if done else ""), flush=True)
-            run_dir = acc.new_run(datetime.now(tz))
+            run_dir = acc.new_run(datetime.now(tz), suffix="phase6" if system == "workday" else "phase4")
             acc.save_picks(run_dir, picks, resume)
             acc.log(conn, datetime.now(tz), "accuracy_test_start", {"run": run_dir.name, "jobs": len(picks), "resume": resume.name})
             for i, c in enumerate(picks, 1):
@@ -651,15 +673,21 @@ def cmd_accuracy_test(count: int, resume_file: str | None, cont: str | None, pic
             print(f"Picked only; run it with: accuracy-test --continue {run_dir.name}")
             return 0
         llm = from_env(cfg.models)
-        todo = [(i, c) for i, c in enumerate(picks, 1) if not (acc.job_folder(run_dir, i, c) / "result.json").exists()]
+        todo = [(i, c) for i, c in enumerate(picks, 1) if not acc.done(acc.job_folder(run_dir, i, c))]
         if limit:                                     # a few first, one per system
             from itertools import zip_longest
-            by = [[t for t in todo if t[1].ats == a] for a in acc.SYSTEMS]
+            by = [[t for t in todo if t[1].ats == a] for a in dict.fromkeys(c.ats for c in picks)]
             todo = [t for row in zip_longest(*by) for t in row if t][:limit]
         print(f"Filling {len(todo)} form(s) ({'window' if show else 'background'}; nothing is submitted) ...", flush=True)
         fetcher = Fetcher(client, HostLimiter(1.0))
+        from collect.sources.workday import server_of
+        kept_out: set[str] = set()                    # Workday servers blocking us in this run (D88)
         with browser(visible=show, profile_dir=DATA_DIR / "browser-profile-test") as ctx:
             for i, c in todo:
+                server = server_of(urlparse(c.url).netloc) if c.ats == "workday" else ""
+                if server and server in kept_out:
+                    print(f"  {i:2d}. {c.company}: skipped, {server} is blocking us now (next --continue tries again)", flush=True)
+                    continue
                 jd = acc.fetch_jd(client, fetcher, c)
                 res = acc.run_one(ctx, c, acc.job_folder(run_dir, i, c), run_dir / "resume.pdf", conn, llm, jd)
                 x = res["summary"]
@@ -667,6 +695,8 @@ def cmd_accuracy_test(count: int, resume_file: str | None, cont: str | None, pic
                         {"run": run_dir.name, "company": c.company, "title": c.title, "url": c.url, "status": res["status"],
                          "blocked_submits": x.get("blocked_submits")})
                 acc.write_report(run_dir, len(picks), datetime.now(tz))
+                if server and acc.blocked(res):
+                    kept_out.add(server)
                 line = (f"{x['answered']}/{x['questions']} filled, {x['ask']} would ask you, read back {x['read_ok']}/{x['filled']}"
                         + (f", stuck: {x['stuck']}" if x["stuck"] else "")) if res["status"] == "filled" else res.get("reason", "")
                 print(f"  {i:2d}. {c.company} - {c.title[:50]}: {res['status']} ({res['seconds']} s) {line}", flush=True)
@@ -970,7 +1000,9 @@ def main(argv: list[str] | None = None) -> int:
     fr.add_argument("--json", action="store_true", help="print the whole reading as JSON")
     fr.add_argument("--answers", action="store_true", help="also show what the agent would answer (asks the model; saves nothing)")
     at = sub.add_parser("accuracy-test", help="D40: fill forms of unrelated jobs up to, never past, submit; write a report")
-    at.add_argument("--count", type=int, default=60, help="how many jobs, split evenly over Greenhouse, Lever, Ashby")
+    at.add_argument("--count", type=int, default=60, help="how many jobs (boards: split evenly over Greenhouse, Lever, Ashby)")
+    at.add_argument("--system", choices=("boards", "workday"), default="boards",
+                    help="boards = Greenhouse, Lever, Ashby (phase 4); workday = one job per company, a new account each (phase 6)")
     at.add_argument("--resume-file", help="the resume PDF to upload (default: the DE resume)")
     at.add_argument("--continue", dest="cont", help="finish an earlier run (its folder name under applications/_tests/)")
     at.add_argument("--pick-only", action="store_true", help="only pick the jobs and list them")
@@ -1010,7 +1042,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "form-read":
         return cmd_form_read(args.query, args.show, args.json, args.answers)
     if args.cmd == "accuracy-test":
-        return cmd_accuracy_test(args.count, args.resume_file, args.cont, args.pick_only, args.show, args.seed, args.limit)
+        return cmd_accuracy_test(args.count, args.resume_file, args.cont, args.pick_only, args.show, args.seed, args.limit,
+                                 args.system)
     if args.cmd == "kb-import":
         return cmd_kb_import(args.check)
     if args.cmd == "kb-list":

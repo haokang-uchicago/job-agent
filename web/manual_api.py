@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse
 
 from agent.config import AppConfig
 from agent.paths import ROOT
+from apply.status import ats_name
 from apply.folders import APPS_DIR, find_folder, folder_for_job
 from db.database import connect
 from kb.store import all_entries
@@ -36,8 +37,6 @@ GROUPS = [   # (key, pattern on the question) for the common answers; anything e
 ]
 FILES = {"resume.pdf": "application/pdf", "cover_letter.pdf": "application/pdf",
          "cover_letter.docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
-ATS_NAME = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workday": "Workday", "icims": "iCIMS",
-            "smartrecruiters": "SmartRecruiters"}
 
 
 def group_answers(entries) -> dict[str, list[dict]]:
@@ -111,7 +110,7 @@ def make_router(cfg: AppConfig, db_path: Path, now: Callable[[], datetime], llm_
             except KeyError:
                 d = None
         return {
-            "apply_url": job["url"], "ats": ATS_NAME.get(job["ats"] or "", None),
+            "apply_url": job["url"], "ats": ats_name(job["ats"], job["url"]),
             "resume": {"label": d.display if d else None, "available": bool(resume or (folder and (folder / "resume.pdf").exists()))},
             "cover_letter": cover_letter_state(folder), "writing": job_id in busy,
             "folder": str(folder.relative_to(ROOT)) if folder and folder.is_relative_to(ROOT) else (str(folder) if folder else None),

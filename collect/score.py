@@ -25,6 +25,7 @@ from datetime import datetime
 
 from agent.config import AppConfig
 from collect.filters import TitleRules, is_us
+from collect.sources.workday import url_location
 
 # Geography, not preference: suburbs counted as part of a preferred city.
 METRO = {
@@ -181,7 +182,7 @@ def score_jobs(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> dict:
     dirs = {d.short: d for d in cfg.directions.enabled()}
     w = cfg.preferences.scoring.weights
     skip_no = cfg.preferences.work_authorization.skip_explicit_no_sponsorship
-    rows = conn.execute("""SELECT id, company, title, location, job_type, posted_at, first_seen, jd_text,
+    rows = conn.execute("""SELECT id, company, title, location, url, job_type, posted_at, first_seen, jd_text,
                                   pay_min, pay_max, pay_unit, sponsorship_flag, h1b_summary
                            FROM jobs WHERE is_open = 1 AND source != 'manual'""").fetchall()   # manual: added from email (D42)
 
@@ -196,8 +197,8 @@ def score_jobs(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> dict:
     for r in rows:
         title, company = r["title"], r["company"]
         direction = rules.classify(title)
-        if (direction is None or rules.exclusion(title, company)
-                or not is_us([p for p in (r["location"] or "").split("; ") if p], title)):
+        places = [p for p in (r["location"] or "").split("; ") if p] or [x for x in [url_location(r["url"])] if x]
+        if (direction is None or rules.exclusion(title, company) or not is_us(places, title)):
             updates.append((None, None, None, r["id"]))
             hidden += 1
             continue

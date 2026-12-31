@@ -25,7 +25,7 @@ from agent.env import load_env
 from agent.paths import DB_PATH
 from collect.score import location_tier
 from collect.store import get_baseline
-from apply.status import APPLIED_STATES, ATS_NAME, auto_summary, auto_tags, supported
+from apply.status import APPLIED_STATES, ats_name, auto_summary, auto_tags, supported
 from web.applications import make_router
 from web.approve_api import make_router as make_approve_router
 from web.polish_api import make_router as make_polish_router
@@ -63,8 +63,63 @@ def _row(r: sqlite3.Row, baseline: datetime | None, cfg: AppConfig) -> dict:
         "sponsor": sponsor_label(r["sponsorship_flag"], h1b),
         "skip": reasons.get("skip"),
         "loc_tier": location_tier(r["location"], cfg)[0],
-        "ats": ATS_NAME.get(r["ats"] or ""), "auto_ok": supported(r["url"]),
+        "ats": ats_name(r["ats"], r["url"]), "auto_ok": supported(r["url"]),
     }
+
+
+def collect_today(conn: sqlite3.Connection, cfg: AppConfig, n: datetime, rows: list[sqlite3.Row],
+                  new: list[dict], tags: dict[str, dict]) -> dict:
+    """The Today page's "today's collect" block: did today's collect run, how many new jobs it found, how many
+    of them the user wants (the directions and minimum score of the automatic fill), where the agent is
+    with each wanted one, and the other new jobs with why each is not wanted (D92)."""
+    from apply import prepare as prep
+    day = n.date().isoformat()
+    run = conn.execute("SELECT started_at, finished_at, ok, error FROM runs WHERE task = 'collect' "
+                       "AND substr(started_at, 1, 10) = ? ORDER BY id DESC LIMIT 1", (day,)).fetchone()
+    times = sorted(cfg.schedule.collect)
+    if run is None:
+        state = "not_started" if n.strftime("%H:%M") < times[0] else "missed"
+    elif run["finished_at"] is None:
+        state = "running"
+    else:
+        state = "done" if run["ok"] else "failed"
+    prefs = cfg.preferences.application
+    dirs = set(prefs.auto_prepare_directions) if prefs.auto_prepare_directions is not None else None
+    low = prefs.auto_prepare_min_score
+    url = {r["id"]: r["url"] for r in rows}
+    flag = {r["id"]: r["sponsorship_flag"] for r in rows}
+    busy = prep._setting(conn, prep.BUSY_KEY) or {}
+    stamp = n.isoformat(timespec="seconds")
+    wanted, others = [], []
+    for j in new:
+        if dirs is not None and j["direction"] not in dirs:
+            others.append({**j, "why": {"kind": "direction"}})   # a direction the agent does not fill yet
+            continue
+        if low is not None and j["score"] < low:
+            others.append({**j, "why": {"kind": "score", "min": low}})
+            continue
+        tag = tags.get(j["id"])
+        server = prep._server(url.get(j["id"]) or "")
+        until = busy.get(server) if server else None
+        if tag and tag["state"] in ("needs_answer", "needs_takeover", "ready", "applied", "preparing"):
+            progress = tag
+        elif until and until > stamp:
+            progress = {"state": "server_busy", "until": until}      # that Workday server keeps us out for now (D90)
+        elif not j["auto_ok"]:
+            progress = {"state": "manual"}                           # a hiring system the agent cannot fill yet
+        elif flag.get(j["id"]) == "citizenship_required":
+            progress = {"state": "citizen"}                          # not filled automatically
+        else:
+            progress = tag or {"state": "queued"}
+        wanted.append({**j, "progress": progress})
+    count = lambda *states: sum(1 for w in wanted if w["progress"]["state"] in states)
+    from collect import live
+    return {"state": state, "live": live.snapshot() if state == "running" else None,
+            "started_at": run["started_at"] if run else None,
+            "finished_at": run["finished_at"] if run else None, "error": (run["error"] or "")[:200] if run else "",
+            "next_at": times[0], "new_count": len(new), "wanted": wanted, "others": others,
+            "wanted_rule": {"directions": sorted(dirs) if dirs is not None else None, "min_score": low},
+            "filled": count("ready", "applied"), "server_busy": count("server_busy"), "manual": count("manual")}
 
 
 def _gmail():
@@ -150,9 +205,11 @@ def create_app(cfg: AppConfig, db_path: Path = DB_PATH, now: Callable[[], dateti
             auto = auto_summary(conn, cfg, n)
             for j in new:
                 j["auto"] = tags.get(j["id"])
+            collect = collect_today(conn, cfg, n, rows, new, tags)
         finally:
             conn.close()
         return {"date": n.date().isoformat(), "weekday": n.isoweekday(), "new_count": len(new), "new_top": new[:5], "auto": auto,
+                "collect": collect,
                 "baseline_today": bool(base and base.date() == n.date()),
                 "stats": {"applied": sum(v for k, v in apps.items() if k in APPLIED_STATES),
                           "waiting": apps.get("submitted", 0), "interview": apps.get("interview", 0),

@@ -162,8 +162,8 @@ def test_sensitive_rules(conn, match, why):
     match = {**match, "key": "q"}
     if match["kb_id"] == "first":
         match["kb_id"] = IDS["Are you legally authorized to work in the United States?"]
-    form = Form(ats="lever", url="u", fields=[F("q", "Are you authorized to work in the US?", kind="choice", widget="radio",
-                                                options=["Yes", "No"])])
+    form = Form(ats="lever", url="u", fields=[F("q", "Do you have US work authorization?", kind="choice", widget="radio",
+                                                options=["Yes", "No"])])     # (the plain "authorized to work in the US" has a rule)
     plan = plan_answers(form, conn, FakeLLM(form_match={"matches": [match]}), JOB, FACTS)
     assert plan.get("q").status == "ask" and why in plan.get("q").note
 
@@ -341,6 +341,9 @@ def test_an_alias_needs_real_entries(conn):
     ("Do you have any agreement with your current employer or any other employer that you had in the past?", ["Yes", "No"],
      "choice", None),
     ("Have you read our privacy notice?", ["Yes", "No"], "choice", "Yes"),
+    ("I acknowledge that I will comply with all Intermountain policies, including expectations related to "
+     "confidentiality and conflicts of interest.", ["Yes", "No"], "choice", "Yes"),
+    ("I certify that I am not related to any current employee of Acme.", ["Yes", "No"], "choice", None),
 ])
 def test_required_agreements_are_agreed_by_rule(label, options, kind, want):
     from apply.answers import consent_option
@@ -400,6 +403,7 @@ def test_minor_questions_are_picked_by_the_agent_and_sensitive_ones_still_wait(c
     assert (heard.status, heard.value, heard.source) == ("ok", "Internet", "guessed") and "D89" in heard.note
     guess_data = [d for t, d in llm.calls if t == "option_guess"]
     assert len(guess_data) == 1 and "How did you hear about us?: LinkedIn" in guess_data[0]   # the saved answer is a hint
+    assert "School / university: State University" in guess_data[0]             # who the user is rides along
     assert plan.get("visa").status == "ask"                                       # sensitive: only the user's answer
     assert plan.get("office").status == "blank"                                   # optional: still left blank (D54)
 
@@ -412,3 +416,197 @@ def test_a_guess_off_the_list_or_a_model_failure_still_asks(conn):
     assert plan_answers(form, conn, llm, JOB, FACTS).get("pref").status == "ask"
     llm = FakeLLM(form_match={"matches": [{"key": "pref", "kb_id": None, "note": "no entry"}]})
     assert plan_answers(form, conn, llm, JOB, FACTS).get("pref").status == "ask"
+
+
+def test_the_filler_picks_a_minor_answer_itself_when_no_option_means_the_same():
+    """Intermountain, 2026-12-26: "LinkedIn" was in no category of "How did you hear about us?"; D89 lets the
+    agent pick a sensible option instead of stopping, never on a sensitive question."""
+    from apply.answers import option_chooser
+    llm = FakeLLM(form_match={"index": None, "confidence": 0.0}, option_guess={"index": 1, "confidence": 0.6})
+    choose = option_chooser(llm, job=JOB)
+    hear = F("src", "How Did You Hear About Us?", kind="choice", widget="prompt")
+    assert choose(hear, "Linkedin", ["Career Event", "Job Board", "Social Media"]) == 1
+    task, data = llm.calls[-1]
+    assert task == "option_guess" and "Linkedin" in data and "Acme" in data
+    llm.calls.clear()
+    visa = F("v", "Will you require visa sponsorship?", kind="choice", widget="prompt")
+    assert choose(visa, "No", ["Maybe", "Later"]) is None
+    assert [t for t, _ in llm.calls] == ["form_match"]                     # sensitive: never guessed
+    optional = F("o", "Preferred office", kind="choice", widget="prompt", required=False)
+    assert choose(optional, "Chicago", ["Remote", "Austin"]) is None
+
+
+def test_a_one_box_acknowledgement_group_is_agreed_to(conn):
+    """iManage, 2026-12-26: the privacy notice came as a checkbox group with one box; D68 ticks it."""
+    from apply.answers import consent_option
+    label = ("By submitting this application, you acknowledge that the data collected during the recruitment process will be "
+             "processed in accordance with iManage's Recruitment Privacy Notice. By clicking \u201cI have read and understood "
+             "the privacy notice,\u201d you confirm that you have read and agree to the Privacy Notice.")
+    box = F("pn", label, "multi_choice", "checkbox", options=["I have read and understood the privacy notice"])
+    assert consent_option(box) == "I have read and understood the privacy notice"
+    plan = plan_answers(Form(ats="greenhouse", url="u", fields=[box]), conn, FakeLLM(), JOB, FACTS)
+    a = plan.get("pn")
+    assert (a.status, a.values, a.source) == ("ok", ["I have read and understood the privacy notice"], "rule")
+    assert consent_option(F("m", "Which privacy notices have you read?", "multi_choice", "checkbox",
+                            options=["US notice", "EU notice"])) is None                  # a real multi-pick
+    assert consent_option(F("n", "Privacy notice", "multi_choice", "checkbox", options=["Email me updates"])) is None
+
+
+def test_questions_answered_once_for_every_wording_need_no_model(conn):
+    """2026-12-26: Axos, Bose, Micron, Invenergy waited on questions Hao had already answered; the model was
+    unsure the wordings matched. Plain patterns now point at his "(any wording)" entries (D91)."""
+    n = datetime(2026, 12, 27, tzinfo=ZoneInfo("America/Chicago"))
+    for q, a in [("Have you ever been convicted of a crime (any wording)?", "No"),
+                 ("Will you need any accommodation to do the job (any wording)?", "No"),
+                 ("Current salary / compensation / CTC / bonus / stock (any wording)", "N/A"),
+                 ("Are you bonded to your current employer or school (any wording)?", "No"),
+                 ("Desired salary / expected compensation (any wording)", "Negotiable")]:
+        upsert(conn, "standard", q, a, n, sensitive=True)
+    yn = ["Yes", "No"]
+    fields = [
+        F("c", "Have you ever been convicted of, plead guilty or no contest to, any criminal offense?", "choice", "radio", options=yn),
+        F("acc", "If hired, are there any accommodations the company would need to provide?", "choice", "radio", options=yn),
+        F("able", "Are you able to perform the essential functions with or without reasonable accommodation?", "choice", "radio", options=yn),
+        F("ctc", "What is your current CTC (Cost to Company)?", "long_text", "textarea"),
+        F("rsu", "Current RSUs/Stock Options:", "long_text", "textarea"),
+        F("bond", "Are you bonded by your current company/school? If yes, pls state the bond value.", "long_text", "textarea"),
+        F("want", "What is your desired annual salary?", "text"),
+        F("exp", "What is your Expected CTC (Cost to Company)?", "long_text", "textarea"),
+        F("bg", "Do you consent to a criminal background check?", "choice", "radio", options=yn),
+    ]
+    plan = plan_answers(Form(ats="workday", url="u", fields=fields), conn, FakeLLM(), JOB, FACTS)
+    got = {k: (plan.get(k).value, plan.get(k).source) for k in ("c", "acc", "ctc", "rsu", "bond", "want", "exp")}
+    assert got == {"c": ("No", "kb_exact"), "acc": ("No", "kb_exact"), "ctc": ("N/A", "kb_exact"),
+                   "rsu": ("N/A", "kb_exact"), "bond": ("No", "kb_exact"), "want": ("Negotiable", "kb_exact"),
+                   "exp": ("Negotiable", "kb_exact")}
+    assert plan.get("able").source != "kb_exact"           # "able to perform ... with accommodation" is another question
+    assert plan.get("bg").source != "kb_exact"             # a background-check consent is not a conviction question
+
+
+def test_current_pay_is_never_answered_with_the_desired_pay(conn):
+    from apply.answers import any_wording
+    n = datetime(2026, 12, 27, tzinfo=ZoneInfo("America/Chicago"))
+    upsert(conn, "standard", "Desired salary / expected compensation (any wording)", "Negotiable", n, sensitive=True)
+    entries = {e.id: e for e in __import__("kb.store", fromlist=["all_entries"]).all_entries(conn)}
+    assert any_wording(F("p", "What was your previous salary and expected increase?"), entries) is None
+    assert any_wording(F("d", "Salary expectations", "text"), entries).answer == "Negotiable"
+
+
+def test_a_long_statement_with_one_affirming_option_is_agreed_to():
+    """TRI and ASM, 2026-12-23: the legal text mentions export control and citizenship, the only option is
+    "I have read and understand" / "Yes"; there is nothing else to answer (D68)."""
+    from apply.answers import consent_option
+    tri = ("Selection criteria should be part of the application process and be provided in writing to all candidates on a "
+           "consistent basis. TRI is committed to compliance with U.S. and other applicable export control laws. Under U.S. "
+           "export control laws, the release of controlled technology to foreign nationals is deemed to be an export.")
+    assert consent_option(F("t", tri, "choice", "radio", options=["I have read and understand the selection criteria."])) \
+        == "I have read and understand the selection criteria."
+    asm = ("I hereby authorize ASM to contact, obtain and verify the accuracy of information contained in this application "
+           "from all previous employers. ASM will require a document confirming my citizenship / residency status.")
+    assert consent_option(F("a", asm, "choice", "radio", options=["Yes"])) == "Yes"
+    # a short real question with one option is still not answered by the rule
+    assert consent_option(F("c", "Are you a U.S. citizen?", "choice", "radio", options=["Yes"])) is None
+
+
+def test_now_or_future_sponsorship_uses_the_users_now_or_future_answer(conn):
+    """ASM, 2026-12-27: "Will you now or in the future require visa sponsorship for employment?" waited although
+    Hao's "now or in the future" answer is Yes."""
+    from apply.answers import any_wording
+    from kb.store import all_entries
+    n = datetime(2026, 12, 27, tzinfo=ZoneInfo("America/Chicago"))
+    upsert(conn, "standard", "Will you now or in the future require visa sponsorship (e.g. H-1B)?", "Yes", n, sensitive=True)
+    entries = {e.id: e for e in all_entries(conn)}
+    yn = ["Yes", "No"]
+    assert any_wording(F("s", "Will you now or in the future require visa sponsorship for employment?", "choice", "radio", options=yn), entries).answer == "Yes"
+    assert any_wording(F("s2", "Do you require sponsorship now or in the future?", "choice", "radio", options=yn), entries).answer == "Yes"
+    assert any_wording(F("s3", "Are you authorized to work without sponsorship now or in the future?", "choice", "radio", options=yn), entries) is None
+    assert any_wording(F("s4", "Will you now or in the future require sponsorship? (authorized to work without it?)", "choice", "radio", options=yn), entries) is None
+    assert any_wording(F("s5", "Do you require sponsorship now?", "choice", "radio", options=yn), entries) is None
+
+
+def test_can_you_legally_work_here_uses_the_users_yes(conn):
+    """Axos, Finastra, 2026-12-28: "can you legally work in this country" is always Hao's Yes, in any wording."""
+    from apply.answers import any_wording
+    from kb.store import all_entries
+    n = datetime(2026, 12, 28, tzinfo=ZoneInfo("America/Chicago"))
+    upsert(conn, "standard", "Are you legally authorized to work in the United States?", "Yes", n, sensitive=True)
+    entries = {e.id: e for e in all_entries(conn)}
+    yn = ["Yes", "No"]
+    axos = ("Are you legally permitted to work in the country where this job is located? (Are you legally authorized "
+            "to work in the United States for all employers?)")
+    assert any_wording(F("a", "Are you authorized to work in the country you are applying?", "choice", "radio", options=yn), entries).answer == "Yes"
+    assert any_wording(F("b", "Are you eligible to work in the U.S.?", "choice", "radio", options=yn), entries).answer == "Yes"
+    assert any_wording(F("c", "Are you authorized to work in the United States without sponsorship?", "choice", "radio", options=yn), entries) is None
+    assert any_wording(F("d", "Are you authorized to work for any employer in the United States?", "choice", "radio", options=yn), entries) is None
+    assert any_wording(F("e", axos, "choice", "radio", options=yn), entries) is None      # "all employers": saved for that wording
+
+
+def test_background_check_consent_uses_the_users_answer(conn):
+    """Worldpac, 2026-12-27: Hao answered Yes once for every wording."""
+    from apply.answers import any_wording
+    from kb.store import all_entries
+    n = datetime(2026, 12, 27, tzinfo=ZoneInfo("America/Chicago"))
+    upsert(conn, "standard", "Are you willing to consent to a background check (any wording)?", "Yes", n, sensitive=True)
+    entries = {e.id: e for e in all_entries(conn)}
+    q = "Are you willing to consent to a criminal background check if you are made an offer of employment?"
+    assert any_wording(F("b", q, "choice", "radio", options=["Yes", "No"]), entries).answer == "Yes"
+    assert any_wording(F("c", "Have you ever failed a background check?", "choice", "radio", options=["Yes", "No"]), entries) is None
+
+
+def test_the_disability_form_uses_the_users_answer_whatever_its_question_says(conn):
+    """Worldpac, 2026-12-27: CC-305's question was only "Please check one of the boxes below:"."""
+    n = datetime(2026, 12, 27, tzinfo=ZoneInfo("America/Chicago"))
+    upsert(conn, "standard", "Disability status (Form CC-305)", "No, I do not have a disability", n, sensitive=True)
+    opts = ["Yes, I have a disability, or have had one in the past",
+            "No, I do not have a disability and have not had one in the past", "I do not want to answer"]
+    box = F("d", "Please check one of the boxes below:", "multi_choice", "checkboxes", options=opts, section="Self Identify")
+    plan = plan_answers(Form(ats="workday", url="u", fields=[box]), conn, FakeLLM(), JOB, FACTS)
+    assert plan.get("d").values == [opts[1]]
+
+
+def test_relatives_connections_and_sanctioned_countries_use_the_users_answers(conn):
+    """Hao, 2026-12-27: "我在任何公司都没有亲属什么之类的" — no relatives or connections anywhere, no public-official relatives."""
+    from apply.answers import any_wording
+    from kb.store import all_entries
+    n = datetime(2026, 12, 27, tzinfo=ZoneInfo("America/Chicago"))
+    for q, a in [("Are you a relative of a public official (any wording)?", "No"),
+                 ("Are you a citizen of a sanctioned country such as Cuba, Iran, North Korea, Syria (any wording)?", "No"),
+                 ("Are you related to, or do you know, anyone who works at this company (any wording)?", "No"),
+                 ("If yes, give the person's name / relationship (follow-up to a relative or connection question, any wording)", "N/A")]:
+        upsert(conn, "standard", q, a, n, sensitive=True)
+    e = {x.id: x for x in all_entries(conn)}
+    yn = ["Yes", "No"]
+    ask = lambda label, kind="choice": any_wording(F("k", label, kind, "radio" if kind == "choice" else "textarea",
+                                                     options=yn if kind == "choice" else []), e)
+    assert ask("Definitions: Public Official ... Are you a relative of a current Public Official?").question.startswith("Are you a relative of a public")
+    assert ask("Are you a citizen of, or do you hold dual citizenship with, Cuba, Iran, North Korea or Syria?").answer == "No"
+    assert ask("Do you have any relatives currently employed by Acme?").answer == "No"
+    assert ask("Do you have a familial, romantic, or close personal relationship with a current Crowe employee?").answer == "No"
+    assert ask("Do you know anyone who currently works at Smartsheet?").answer == "No"
+    assert ask("If yes, what is your relationship with this individual? Enter N/A if not applicable.", "long_text").answer == "N/A"
+    assert ask("If yes, please state the bond value.", "long_text") is None
+    assert ask("Have you previously worked for Acme?") is None
+
+
+def test_a_plain_name_box_gets_the_full_name(conn):
+    """Worldpac's CC-305 asks just "Name"; it sits in a self-identification section, so the model needed 0.85."""
+    from apply.answers import any_wording
+    from kb.store import all_entries
+    n = datetime(2026, 12, 27, tzinfo=ZoneInfo("America/Chicago"))
+    upsert(conn, "fixed", "Full name", "Hao Kang", n)
+    e = {x.id: x for x in all_entries(conn)}
+    assert any_wording(F("n", "Name", "text", section="Voluntary Self-Identification of Disability"), e).answer == "Hao Kang"
+    assert any_wording(F("s", "Signature", "text"), e).answer == "Hao Kang"
+    assert any_wording(F("r", "Name of your referrer", "text"), e) is None
+
+
+def test_current_company_is_blank_when_optional_and_the_school_when_required(conn):
+    form = Form(ats="x", url="u", fields=[
+        F("co", "Current company", required=False),
+        F("co2", "What is your current employer?"),
+        F("last", "Current or most recent employer", required=False)])
+    llm = FakeLLM(form_match={"matches": []})
+    p = {a.key: a for a in plan_answers(form, conn, llm, JOB).answers}
+    assert (p["co"].value, p["co"].status) == (None, "blank")
+    assert (p["co2"].value, p["co2"].source) == ("University of Chicago", "rule")
+    assert p["last"].source != "rule"                 # "most recent" still takes the last job

@@ -360,7 +360,7 @@ def candidates(conn: sqlite3.Connection, cache_dir: Path) -> list[sqlite3.Row]:
 
 def enrich_jobs(conn: sqlite3.Connection, client: httpx.Client, now: datetime, cache_dir: Path,
                 workday_interval: float, workers: int = 8, limiter: HostLimiter | None = None,
-                progress: Callable[[int, int], None] | None = None) -> dict:
+                progress: Callable[..., None] | None = None) -> dict:
     cache_dir.mkdir(parents=True, exist_ok=True)
     todo = candidates(conn, cache_dir)
     fetcher = Fetcher(client, limiter or HostLimiter(workday_interval))
@@ -398,6 +398,6 @@ def enrich_jobs(conn: sqlite3.Connection, client: httpx.Client, now: datetime, c
             if n % 50 == 0:
                 conn.commit()
             if progress:
-                progress(n, len(todo))
+                progress(n, len(todo), row["company"], d.status)
     conn.commit()
     return {"checked": len(todo), **dict(stats), "closed_ids": closed_ids}

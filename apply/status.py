@@ -13,6 +13,7 @@ import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from agent.config import AppConfig
 from apply import prepare as prep
@@ -21,13 +22,40 @@ from kb.store import looks_sensitive, normalize
 
 ATS_NAME = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workday": "Workday", "icims": "iCIMS",
             "smartrecruiters": "SmartRecruiters", "jobvite": "Jobvite", "taleo": "Taleo", "successfactors": "SuccessFactors"}
+# Application systems the agent can't fill yet, named from the link's site, so the
+# "not supported" button says which one (e.g. Rippling) instead of "this system".
+HOST_NAME = {"oraclecloud.com": "Oracle", "ultipro.com": "UKG", "ukg.net": "UKG", "saashr.com": "UKG",
+             "workable.com": "Workable", "jobvite.com": "Jobvite", "paylocity.com": "Paylocity",
+             "rippling.com": "Rippling", "applytojob.com": "JazzHR", "adp.com": "ADP", "eightfold.ai": "Eightfold",
+             "avature.net": "Avature", "jibeapply.com": "Jibe", "dayforcehcm.com": "Dayforce",
+             "bamboohr.com": "BambooHR", "taleo.net": "Taleo", "paycomonline.net": "Paycom",
+             "recruitingbypaycor.com": "Paycor", "csod.com": "Cornerstone", "successfactors.com": "SuccessFactors",
+             "successfactors.eu": "SuccessFactors", "cloud.sap": "SuccessFactors", "brassring.com": "BrassRing",
+             "governmentjobs.com": "NEOGOV", "pinpointhq.com": "Pinpoint", "breezy.hr": "Breezy",
+             "clearcompany.com": "ClearCompany", "recruitee.com": "Recruitee", "yello.co": "Yello",
+             "workatastartup.com": "Work at a Startup", "myworkdayjobs.com": "Workday", "greenhouse.io": "Greenhouse",
+             "lever.co": "Lever", "ashbyhq.com": "Ashby", "icims.com": "iCIMS", "smartrecruiters.com": "SmartRecruiters",
+             "teamtailor.com": "Teamtailor", "personio.de": "Personio", "personio.com": "Personio"}
+
+
+def ats_name(ats: str | None, url: str | None) -> str | None:
+    """Display name of a job's application system: the known one, else from the link's site, else None."""
+    if ats and ats in ATS_NAME:
+        return ATS_NAME[ats]
+    host = urlparse(url or "").netloc.lower().split(":")[0]
+    parts = host.split(".")
+    for n in (2, 3):
+        if len(parts) >= n and ".".join(parts[-n:]) in HOST_NAME:
+            return HOST_NAME[".".join(parts[-n:])]
+    return None
 OPEN_STATES = ("preparing", "needs_answer", "needs_takeover", "ready")
 APPLIED_STATES = ("submitted", "assessment", "interview", "offer", "rejected")   # sent: the job stays listed, tagged (D60)
 
 
 def supported(url: str) -> bool:
     from apply.adapters import adapter_for
-    return adapter_for(url or "") is not None
+    from apply.adapters.workday import is_workday
+    return adapter_for(url or "") is not None or is_workday(url or "")
 
 
 def running_id() -> str | None:
@@ -168,7 +196,7 @@ def auto_state(conn: sqlite3.Connection, cfg: AppConfig, job_id: str, now: datet
         d = cfg.directions.get(job["direction"]) if job["direction"] else None
     except KeyError:
         d = None
-    out = {"ats": ATS_NAME.get(job["ats"] or ""), "supported": supported(job["url"]),
+    out = {"ats": ats_name(job["ats"], job["url"]), "supported": supported(job["url"]),
            "resume": d.short if d else None, "application_id": app["id"] if app else None,
            "status": app["status"] if app else None, "queue": None, "progress": None, "questions": [],
            "look": [], "rest": [], "counts": None, "screenshots": [], "takeover": None, "prepared_at": None,

@@ -83,7 +83,13 @@ BANNER_JS = r"""
 CONTINUE_APPLICATION = re.compile(r"^\s*continue application\s*$", re.I)
 WORKDAY_STEP_BUTTONS = frozenset({"createAccountSubmitButton", "signInSubmitButton", "pageFooterNextButton",
                                   "pageFooterBackButton", "adventureButton", "applyManually", "utilityButtonSignIn",
-                                  "signInLink", "createAccountLink", "add-button", "panel-set-delete-button"})
+                                  "signInLink", "createAccountLink", "SignInWithEmailButton", "add-button",
+                                  "panel-set-delete-button"})
+
+
+# The account form's own buttons: they make or open a Workday account and can never send an application, so a
+# cover labelled just "Submit" on them is the account form's (lock 4 still stops any submission request).
+ACCOUNT_BUTTONS = frozenset({"createAccountSubmitButton", "signInSubmitButton"})
 
 
 class SubmitBlocked(Exception):
@@ -187,7 +193,8 @@ class SafePage:
         cover = locator.locator("xpath=../*[@data-automation-id='click_filter']")      # a sibling, not anything nearby
         if cover.count():
             label = (cover.first.get_attribute("aria-label") or "").strip()
-            if SUBMIT_WORDS.search(label):
+            account_form = info["aid"] in ACCOUNT_BUTTONS and label.lower() == "submit"   # Intermountain's sign-up
+            if SUBMIT_WORDS.search(label) and not account_form:
                 raise SubmitBlocked(f"Workday button cover reads like submitting: {label!r}")
             target = cover.first
         else:

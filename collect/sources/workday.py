@@ -39,6 +39,15 @@ def server_of(host: str) -> str:
     return m.group(1).lower() if m else host.lower()
 
 
+def url_location(url: str | None) -> str:
+    """The place in a Workday job address: '.../job/Vietnam-Hanoi/KHAI-...' -> 'Vietnam Hanoi'. Listings with
+    several locations give none, but the address still names the first (NVIDIA, 2026-12-27)."""
+    import re as _re
+    from urllib.parse import unquote
+    m = _re.search(r"myworkdayjobs\.com/(?:[^/]+/)*job/([^/]+)/", url or "", _re.I)
+    return _re.sub(r"[-_]+", " ", unquote(m.group(1))).strip() if m else ""
+
+
 class ServerPacer:
     """At most `per_minute` requests to one Workday server, counting every site on it (D88). Thread-safe."""
 
@@ -122,7 +131,9 @@ def search_site(client: httpx.Client, host: str, site: str, queries: list[str], 
 
 def collect(cfg: AppConfig, client: httpx.Client, now: datetime, sites: set[tuple[str, str]],
             names: dict[tuple[str, str], str], sleep: Callable[[float], None] | None = None,
-            progress: Callable[[int, int], None] | None = None) -> tuple[list[Job], dict]:
+            progress: Callable[[int, int], None] | None = None,
+            watch: Callable[..., None] | None = None) -> tuple[list[Job], dict]:
+    """`watch(event, server, name, ...)` hears about each site as it starts and ends (live progress, D92)."""
     wd = cfg.sources.workday
     all_sites = set(sites) if wd.discover_from_github_lists else set()
     all_sites |= {(s.host.lower(), s.site) for s in wd.extra_sites}
@@ -143,11 +154,18 @@ def collect(cfg: AppConfig, client: httpx.Client, now: datetime, sites: set[tupl
     def work(group: list[tuple[str, str]]):        # one server's sites, one after another (D88)
         out = []
         for hs in group:
-            out.append((hs, search_site(client, hs[0], hs[1], queries, min_interval, sleep, pacer)))
+            server = server_of(hs[0])
+            name = names.get(("workday", site_key(*hs))) or hs[0].split(".")[0]
+            if watch:
+                watch("start", server, name)
+            res = search_site(client, hs[0], hs[1], queries, min_interval, sleep, pacer)
+            out.append((hs, res))
             with lock:
                 done[0] += 1
                 if progress:
                     progress(done[0], len(all_sites))
+                if watch:
+                    watch("done", server, name, done=done[0], total=len(all_sites), rows=len(res[0]), blocked=bool(res[3]))
         return out
 
     groups = sorted(by_server.values(), key=len, reverse=True)   # the busiest servers take longest: start them first

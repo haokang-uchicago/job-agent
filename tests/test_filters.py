@@ -21,6 +21,11 @@ def rules() -> TitleRules:
     ("BI Developer Intern", "DA"),
     ("Machine Learning Engineer Intern", None),  # ML direction is off
     ("Frontend Engineer Intern", None),
+    ("Software Engineer Intern, AI Agent Platform", "AI_E"),
+    ("Software Engineer New Grad - Agent Harnessing", "AI_E"),
+    ("Consumer Services Inbound Call Agent I", None),          # an "agent" that is not about AI agents
+    ("Associate Gateway Agent - Ocean Export", None),
+    ("Entry Level Procurement Agent", None),
 ])
 def test_classify(rules, title, direction):
     assert rules.classify(title) == direction
@@ -62,6 +67,17 @@ def test_exclusion(rules, title, company, reason):
     (["Panama City, FL"], True),       # US state code wins over a foreign name
     (["Dublin, OH"], True),
     (["Moscow, ID"], True),
+    # Workday career sites, 2026-12-26
+    (["Basel"], False),
+    (["Petah-Tikva"], False),
+    (["CRI-Sabana"], False),
+    (["DUNDEE, GBR"], False),
+    (["IT-FI-FLORENCE-VIA FELICE MATTEUCCI 2"], False),
+    (["Jeddah, SAU"], False),
+    (["US-CA-San Jose"], True),
+    (["CA - Diamond Bar"], True),
+    (["TX, Coppell"], True),
+    (["Atlanta_30360"], True),
 ])
 def test_is_us(locs, ok):
     assert is_us(locs) is ok
@@ -75,3 +91,12 @@ def test_is_us(locs, ok):
 ])
 def test_is_us_checks_title(title, locs, ok):
     assert is_us(locs, title) is ok
+
+
+def test_a_workday_job_with_no_location_uses_the_place_in_its_address():
+    """NVIDIA, 2026-12-27: two "AI Agent Platform" interns in Vietnam had an empty location and counted as US."""
+    from collect.sources.workday import url_location
+    assert url_location("https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/Vietnam-Hanoi/KHAI_JR1") == "Vietnam Hanoi"
+    assert not is_us([url_location("https://nvidia.wd5.myworkdayjobs.com/Site/job/Vietnam-Ho-Chi-Minh-City/X_JR2")])
+    assert is_us([url_location("https://kcura.wd1.myworkdayjobs.com/External_Career_Site/job/Illinois/Advanced-AI_26")])
+    assert url_location("https://boards.greenhouse.io/acme/jobs/1") == ""

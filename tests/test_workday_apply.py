@@ -116,6 +116,19 @@ def test_verify_link_from_workday_com_and_only_for_this_company():
     assert wd.verify_link_in(_msg("acme@myworkday.com", old), "other.wd5.myworkdayjobs.com") is None
 
 
+
+def test_verify_link_from_the_company_own_domain_when_it_leads_to_its_workday_site():
+    link = "https://nc.wd108.myworkdayjobs.com/NC_Careers/activate/abc123/?redirect=%2Fen-US"
+    body = f"Verify your candidate account: {link}"
+    site = "nc.wd108.myworkdayjobs.com"
+    assert wd.verify_link_in(_msg("State of NC <workday@nc.gov>", body), site) == link        # its own domain
+    assert wd.verify_link_in(_msg("State of NC <workday@nc.gov>", body)) is None              # no site: Workday senders only
+    assert wd.verify_link_in(_msg("x <hr@nc.gov>", body), "copart.wd12.myworkdayjobs.com") is None   # not this company's site
+    assert wd.verify_link_in(_msg("Career Office <careers@uchicago.edu>", body), site) is None   # never school mail
+    assert wd.verify_link_in(_msg("x <a@cs.uchicago.edu>", body), site) is None
+    fake = '<a href="https://nc.wd108.myworkdayjobs.com.evil.example/activate/x">Verify</a>'
+    assert wd.verify_link_in(_msg("x <hr@nc.gov>", fake), site) is None                      # look-alike host
+
 class _FakeGmail:
     def __init__(self, messages):
         self.messages, self.queries = messages, []
@@ -139,8 +152,18 @@ def test_find_verify_link_uses_an_earlier_email_for_the_same_company():
     g = _FakeGmail({"1": m})
     assert wd.find_verify_link(g, now, tz, lambda ms: None, site="capitalone.wd12.myworkdayjobs.com") == link
     assert "from:workday.com" in g.queries[0] and "from:myworkday.com" in g.queries[0]
+    assert "subject:verify" in g.queries[0]                                                # own-domain senders too
     assert wd.find_verify_link(g, now, tz, lambda ms: None, site="copart.wd12.myworkdayjobs.com", wait_s=0) is None
     assert wd.find_verify_link(g, now, tz, lambda ms: None, wait_s=0) is None              # no site: only new mail
+    m["internalDate"] = str(int((now - timedelta(days=1, hours=2)).timestamp() * 1000))  # from a try two days ago
+    assert wd.find_verify_link(g, now, tz, lambda ms: None, site="capitalone.wd12.myworkdayjobs.com") == link
+    m["internalDate"] = str(int((now - timedelta(days=8)).timestamp() * 1000))           # older than a week
+    assert wd.find_verify_link(g, now, tz, lambda ms: None, site="capitalone.wd12.myworkdayjobs.com", wait_s=0) is None
+    m["internalDate"] = str(int((now - timedelta(minutes=20)).timestamp() * 1000))
+    assert wd.find_verify_link(g, now, tz, lambda ms: None, site="capitalone.wd12.myworkdayjobs.com",
+                               wait_s=0, fresh=True) is None                             # after a resend: new mail only
+    assert wd.find_verify_link(g, now, tz, lambda ms: None, site="capitalone.wd12.myworkdayjobs.com",
+                               wait_s=0, exclude={link}) is None                          # the link already tried
 
 # ------------------------------------------------------------------ in the browser
 
@@ -167,8 +190,12 @@ STEP_PAGE = """<html><body><form>
 <button type="submit" id="next" data-automation-id="pageFooterNextButton">Save and Continue</button>
 <button type="submit" id="final" data-automation-id="pageFooterNextButton">Submit</button>
 <button type="submit" id="other" data-automation-id="somethingElse">Continue</button>
-<div><button type="submit" id="covered" data-automation-id="createAccountSubmitButton">Create Account</button>
+<div><button type="submit" id="covered" data-automation-id="pageFooterNextButton">Save and Continue</button>
      <div id="cover" role="button" aria-label="Submit" data-automation-id="click_filter"></div></div>
+<div><button type="submit" id="account" data-automation-id="createAccountSubmitButton">Create Account</button>
+     <div id="acover" role="button" aria-label="Submit" data-automation-id="click_filter" style="width:20px;height:20px"></div></div>
+<div><button type="submit" id="account2" data-automation-id="createAccountSubmitButton">Create Account</button>
+     <div id="acover2" role="button" aria-label="Submit Application" data-automation-id="click_filter"></div></div>
 </form>
 <script>window.clicked = []; document.querySelectorAll('button,[role=button]').forEach(b => b.addEventListener('click', () => window.clicked.push(b.id)));
 document.querySelector('form').addEventListener('submit', e => { window.clicked.push('form-submit'); e.preventDefault(); });</script>
@@ -183,12 +210,14 @@ def test_step_buttons_only_and_never_submit(ctx):
     sp.click_step(pg.locator("#next"))                                  # Save and Continue: allowed, form event too
     assert pg.evaluate("window.clicked") == ["next", "form-submit"]
     assert pg.evaluate("window.__agentSubmitAllowed") is False          # closed again at once
-    for sel in ("#final", "#other", "#covered"):                         # Submit text, unknown button, cover reads Submit
-        with pytest.raises(SubmitBlocked):
+    for sel in ("#final", "#other", "#covered", "#account2"):            # Submit text, unknown button, covers reading
+        with pytest.raises(SubmitBlocked):                                # Submit on a step button / Submit Application
             sp.click_step(pg.locator(sel))
     with pytest.raises(SubmitBlocked):
         sp.click(pg.locator("#next"))                                    # the ordinary click still refuses type=submit
     assert pg.evaluate("window.clicked") == ["next", "form-submit"]
+    sp.click_step(pg.locator("#account"))                               # the account form's own "Submit" cover
+    assert pg.evaluate("window.clicked") == ["next", "form-submit", "acover"]
 
 
 ACCOUNT_PAGE = """<html><body>
@@ -226,6 +255,145 @@ def test_create_account_or_fall_back_to_sign_in(ctx, exists, how):
     assert pg.evaluate("window.created") is True and pg.evaluate("window.honeypot") == ""
     if exists:
         assert pg.evaluate("window.signedInWith") == "Shared1!x"
+
+
+NO_ACCOUNT_PAGE = """<html><body><div id="box"></div>
+<script>
+const signedIn = () => { document.getElementById('box').innerHTML =
+  '<div data-automation-id="progressBar"><div data-automation-id="progressBarActiveStep">current step 1 of 7 My Information</div></div>'; };
+const signIn = () => { document.getElementById('box').innerHTML =
+  '<div data-automation-id="errorMessage">You may have entered the wrong email address or password.</div>' +
+  '<input data-automation-id="email"><input type="password" data-automation-id="password">' +
+  '<button type="submit" data-automation-id="signInSubmitButton">Sign In</button>' +
+  '<button data-automation-id="createAccountLink">Create Account</button>';
+  document.querySelector('[data-automation-id=signInSubmitButton]').onclick = () => { window.tries = (window.tries || 0) + 1; signIn(); };
+  document.querySelector('[data-automation-id=createAccountLink]').onclick = () => { document.getElementById('box').innerHTML =
+    '<input data-automation-id="email"><input type="password" data-automation-id="password">' +
+    '<input type="password" data-automation-id="verifyPassword">' +
+    '<button type="submit" data-automation-id="createAccountSubmitButton">Create Account</button>';
+    document.querySelector('[data-automation-id=createAccountSubmitButton]').onclick = () => {
+      if (%s) { window.exists = true; signIn(); } else { window.created = true; signedIn(); } }; }; };
+signIn();
+</script></body></html>"""
+
+
+@needs_chrome
+def test_a_recorded_account_the_site_does_not_know_is_created(ctx):
+    """Finastra, 2026-12-28: an account recorded by mistake; sign-in said wrong email or password."""
+    pg = ctx.new_page()
+    serve(pg, NO_ACCOUNT_PAGE % "false")
+    sp = SafePage(pg, URL)
+    sp.wait = lambda ms: pg.wait_for_timeout(min(ms, 200))
+    assert wd.sign_in_or_create(sp, "someone@example.com", "Shared1!x", have_account=True) == "created"
+    assert pg.evaluate("window.created") is True
+
+
+@needs_chrome
+def test_a_real_wrong_password_still_stops(ctx):
+    pg = ctx.new_page()
+    serve(pg, NO_ACCOUNT_PAGE % "true")
+    sp = SafePage(pg, URL)
+    sp.wait = lambda ms: pg.wait_for_timeout(min(ms, 200))
+    with pytest.raises(wd.AccountProblem):
+        wd.sign_in_or_create(sp, "someone@example.com", "Shared1!x", have_account=True)
+    assert pg.evaluate("window.exists") is True
+
+
+CHOOSER_PAGE = """<html><body>
+<div data-automation-id="progressBar"><div data-automation-id="progressBarActiveStep">current step 1 of 7 Create Account/Sign In</div></div>
+<div id="box"><button data-automation-id="GoogleSignInButton">Sign in with Google</button>
+  <button data-automation-id="SignInWithEmailButton">Sign in with email</button></div>
+<script>
+const box = document.getElementById('box');
+const done = () => { box.innerHTML = ''; document.querySelector('[data-automation-id=progressBarActiveStep]').textContent =
+  'current step 2 of 7 My Information'; };
+const create = () => { box.innerHTML = '<input data-automation-id="email"><input type="password" data-automation-id="password">' +
+  '<input type="password" data-automation-id="verifyPassword"><input type="checkbox" data-automation-id="createAccountCheckbox">' +
+  '<button data-automation-id="createAccountSubmitButton">Create Account</button>';
+  document.querySelector('[data-automation-id=createAccountSubmitButton]').onclick = () => { window.created = true; done(); }; };
+document.querySelector('[data-automation-id=GoogleSignInButton]').onclick = () => { window.google = true; };
+document.querySelector('[data-automation-id=SignInWithEmailButton]').onclick = () => setTimeout(() => {
+  box.innerHTML = '<input data-automation-id="email"><input type="password" data-automation-id="password">' +
+    '<button data-automation-id="signInSubmitButton">Sign In</button><button data-automation-id="createAccountLink">Create Account</button>';
+  document.querySelector('[data-automation-id=createAccountLink]').onclick = create; }, 600);   // slower than the wait
+</script></body></html>"""
+
+
+@needs_chrome
+def test_a_sign_in_chooser_goes_the_email_way_and_signs_up(ctx):
+    pg = ctx.new_page()
+    serve(pg, CHOOSER_PAGE)
+    sp = SafePage(pg, URL)
+    sp.wait = lambda ms: pg.wait_for_timeout(min(ms, 200))
+    assert wd.on_account_step(pg)
+    assert wd.sign_in_or_create(sp, "someone@example.com", "Shared1!x") == "created"
+    assert pg.evaluate("window.created") is True and pg.evaluate("window.google") is None
+
+
+@needs_chrome
+def test_a_slow_sign_up_form_is_waited_for_not_taken_as_signed_in(ctx):
+    """Finastra: the progress bar ("Create Account/Sign In") showed seconds before the form."""
+    pg = ctx.new_page()
+    late = ACCOUNT_PAGE % "false"
+    late = late.replace('<div id="box">', '<div data-automation-id="progressBar"><div data-automation-id="progressBarActiveStep">'
+                        'current step 1 of 7 Create Account/Sign In</div></div><div id="box" style="display:none">')
+    late = late.replace("</script>", "setTimeout(() => document.getElementById('box').style.display = '', 1500);</script>")
+    late = late.replace("const signedIn = () => { document.getElementById('box').innerHTML =",
+                        "const signedIn = () => { document.querySelector('[data-automation-id=progressBar]').remove(); document.getElementById('box').innerHTML =")
+    serve(pg, late)
+    sp = SafePage(pg, URL)
+    sp.wait = lambda ms: pg.wait_for_timeout(min(ms, 200))
+    assert wd.sign_in_or_create(sp, "someone@example.com", "Shared1!x") == "created"
+    assert pg.evaluate("window.created") is True
+
+
+@needs_chrome
+def test_a_slow_page_after_create_account_is_waited_for(ctx):
+    """Postman: a spinner for more than 8 seconds after Create Account."""
+    pg = ctx.new_page()
+    slow = (ACCOUNT_PAGE % "false").replace("EXISTS ? signInForm() : signedIn(); });",
+                                            "document.getElementById('box').innerHTML = '<div class=spin></div>'; "
+                                            "setTimeout(() => signedIn(), 9000); });")
+    serve(pg, slow)
+    sp = SafePage(pg, URL)
+    assert wd.sign_in_or_create(sp, "someone@example.com", "Shared1!x") == "created"
+
+
+@needs_chrome
+def test_back_on_the_chooser_after_signing_up_means_verify_the_email(ctx):
+    """Relativity, NVIDIA, Postman: Create Account sent "Verify your candidate account" and showed the choice again."""
+    pg = ctx.new_page()
+    serve(pg, CHOOSER_PAGE.replace("window.created = true; done();",
+                                   "window.created = true; location.reload();"))
+    sp = SafePage(pg, URL)
+    sp.wait = lambda ms: pg.wait_for_timeout(min(ms, 200))
+    assert wd.sign_in_or_create(sp, "someone@example.com", "Shared1!x") == "verify_email"
+    assert pg.evaluate("window.google") is None
+
+
+@needs_chrome
+def test_resend_verification_clicks_the_site_link(ctx):
+    """Postman, 2026-12-28: the first link expired; the sign-in step offers "Resend Account Verification"."""
+    pg = ctx.new_page()
+    serve(pg, "<html><body><div role=alert>Verify your account before you sign in or request a verification email.</div>"
+              "<a href='#' onclick='window.resent = true; return false;'>Resend Account Verification</a></body></html>")
+    sp = SafePage(pg, URL)
+    sp.wait = lambda ms: pg.wait_for_timeout(min(ms, 200))
+    assert wd.resend_verification(sp) is True
+    assert pg.evaluate("window.resent") is True
+    serve(pg, "<html><body><a href='#'>Forgot your password?</a></body></html>")
+    assert wd.resend_verification(sp) is False
+
+
+@needs_chrome
+def test_a_human_check_on_the_sign_in_step_is_not_an_account_problem(ctx):
+    from apply.adapters.base import HumanCheck
+    pg = ctx.new_page()
+    serve(pg, "<html><body><h1>Security Check</h1><label><input type=checkbox> Verify you are human</label></body></html>")
+    sp = SafePage(pg, URL)
+    sp.wait = lambda ms: pg.wait_for_timeout(min(ms, 200))
+    with pytest.raises(HumanCheck):
+        wd.sign_in_or_create(sp, "someone@example.com", "Shared1!x")
 
 
 DATE_PAGE = """<html><body>
@@ -362,10 +530,15 @@ def test_degrees_get_the_names_lists_use_for_their_level():
               selector="#d", section="Education 2")])
     exp = {"education": [{"school": "U"}, {"school": "UIUC", "degree": "Bachelor of Arts (B.A.)"}]}
     a = wd.experience_answers(form, exp, [], {"Education 2": 1})["My Experience::education-2--degree"]
-    assert a.value == "Bachelor of Arts (B.A.)" and a.alternatives[0] == "Bachelors"
+    assert a.value == "Bachelor of Arts (B.A.)" and a.alternatives[:3] == ["BA", "B.A.", "Bachelors"]
     from apply.fill import best_option
+
+    def first_hit(degree, options):
+        return next(i for i in (best_option(x, options) for x in wd.degree_alternatives(degree)) if i is not None)
     capone = ["Juris Doctor (JD)", "High School/GED/Equivalent", "Associates", "Bachelors", "Masters", "Doctoral"]
-    assert best_option(wd.degree_alternatives("Master of Science (M.S.)")[0], capone) == 4
+    assert first_hit("Master of Science (M.S.)", capone) == 4
+    sps = ["BA", "AS", "MA", "BS", "GED", "AA", "High School", "MBA", "MS", "JD", "PhD"]
+    assert sps[first_hit("Master of Science (M.S.)", sps)] == "MS" and sps[first_hit("Bachelor of Arts (B.A.)", sps)] == "BA"
     assert wd.degree_alternatives("PhD in Statistics")[0] == "Doctoral"
     assert wd.degree_alternatives("High School Diploma") == []
 
@@ -533,3 +706,86 @@ def test_a_search_that_workday_picks_by_itself_is_taken(ctx):
     f = Field(key="school", label="School or University", kind="choice", widget="prompt", selector="#sch")
     got = wd.fill_prompt(SafePage(pg, URL), f, "University of Illinois Urbana-Champaign")
     assert got == "University of Illinois at Urbana-Champaign"
+
+
+STAYS_OPEN = """<html><body>
+<div data-automation-id="formField-source"><label for="src">How Did You Hear About Us?</label>
+ <div data-automation-id="multiSelectContainer"><ul data-automation-id="selectedItemList" id="sel"></ul>
+  <input id="src" data-automation-id="searchBox" data-uxi-widget-type="selectinput"></div></div>
+<div id="pop" role="listbox" style="display:none;position:absolute;top:0;left:0;width:600px;height:600px;background:#fff">
+  <div role="option">Job Board</div><div role="option">Social Media</div></div>
+<label><input type="radio" name="prev" id="no" value="false"> No</label>
+<script>const src = document.getElementById('src'), pop = document.getElementById('pop');
+src.addEventListener('focus', () => { pop.style.display = 'block'; });
+src.addEventListener('blur', () => { setTimeout(() => { pop.style.display = 'none'; }, 50); });   // Escape does nothing
+</script></body></html>"""
+
+
+@needs_chrome
+def test_a_list_with_no_match_is_closed_so_the_next_question_can_be_clicked(ctx):
+    """Intermountain, 2026-12-26: "LinkedIn" was in no category; the open popup then covered the Yes/No below."""
+    from apply.fill import FillError
+    pg = ctx.new_page()
+    serve(pg, STAYS_OPEN)
+    sp = SafePage(pg, URL)
+    sp.wait = lambda ms: pg.wait_for_timeout(min(ms, 100))
+    f = Field(key="src", label="How Did You Hear About Us?", kind="choice", widget="prompt", selector="#src")
+    with pytest.raises(FillError):
+        wd.fill_prompt(sp, f, "Linkedin")
+    assert not pg.locator("#pop").is_visible()
+    pg.locator("#no").check(timeout=3000)
+
+
+NESTED = """<html><body>
+<div data-automation-id="formField-source"><label for="src">How Did You Hear About Us?</label>
+ <div data-automation-id="multiSelectContainer"><ul data-automation-id="selectedItemList" id="sel"></ul>
+  <input id="src" data-automation-id="searchBox" data-uxi-widget-type="selectinput"></div></div>
+<div id="pop" role="listbox"></div>
+<script>const src = document.getElementById('src'), pop = document.getElementById('pop');
+const show = items => { pop.innerHTML = items.map(t => `<div role="option">${t}</div>`).join(''); };
+src.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); show(src.value ? ['No Items.'] : ['Job Board', 'Social Media']); } });
+src.addEventListener('click', () => { if (!src.value) show(['Job Board', 'Social Media']); });
+src.addEventListener('input', () => { if (!src.value) show(['Job Board', 'Social Media']); });
+pop.addEventListener('click', e => { const t = e.target.innerText;
+  if (t === 'Job Board') show(['Indeed', 'Monster']);
+  else if (t !== 'No Items.') { document.getElementById('sel').innerHTML = `<li data-automation-id="promptOption">${t}</li>`; pop.innerHTML = ''; } });
+</script></body></html>"""
+
+
+@needs_chrome
+def test_searches_that_find_nothing_leave_the_choice_for_the_real_list(ctx):
+    """Intermountain, 2026-12-26: "No Items." twice used up the agent's picks before the categories showed."""
+    pg = ctx.new_page()
+    serve(pg, NESTED)
+    sp = SafePage(pg, URL)
+    sp.wait = lambda ms: pg.wait_for_timeout(min(ms, 100))
+    seen = []
+
+    def chooser(f, wanted, opts):
+        seen.append(list(opts))
+        return opts.index("Job Board") if "Job Board" in opts else opts.index("Indeed")
+    f = Field(key="src", label="How Did You Hear About Us?", kind="choice", widget="prompt", selector="#src")
+    assert wd.fill_prompt(sp, f, "Linkedin", chooser) == "Indeed"
+    assert seen == [["Job Board", "Social Media"], ["Indeed", "Monster"]]
+
+
+@needs_chrome
+def test_a_category_with_nothing_to_pick_is_left_for_another(ctx):
+    """Intermountain, 2026-12-26: "Social Media" held only Facebook, YouTube ...; "Job Board" had "Other"."""
+    page = NESTED.replace("if (t === 'Job Board') show(['Indeed', 'Monster']);",
+                          "if (t === 'Job Board') show(['Indeed', 'Other']); else if (t === 'Social Media') show(['YouTube']);")
+    pg = ctx.new_page()
+    serve(pg, page)
+    sp = SafePage(pg, URL)
+    sp.wait = lambda ms: pg.wait_for_timeout(min(ms, 100))
+    seen = []
+
+    def chooser(f, wanted, opts):
+        seen.append(list(opts))
+        for best in ("Social Media", "Job Board", "Other"):     # the first choice leads nowhere
+            if best in opts:
+                return opts.index(best)
+        return None
+    f = Field(key="src", label="How Did You Hear About Us?", kind="choice", widget="prompt", selector="#src")
+    assert wd.fill_prompt(sp, f, "Linkedin", chooser) == "Other"
+    assert seen == [["Job Board", "Social Media"], ["YouTube"], ["Job Board"], ["Indeed", "Other"]]

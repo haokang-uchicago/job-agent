@@ -46,7 +46,18 @@ ACCEPTED = re.compile(r"^(?P<name>.+?) accepted your invitation", re.I)
 EXPORT = re.compile(r"data (archive|export)|download (a copy of )?your data", re.I)
 
 
+# an application system's own account mail is not news about an application: Workday's "Verify your candidate
+# account" (sent the moment the agent signs up) was read as "application received" on 2026-12-27
+ACCOUNT_MAIL = re.compile(r"verify your (?:candidate )?account|activate your (?:candidate )?account|candidate account|"
+                          r"account (?:has been )?created|(?:reset|change) your password|password reset|"
+                          r"confirm your email|verify your email|security code|verification code", re.I)
+
+
 def rule_verdict(m: EmailMsg) -> EmailVerdict | None:
+    if ACCOUNT_MAIL.search(m.subject):
+        return EmailVerdict(category="other", confidence=1, by="rule",
+                            summary_en="An account email from an application system (not about an application).",
+                            summary_zh="申请系统的账号邮件（验证邮箱、验证码等），不是申请进展。")
     if not m.sender_addr.endswith("linkedin.com"):
         return None
     if m.sender_addr == "invitations@linkedin.com" and (a := ACCEPTED.match(m.subject)):

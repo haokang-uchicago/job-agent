@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -58,3 +59,16 @@ def test_model_failure_means_ask_the_user():
 def test_non_linkedin_sender_is_not_a_rule_match():
     _, m = CASES["other_job_alert"]
     assert rule_verdict(m) is None
+
+
+def test_an_application_systems_account_mail_is_not_an_application_event():
+    """2026-12-27: Workday's "Verify your candidate account" (sent when the agent signs up) was read as
+    "application received" and marked Invenergy and Relativity submitted."""
+    _, base = CASES["other_job_alert"]
+    llm = FakeLLM()
+    for subject in ("Verify your candidate account", "Security code for your application to Acme"):
+        m = replace(base, subject=subject, sender="invenergyllc@otp.workday.com",
+                    sender_addr="invenergyllc@otp.workday.com", body="Click this link to confirm your email address")
+        v = classify(m, llm)
+        assert (v.category, v.by) == ("other", "rule")
+    assert llm.calls == []

@@ -142,3 +142,58 @@ def test_a_job_already_applied_to_stays_listed_and_tagged(client, tmp_path):
         c.execute("UPDATE applications SET status = 'rejected' WHERE id = 'a1'")      # later states still count as applied
         c.commit()
     assert {j["company"]: j for j in client.get("/api/jobs").json()["jobs"]}["Tempus"]["auto"]["state"] == "applied"
+
+
+def test_today_collect_block(tmp_path):
+    """Today page: did today's collect run, how many new jobs, which ones the user wants and where each stands."""
+    db = tmp_path / "agent.db"
+    init_db(db)
+    day = datetime(2026, 12, 26, 3, 0, tzinfo=TZ)
+    with closing(connect(db)) as c:
+        upsert_jobs(c, [Job(source="simplify_intern", company="Old", title="AI Engineer Intern", job_type="intern",
+                            direction="AI_E", url="https://boards.greenhouse.io/old/jobs/9", locations=["Chicago, IL"])],
+                    datetime(2026, 12, 20, tzinfo=TZ).isoformat(timespec="seconds"))
+        set_baseline(c, datetime(2026, 12, 21, tzinfo=TZ))
+        mk = lambda co, url, d="AI_E": Job(source="simplify_intern", company=co, job_type="intern", direction=d, url=url,
+                                          title="AI Engineer Intern" if d == "AI_E" else "Data Scientist Intern",
+                                          locations=["Chicago, IL"])
+        upsert_jobs(c, [mk("Filled", "https://boards.greenhouse.io/filled/jobs/1"),
+                        mk("Busy", "https://busy.wd1.myworkdayjobs.com/en-US/careers/job/Chicago/AI-Intern_R1"),
+                        mk("Other", "https://careers.other.example/jobs/3"),
+                        mk("Next", "https://boards.greenhouse.io/next/jobs/4"),
+                        mk("Low", "https://boards.greenhouse.io/low/jobs/5"),
+                        mk("Data", "https://boards.greenhouse.io/data/jobs/6", "DS")],
+                    datetime(2026, 12, 26, 6, 0, tzinfo=TZ).isoformat(timespec="seconds"))
+        score_jobs(c, CFG, day)
+        c.execute("UPDATE jobs SET score = 80, is_open = 1, dismissed = 0")
+        c.execute("UPDATE jobs SET score = 40 WHERE company = 'Low'")
+        fid = c.execute("SELECT id FROM jobs WHERE company = 'Filled'").fetchone()[0]
+        c.execute("INSERT INTO applications (id, job_id, status, last_event_at) VALUES ('a1', ?, 'ready', '2026-12-26T09:30:00-06:00')", (fid,))
+        c.execute("INSERT INTO settings (key, value) VALUES ('workday_busy', ?)", (json.dumps({"wd1": "2026-12-26T12:00:00-06:00"}),))
+        c.commit()
+
+    def today(at):
+        return TestClient(create_app(CFG, db_path=db, now=lambda: at)).get("/api/today").json()["collect"]
+
+    early = today(datetime(2026, 12, 26, 4, 0, tzinfo=TZ))
+    assert early["state"] == "not_started" and early["next_at"] == "05:00"
+    assert today(datetime(2026, 12, 26, 10, 0, tzinfo=TZ))["state"] == "missed"       # the computer was off at 5
+    with closing(connect(db)) as c:
+        c.execute("INSERT INTO runs (task, started_at) VALUES ('collect', '2026-12-26T05:00:00-06:00')")
+        c.commit()
+    assert today(datetime(2026, 12, 26, 7, 0, tzinfo=TZ))["state"] == "running"
+    with closing(connect(db)) as c:
+        c.execute("UPDATE runs SET finished_at = '2026-12-26T09:00:00-06:00', ok = 1")
+        c.commit()
+    t = today(datetime(2026, 12, 26, 10, 0, tzinfo=TZ))
+    assert t["state"] == "done" and t["finished_at"].startswith("2026-12-26T09:00")
+    assert t["new_count"] == 6                                       # every new job today, the old one not
+    rule = CFG.preferences.application
+    assert rule.auto_prepare_directions == ["AI_E"] and rule.auto_prepare_min_score == 70
+    got = {w["company"]: w["progress"]["state"] for w in t["wanted"]}
+    assert got == {"Filled": "ready", "Busy": "server_busy", "Other": "manual", "Next": "queued"}   # no DS, no low score
+    assert t["filled"] == 1 and t["server_busy"] == 1 and t["manual"] == 1
+    assert next(w for w in t["wanted"] if w["company"] == "Busy")["progress"]["until"] == "2026-12-26T12:00:00-06:00"
+    why = {o["company"]: o["why"] for o in t["others"]}                # the rest of today's new jobs, with the reason
+    assert why == {"Data": {"kind": "direction"}, "Low": {"kind": "score", "min": 70}}
+    assert [o["company"] for o in t["others"]] == ["Data", "Low"]      # highest score first

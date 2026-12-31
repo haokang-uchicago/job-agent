@@ -141,3 +141,16 @@ def test_collect_searches_one_servers_sites_one_after_another(cfg):
     jobs, rep = workday.collect(cfg, httpx.Client(transport=httpx.MockTransport(handler)), NOW, sites, {}, sleep=lambda s: None)
     assert rep["sites_answered"] == 8
     assert worst == {"wd1": 1, "wd5": 1}
+
+
+def test_collect_tells_the_watcher_about_each_site(cfg):
+    """Live progress on the Today page (D92): each site as it starts and ends, by its server."""
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, content=(FIX / "workday_search.json").read_bytes())))
+    names = {("workday", "morningstar.wd5.myworkdayjobs.com/Americas"): "Morningstar"}
+    heard = []
+    workday.collect(cfg, client, NOW, {SITE}, names, sleep=lambda s: None, watch=lambda *a, **k: heard.append((a, k)))
+    assert heard[0] == (("start", "wd5", "Morningstar"), {})
+    (event, server, name), k = heard[-1]
+    assert (event, server, name) == ("done", "wd5", "Morningstar")
+    assert k["done"] == 1 and k["total"] == 1 and k["rows"] > 0 and k["blocked"] is False

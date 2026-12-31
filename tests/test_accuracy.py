@@ -214,3 +214,107 @@ def test_picks_round_trip(tmp_path):
     picks = [acc.Candidate("ashby", "g", "G", "Chef", "https://jobs.ashbyhq.com/g/1", "", "other")]
     acc.save_picks(run, picks, resume)
     assert acc.load_picks(run) == picks and (run / "resume.pdf").exists()
+
+
+# ---------------------------------------------------------------- Workday (phase 6)
+
+class _Resp:
+    def __init__(self, code, rows=()):
+        self.status_code, self._rows = code, list(rows)
+
+    def json(self):
+        return {"jobPostings": self._rows}
+
+
+class _Client:
+    def __init__(self, answers):
+        self.answers, self.asked = answers, []
+
+    def post(self, url, json=None, headers=None):
+        self.asked.append(url)
+        return self.answers[url.split("/")[2]]
+
+
+def test_workday_postings_skip_a_server_that_does_not_answer_and_stop_when_enough():
+    row = {"title": "Payroll Specialist", "externalPath": "/job/Chicago-IL/Payroll_R1", "locationsText": "Chicago, IL"}
+    client = _Client({"a.wd1.myworkdayjobs.com": _Resp(303), "b.wd1.myworkdayjobs.com": _Resp(200, [row]),
+                      "c.wd12.myworkdayjobs.com": _Resp(200, [row]), "d.wd12.myworkdayjobs.com": _Resp(200, [row])})
+    sites = [("a.wd1.myworkdayjobs.com", "A"), ("b.wd1.myworkdayjobs.com", "B"),
+             ("c.wd12.myworkdayjobs.com", "C"), ("d.wd12.myworkdayjobs.com", "D")]
+    said = []
+    got = acc.workday_postings(client, sites, enough=lambda ps: len(ps) >= 1, say=said.append)
+    assert [u.split("/")[2] for u in client.asked] == ["a.wd1.myworkdayjobs.com", "c.wd12.myworkdayjobs.com"]
+    assert "wd1" in said[0]                                       # b is on the same server as a: not asked
+    assert got[0].url == "https://c.wd12.myworkdayjobs.com/C/job/Chicago-IL/Payroll_R1"
+    assert got[0].slug == "c.wd12.myworkdayjobs.com/C" and got[0].locations == ["Chicago, IL"]
+    names = {("workday", "c.wd12.myworkdayjobs.com/C"): "Cee"}
+    from apply.adapters.workday import is_workday
+    cands = acc.candidates(got, names, RULES, is_workday)
+    assert [(c.company, c.function) for c in cands] == [("Cee", "finance")]
+
+
+WD_URL = "https://c.wd12.myworkdayjobs.com/C/job/Chicago-IL/Payroll_R1"
+
+
+def _wd_parts(tmp_path):
+    form = Form(ats="workday", url=WD_URL, fields=[
+        Field(key="My Information::first", label="First Name", kind="text", widget="input", required=True, selector="#f")])
+    plan = Plan(answers=[Answer(key="My Information::first", label="First Name", kind="text", value="Alex", source="rule")])
+    shot = tmp_path / "wd.png"
+    shot.write_bytes(b"png")
+    rep = FillReport(filled=[Filled(key="My Information::first", label="First Name", wanted="Alex", got="Alex", ok=True)],
+                     screenshots=[str(shot)])
+    return form, plan, rep
+
+
+def test_a_workday_run_keeps_what_it_filled_when_it_stops_on_a_later_step(conn, tmp_path, monkeypatch):
+    import apply.answers as ANS
+    import apply.prepare as P
+    resume = tmp_path / "r.pdf"
+    resume.write_bytes(b"%PDF resume")
+    monkeypatch.setattr(ANS, "transcript_path", lambda: None)
+    parts = _wd_parts(tmp_path)
+    seen = {}
+
+    def stopped(conn, ctx, llm, cfg, now, url, job, files, resume, folder, app_id=None, step=None):
+        seen.update(url=url, job=job, files=files, app_id=app_id)
+        return P.WorkdayStop("Workday did not accept the My Experience step: Error", None, parts)
+    monkeypatch.setattr(P, "fill_workday", stopped)
+    run = tmp_path / "run"
+    c = acc.Candidate("workday", "c.wd12.myworkdayjobs.com/C", "Cee", "Payroll Specialist", WD_URL, "Chicago, IL", "finance")
+    r = acc.run_one(FakeCtx(), c, acc.job_folder(run, 1, c), resume, conn, None, "the JD")
+    assert seen["app_id"] is None and seen["job"]["location"] == "Chicago, IL" and "resume" in seen["files"]
+    assert r["status"] == "filled" and r["reached_review"] is False and "My Experience" in r["stop_reason"]
+    assert r["summary"]["answered"] == 1 and r["summary"]["read_ok"] == 1
+
+    monkeypatch.setattr(P, "fill_workday", lambda *a, **k: (*_wd_parts(tmp_path), True))
+    d = acc.Candidate("workday", "d.wd12.myworkdayjobs.com/D", "Dee", "Recruiter", WD_URL.replace("c.", "d."), "", "people")
+    r2 = acc.run_one(FakeCtx(), d, acc.job_folder(run, 2, d), resume, conn, None, "")
+    assert r2["status"] == "filled" and r2["reached_review"] is True and r2["stop_reason"] is None
+
+    monkeypatch.setattr(P, "fill_workday", lambda *a, **k: P.WorkdayStop("the form could not be opened: no Apply button"))
+    e = acc.Candidate("workday", "e.wd12.myworkdayjobs.com/E", "Eee", "Chef", WD_URL.replace("c.", "e."), "", "other")
+    r3 = acc.run_one(FakeCtx(), e, acc.job_folder(run, 3, e), resume, conn, None, "")
+    assert r3["status"] == "could_not_open"
+
+    page = acc.write_report(run, 3, NOW).read_text()
+    assert "没填到最后一页（Review）" in page and "workday 2/3" in page and "固定规则" in page
+    for table in ("applications", "form_answers", "kb_pending"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
+
+def test_a_job_the_site_kept_out_is_tried_again_later(tmp_path):
+    f = tmp_path / "01_x"
+    f.mkdir()
+    assert not acc.done(f)
+    (f / "result.json").write_text(json.dumps({"status": "could_not_open", "reason": "the site showed a human check (captcha)"}))
+    assert not acc.done(f)                                       # blocked, not a filling result: retried
+    (f / "result.json").write_text(json.dumps({"status": "could_not_open", "reason": "the form could not be opened: closed"}))
+    assert acc.done(f)
+
+
+def test_a_workday_posting_without_a_location_is_not_taken_for_the_us():
+    from apply.adapters.workday import is_workday
+    p = Posting("workday", "e.wd5.myworkdayjobs.com/x", None, "Payroll Specialist",
+                "https://e.wd5.myworkdayjobs.com/x/job/GBR---London/Payroll_R1", [], None)
+    assert acc.candidates([p], {}, RULES, is_workday) == []

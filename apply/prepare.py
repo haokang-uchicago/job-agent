@@ -24,7 +24,7 @@ import json
 import logging
 import sqlite3
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from agent.config import AppConfig
@@ -41,6 +41,9 @@ log = logging.getLogger("job-agent.prepare")
 PROGRESS: dict[str, dict] = {}
 REQUESTS_KEY = "prepare_requests"      # settings: {app_id: {"visible": bool, "at": ts}} -- "start now" from the dashboard
 STOPPED_KEY = "prepare_stopped"        # settings: {"at": ts, "reason": ...} -- the circuit breaker tripped (§9.3)
+BUSY_KEY = "workday_busy"              # settings: {server: until ts} -- a Workday server keeping us out (D88, D90)
+BUSY_HOURS = 3
+BUSY_WORDS = ("human check", "limiting requests")
 
 
 def _setting(conn, key: str):
@@ -57,6 +60,25 @@ def _put_setting(conn, key: str, value) -> None:
     else:
         conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                      (key, json.dumps(value, ensure_ascii=False)))
+
+
+def _server(url: str) -> str | None:
+    from urllib.parse import urlparse
+    from apply.adapters.workday import is_workday
+    from collect.sources.workday import server_of
+    return server_of(urlparse(url).netloc) if is_workday(url) else None
+
+
+def busy_servers(conn, now: datetime) -> set[str]:
+    """Workday servers that kept us out within the last few hours: their jobs wait instead of opening (D90)."""
+    busy = _setting(conn, BUSY_KEY) or {}
+    return {s for s, until in busy.items() if until > now.isoformat(timespec="seconds")}
+
+
+def _mark_busy(conn, server: str, now: datetime) -> None:
+    busy = {s: u for s, u in (_setting(conn, BUSY_KEY) or {}).items() if u > now.isoformat(timespec="seconds")}
+    busy[server] = (now + timedelta(hours=BUSY_HOURS)).isoformat(timespec="seconds")
+    _put_setting(conn, BUSY_KEY, busy)
 
 
 def requests(conn) -> dict[str, dict]:
@@ -104,8 +126,14 @@ def eligible_jobs(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> li
              AND (j.first_seen > ? OR ?) ORDER BY j.score DESC, j.first_seen DESC""",
         (base.isoformat(timespec="seconds"), 1 if prefs.auto_prepare_old_jobs else 0)).fetchall()
     dirs = set(prefs.auto_prepare_directions) if prefs.auto_prepare_directions is not None else None
+    busy = busy_servers(conn, now)
+    from collect.store import url_key
+    taken = {url_key(r["url"]) for r in conn.execute(
+        "SELECT j.url FROM applications a JOIN jobs j ON j.id = a.job_id")}     # the same posting under another row
     out = []
     for r in rows:
+        if url_key(r["url"]) in taken:
+            continue
         if dirs is not None and r["direction"] not in dirs:
             continue
         if r["sponsorship_flag"] == "citizenship_required":
@@ -114,10 +142,14 @@ def eligible_jobs(conn: sqlite3.Connection, cfg: AppConfig, now: datetime) -> li
             continue
         if prefs.auto_prepare_min_score is not None and r["score"] < prefs.auto_prepare_min_score:
             continue
-        if adapter_for(r["url"]) is None:
+        server = _server(r["url"])
+        if adapter_for(r["url"]) is None and server is None:    # Greenhouse / Lever / Ashby, or Workday (D90)
+            continue
+        if server in busy:                        # that Workday server is keeping us out: later (D90)
             continue
         if missed_latest_full_run(r, latest):     # most likely closed: don't spend a fill on it
             continue
+        taken.add(url_key(r["url"]))
         out.append(r)
     if prefs.daily_prepare_limit is not None:
         today = now.date().isoformat()
@@ -314,7 +346,7 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
             plan = plan_answers(form, conn, llm, jobd, source)
             step("fill", done=0, total=len(form.fields))
             form, plan, rep = fill_form(sp, form, plan, files, reread=lambda: adapter.read(sp, data),
-                                        planner=lambda f: plan_answers(f, conn, llm, jobd, source), chooser=option_chooser(llm),
+                                        planner=lambda f: plan_answers(f, conn, llm, jobd, source), chooser=option_chooser(llm, job=jobd),
                                         progress=lambda done, total: step("fill", done=done, total=total))
         except Exception as e:                        # a page that broke under us: the user takes over
             return takeover(f"filling stopped: {type(e).__name__}: {str(e)[:200]}", shot=stop_shot(sp) if sp else None)
@@ -358,6 +390,32 @@ def _prepare(conn, app_id, app, job, jobd, ctx, llm, cfg, now, apps_root, write_
 def _fill_workday(conn, app_id, job, jobd, ctx, llm, cfg, now, folder, files, resume, step, takeover, stop_shot):
     """Workday (phase 6): sign in or create the account (D83, D84), then fill step by step up to Review.
     Returns (form, plan, report) or a takeover dict."""
+    got = fill_workday(conn, ctx, llm, cfg, now, job["url"], jobd, files, resume, folder, app_id, step)
+    if isinstance(got, WorkdayStop) and got.partial is None and any(w in got.reason for w in BUSY_WORDS):
+        server = _server(job["url"])          # the server is keeping us out: wait and try again later (D90)
+        _mark_busy(conn, server, now)
+        _set_status(conn, app_id, now, "preparing")
+        conn.execute("UPDATE applications SET last_event = 'waiting_for_server' WHERE id = ?", (app_id,))
+        _log(conn, now, "prepare_server_busy", app_id, {"server": server, "reason": got.reason})
+        conn.commit()
+        return {"status": "server_busy", "reason": got.reason}
+    if isinstance(got, WorkdayStop):
+        return takeover(got.reason, shot=got.shot)
+    return got[:3]
+
+
+class WorkdayStop:
+    """Workday filling stopped before Review: why, and a screenshot of where."""
+
+    def __init__(self, reason: str, shot: Path | None = None, partial: tuple | None = None):
+        self.reason, self.shot, self.partial = reason, shot, partial      # partial: (form, plan, report) so far
+
+
+def fill_workday(conn, ctx, llm, cfg, now, url: str, jobd: dict, files: dict, resume: Path, folder: Path,
+                 app_id: str | None = None, step=lambda *a, **k: None):
+    """Sign in or create the account, then fill each step up to (never past) Review.
+    Returns (form, plan, report, reached_review) or a WorkdayStop. Shared by preparing and the accuracy
+    test (D40): nothing here saves answers or questions; the account is recorded and logged."""
     from apply import accounts as ac
     from apply.adapters import FormNotFound
     from apply.adapters import workday as wd
@@ -366,71 +424,105 @@ def _fill_workday(conn, app_id, job, jobd, ctx, llm, cfg, now, folder, files, re
     from apply.fill import FillReport, fill_form
     from apply.form import Form
 
-    site = ac.site_key(job["url"])
+    def shot(sp) -> Path | None:
+        try:
+            return sp.screenshot("stopped")
+        except Exception:
+            return None
+
+    site = ac.site_key(url)
     user = ac.username(conn)
     try:
         password = ac.password_for(site)
     except ac.NoPassword as e:
-        return takeover(f"no Workday password: {e}")
+        return WorkdayStop(f"no Workday password: {e}")
     if not user:
-        return takeover("no application email in the knowledge base")
+        return WorkdayStop("no application email in the knowledge base")
     page = ctx.new_page()
-    sp = SafePage(page, job["url"], shots_dir=folder / "screenshots")
+    sp = SafePage(page, url, shots_dir=folder / "screenshots")
     try:
         step("open")
         try:
-            wd.start(sp, job["url"])
+            wd.start(sp, url)
         except FormNotFound as e:
-            return takeover(_not_opened(e), shot=stop_shot(sp))
+            return WorkdayStop(_not_opened(e), shot(sp))
         step("account")
         try:
             how = wd.sign_in_or_create(sp, user, password, have_account=ac.known(conn, "workday", site))
             if how == "verify_email":
+                tried: set[str] = set()
                 link = _workday_verify_link(cfg, now, sp, site)
-                if not link:
-                    return takeover("Workday sent an account verification email that was not found in Gmail",
-                                    shot=stop_shot(sp))
-                _log(conn, now, "workday_verify_link", app_id, {"site": site})
-                sp.goto(link)
-                sp.wait(5000)
-                wd.start(sp, job["url"])
-                how = wd.sign_in_or_create(sp, user, password, have_account=True)
+                for attempt in (1, 2):
+                    if link:
+                        tried.add(link)
+                        _log(conn, now, "workday_verify_link", app_id, {"site": site})
+                        sp.goto(link)
+                        sp.wait(5000)
+                    wd.start(sp, url)
+                    how = wd.sign_in_or_create(sp, user, password, have_account=True)
+                    if how == "signed_in" or attempt == 2:
+                        break
+                    asked = datetime.now(now.tzinfo)
+                    if not wd.resend_verification(sp):   # an old link no longer works: ask the site for a new email
+                        break
+                    _log(conn, now, "workday_verify_resent", app_id, {"site": site})
+                    link = _workday_verify_link(cfg, asked, sp, site, fresh=True, exclude=tried)
+                    if not link:
+                        return WorkdayStop("Workday re-sent the account verification email but it was not found in Gmail",
+                                           shot(sp))
                 if how != "signed_in":
-                    return takeover("Workday still asks to verify the account email", shot=stop_shot(sp))
+                    if not tried:
+                        return WorkdayStop("Workday sent an account verification email that was not found in Gmail", shot(sp))
+                    return WorkdayStop("Workday still asks to verify the account email", shot(sp))
                 how = "created"
         except wd.AccountProblem as e:
-            return takeover(f"Workday account: {e}", shot=stop_shot(sp))
+            return WorkdayStop(f"Workday account: {e}", shot(sp))
+        except FormNotFound as e:                       # a human check on the sign-in step: not a closed job
+            return WorkdayStop(_not_opened(e), shot(sp))
         ac.record(conn, "workday", site, user, now, app_id, created=how == "created")
         conn.commit()
         source = read_resume(resume)
-        chooser = option_chooser(llm)
+        chooser = option_chooser(llm, job=jobd)
 
         def plan_for(f):
             step("answers", total=len(f.fields))
             return plan_answers(f, conn, llm, jobd, source)
 
-        def fill(f, p, shot):
+        def fill(f, p, shot_name, given_for=None):
             step("fill", done=0, total=len(f.fields))
-            return fill_form(sp, f, p, files, reread=lambda: _rekey(wd.read_step(sp, job["url"]), f),
-                             planner=lambda nf: _tidied(nf, plan_answers(nf, conn, llm, jobd, source)), chooser=chooser, shot=shot,
-                             progress=lambda done, total: step("fill", done=done, total=total))
+            return fill_form(sp, f, p, files, reread=lambda: _rekey(wd.read_step(sp, url), f),
+                             planner=lambda nf: _tidied(nf, _plan_new(nf, given_for, lambda rest: plan_answers(rest, conn, llm, jobd, source))),
+                             chooser=chooser,
+                             shot=shot_name, progress=lambda done, total: step("fill", done=done, total=total))
 
         links = [e.answer for q in ("LinkedIn profile", "GitHub profile") if (e := find_exact(conn, q))]
-        fields, answers, reports, review, why = wd.run_steps(sp, job["url"], plan_for, fill,
+        fields, answers, reports, review, why = wd.run_steps(sp, url, plan_for, fill,
                                                              experience=wd.load_experience(), links=links)
+        rep = FillReport()
+        for r in reports:
+            for k in ("filled", "missing_required", "new_fields", "page_filled", "screenshots", "blocked_submit_log",
+                      "blocked_requests"):
+                getattr(rep, k).extend(getattr(r, k))
+            rep.blocked_submits += r.blocked_submits
+        got = (Form(ats="workday", url=url, fields=fields), Plan(answers=answers), rep)
         if why:
-            return takeover(why, shot=stop_shot(sp))
+            return WorkdayStop(why, shot(sp), got)
+        return (*got, review)
     except Exception as e:
-        return takeover(f"filling stopped: {type(e).__name__}: {str(e)[:200]}", shot=stop_shot(sp))
+        return WorkdayStop(f"filling stopped: {type(e).__name__}: {str(e)[:200]}", shot(sp))
     finally:
         page.close()
-    rep = FillReport()
-    for r in reports:
-        for k in ("filled", "missing_required", "new_fields", "page_filled", "screenshots", "blocked_submit_log",
-                  "blocked_requests"):
-            getattr(rep, k).extend(getattr(r, k))
-        rep.blocked_submits += r.blocked_submits
-    return Form(ats="workday", url=job["url"], fields=fields), Plan(answers=answers), rep
+
+
+def _plan_new(form, given_for, plan):
+    """Questions that show up while filling: resume entry fields (Education 1's degree, read again under a new
+    key) keep the resume's answers and alternatives; the rest are planned as usual."""
+    from apply.answers import Plan
+    from apply.form import Form
+    given = given_for(form) if given_for else {}
+    rest = Form(ats=form.ats, url=form.url, fields=[f for f in form.fields if f.key not in given])
+    planned = {a.key: a for a in plan(rest).answers} if rest.fields else {}
+    return Plan(answers=[given.get(f.key) or planned[f.key] for f in form.fields if f.key in given or f.key in planned])
 
 
 def _tidied(form, plan):
@@ -448,7 +540,7 @@ def _rekey(form, like):
     return form
 
 
-def _workday_verify_link(cfg, now, sp, site: str) -> str | None:
+def _workday_verify_link(cfg, now, sp, site: str, fresh: bool = False, exclude: set | None = None) -> str | None:
     from zoneinfo import ZoneInfo
     from agent.env import load_env
     from apply.adapters.workday import find_verify_link
@@ -457,7 +549,7 @@ def _workday_verify_link(cfg, now, sp, site: str) -> str | None:
         gmail = Gmail(token_provider(load_env().gmail_token_file))
     except Exception:
         return None
-    return find_verify_link(gmail, now, ZoneInfo(cfg.schedule.timezone), sp.wait, site=site)
+    return find_verify_link(gmail, now, ZoneInfo(cfg.schedule.timezone), sp.wait, site=site, fresh=fresh, exclude=exclude)
 
 
 # ---------------------------------------------------------------- answers coming back
@@ -502,12 +594,13 @@ def queue_order(conn: sqlite3.Connection, cfg: AppConfig, now: datetime, skip: s
     eligible new jobs, best score first."""
     reqs = requests(conn)
     latest = latest_full_run(conn)
-    rows = conn.execute("""SELECT a.id, j.source, j.last_seen, j.is_open FROM applications a JOIN jobs j ON j.id = a.job_id
+    rows = conn.execute("""SELECT a.id, j.source, j.last_seen, j.is_open, j.url FROM applications a JOIN jobs j ON j.id = a.job_id
                            WHERE a.status = 'preparing' ORDER BY a.last_event_at, a.id""").fetchall()
     preparing = [r["id"] for r in rows]
     # not picked up by itself while its job looks gone (closed, or missed by the newest full collection);
     # it continues if a later collection sees the job again, or when the user asks for it
-    gone = {r["id"] for r in rows if not r["is_open"] or missed_latest_full_run(r, latest)}
+    busy = busy_servers(conn, now)
+    gone = {r["id"] for r in rows if not r["is_open"] or missed_latest_full_run(r, latest) or _server(r["url"]) in busy}
     asked = sorted((a for a in preparing if a in reqs), key=lambda a: reqs[a].get("at") or "")
     out = [("app", a) for a in asked] + [("app", a) for a in preparing if a not in reqs and a not in gone]
     out += [("job", j["id"]) for j in eligible_jobs(conn, cfg, now)]

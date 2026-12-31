@@ -470,6 +470,15 @@ def fill_form(sp, form: Form, plan: Plan, files: dict[str, Path], reread: Callab
             continue
         wanted = a.values or a.value
         ok = _matches(f, a, got, files)
+        if not ok and not got and f.widget in ("radio", "checkboxes", "checkbox", "yesno", "select"):   # planned, so wanted
+            # even when the page hides that it is required (Worldpac's disability boxes draw no * the program can see)
+            try:                                     # the page cleared it after it was set (Lever, 2026-12-27: Toyota's
+                sp.wait(500)                         # degree radio went blank once the rest of the form was filled)
+                fill_field(sp, f, a, files, chooser)
+                got = read_back(sp, f)
+                ok = _matches(f, a, got, files)
+            except Exception:
+                pass
         report.filled.append(Filled(key=f.key, label=f.label, wanted=wanted, got=got, ok=ok,
                                     note="; ".join(p for p in a.problems if p.startswith(("could not", "picked", "no day")))))
         if not ok and f.required and not got:
